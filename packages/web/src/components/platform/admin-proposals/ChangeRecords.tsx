@@ -522,8 +522,8 @@ function rollbackRefusalText(code: string, t: Translate): string | null {
       );
     case 'dependent_segments_applied':
       return t(
-        '在你查看之后，这份提案有工作区部分被应用了，所以什么也没有撤销。要先由那个工作区的所有者在「安装历史」里撤销它。',
-        'A workspace part of this proposal was applied after you looked, so nothing was rolled back. Its workspace owner rolls it back under Install history first.',
+        '在你查看之后，这份提案有工作区部分被应用了，所以什么也没有撤销。要先由那个工作区的所有者在「安装记录」里撤销它。',
+        'A workspace part of this proposal was applied after you looked, so nothing was rolled back. Its workspace owner rolls it back under Install records first.',
       );
     case 'platform_change_segment_rolled_back':
       return t(
@@ -640,8 +640,8 @@ function RollBack({
     ...(preview.dependentsApplied.length > 0
       ? [
           t(
-            `这份提案有 ${preview.dependentsApplied.length} 个工作区部分已经应用，要先由各自的所有者在「安装历史」里撤销`,
-            `${preview.dependentsApplied.length} workspace part(s) of this proposal are applied; their owners roll them back under Install history first`,
+            `这份提案有 ${preview.dependentsApplied.length} 个工作区部分已经应用，要先由各自的所有者在「安装记录」里撤销`,
+            `${preview.dependentsApplied.length} workspace part(s) of this proposal are applied; their owners roll them back under Install records first`,
           ),
         ]
       : []),

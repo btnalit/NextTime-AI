@@ -130,16 +130,16 @@ export function OperationFilterBar({
       count={
         <span data-testid="operation-filter-count">
           {isFiltering(value)
-            ? t(`${matched} / ${rows.length} 条`, `${matched} of ${rows.length}`)
-            : t(`共 ${rows.length} 条`, `${rows.length} in all`)}
+            ? t(`${matched} / ${rows.length} 个`, `${matched} of ${rows.length}`)
+            : t(`${rows.length} 个`, `${rows.length} in all`)}
         </span>
       }
     >
       <FilterSearch
-        label={t('搜索 Operation', 'Search operations')}
+        label={t('搜索动作', 'Search actions')}
         value={value.query}
         onChange={(query) => set({ query })}
-        placeholder={t('搜索名称或描述…', 'Search name or description…')}
+        placeholder={t('搜索名称或说明', 'Search name or description')}
         data-testid="operation-filter-search"
       />
       {gateOptions.length > 1 ? (
@@ -160,8 +160,8 @@ export function OperationFilterBar({
       ) : null}
       {modes.length > 1 ? (
         <FilterSelect
-          label={t('模式', 'Mode')}
-          aria-label={t('按模式筛选', 'Filter by mode')}
+          label={t('类型', 'Type')}
+          aria-label={t('按类型筛选', 'Filter by type')}
           value={value.mode}
           onChange={(next) => set({ mode: next })}
           data-testid="operation-filter-mode"
@@ -176,8 +176,8 @@ export function OperationFilterBar({
       ) : null}
       {impacts.length > 1 ? (
         <FilterSelect
-          label={t('影响级别', 'Impact')}
-          aria-label={t('按影响级别筛选', 'Filter by impact')}
+          label={t('影响', 'Impact')}
+          aria-label={t('按影响筛选', 'Filter by impact')}
           value={value.blastRadius}
           onChange={(next) => set({ blastRadius: next })}
           data-testid="operation-filter-impact"
@@ -226,10 +226,10 @@ export function ShowMoreRows({
   return (
     <div className="list-show-more">
       <Button variant="secondary" onClick={onMore} data-testid="operation-show-more">
-        {t(`再显示 ${next} 条`, `Show ${next} more`)}
+        {t(`再显示 ${next} 个`, `Show ${next} more`)}
       </Button>
       <span className="text-3 text-small">
-        {t(`已显示 ${shown} / ${total} 条`, `Showing ${shown} of ${total}`)}
+        {t(`已显示 ${shown} / ${total} 个`, `Showing ${shown} of ${total}`)}
       </span>
     </div>
   );

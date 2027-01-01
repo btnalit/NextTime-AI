@@ -173,6 +173,7 @@ import {
   StepApprovalChangedError,
   StepApprovalNotFoundError,
   StepTrialChangedError,
+  TurnAlreadyProposedGoalError,
 } from '../../application/goal/index.js';
 import {
   CSRF_HEADER,
@@ -1279,6 +1280,11 @@ function mapCapabilityErrorByClass(err: unknown, capability: string): ErrorMappi
   // S11 GO5c: the requester already has as many goals waiting to be confirmed as one may —
   // `details.limit` and `details.proposed`; nothing was proposed.
   if (err instanceof ProposedGoalLimitError) {
+    return { status: 409, code: err.code, message: err.message, details: { ...err.details } };
+  }
+  // The Turn the call comes from already proposed a goal — `details.goalRunId` and
+  // `details.status`; nothing was proposed.
+  if (err instanceof TurnAlreadyProposedGoalError) {
     return { status: 409, code: err.code, message: err.message, details: { ...err.details } };
   }
   if (err instanceof GoalRunInputError) {

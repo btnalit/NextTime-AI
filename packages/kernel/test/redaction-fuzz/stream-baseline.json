@@ -1,25 +1,25 @@
 {
-  "note": "Per generator, on CI's sample (2000 rows, seeds 7,8): rows where a stream reading's text is not this checkout's whole text (rows), and the same count for v0.70.1 on the same rows (atRelease). Written by run.mjs --write-stream-baseline; a change may only lower rows.",
+  "note": "Per generator, on CI's sample (2000 rows, seeds 7,8): rows where a stream reading's text is not this checkout's whole text (rows), and the same count for v0.80.0 on the same rows (atRelease). Written by run.mjs --write-stream-baseline; a change may only lower rows.",
   "generators": {
     "author/first": {
       "rows": 0,
-      "atRelease": 5
+      "atRelease": 0
     },
     "author/keys": {
       "rows": 0,
-      "atRelease": 6
+      "atRelease": 0
     },
     "author/mix": {
       "rows": 0,
-      "atRelease": 4
+      "atRelease": 0
     },
     "author/nest": {
       "rows": 0,
-      "atRelease": 3
+      "atRelease": 0
     },
     "author/pjson": {
       "rows": 0,
-      "atRelease": 4
+      "atRelease": 0
     },
     "author/starts": {
       "rows": 0,
@@ -27,19 +27,19 @@
     },
     "credentials/escjson": {
       "rows": 0,
-      "atRelease": 8
+      "atRelease": 0
     },
     "credentials/g100esc": {
       "rows": 0,
-      "atRelease": 3
+      "atRelease": 0
     },
     "credentials/g100soup": {
       "rows": 0,
-      "atRelease": 2
+      "atRelease": 0
     },
     "credentials/g100soupjson": {
       "rows": 0,
-      "atRelease": 1
+      "atRelease": 0
     },
     "credentials/g97m0": {
       "rows": 0,
@@ -47,19 +47,19 @@
     },
     "credentials/g97m1": {
       "rows": 0,
-      "atRelease": 1
+      "atRelease": 0
     },
     "credentials/g97m2": {
       "rows": 0,
-      "atRelease": 1
+      "atRelease": 0
     },
     "credentials/g97m3": {
       "rows": 0,
-      "atRelease": 1
+      "atRelease": 0
     },
     "credentials/g97m4": {
       "rows": 0,
-      "atRelease": 1
+      "atRelease": 0
     },
     "credentials/keys": {
       "rows": 0,
@@ -71,19 +71,19 @@
     },
     "credentials/parts": {
       "rows": 0,
-      "atRelease": 2
+      "atRelease": 0
     },
     "credentials/pjh": {
       "rows": 0,
-      "atRelease": 20
+      "atRelease": 0
     },
     "credentials/plainjson": {
       "rows": 0,
-      "atRelease": 5
+      "atRelease": 0
     },
     "credentials/quotes": {
       "rows": 0,
-      "atRelease": 6
+      "atRelease": 0
     },
     "design/json": {
       "rows": 0,
@@ -106,6 +106,10 @@
       "atRelease": 0
     },
     "formats/arrow": {
+      "rows": 0,
+      "atRelease": 0
+    },
+    "formats/coloured-lines": {
       "rows": 0,
       "atRelease": 0
     },
@@ -137,6 +141,10 @@
       "rows": 0,
       "atRelease": 0
     },
+    "formats/log-lines": {
+      "rows": 0,
+      "atRelease": 0
+    },
     "formats/shell": {
       "rows": 0,
       "atRelease": 0
@@ -151,7 +159,7 @@
     },
     "kernel/kv4": {
       "rows": 0,
-      "atRelease": 14
+      "atRelease": 0
     },
     "kernel/kv7": {
       "rows": 0,
@@ -159,7 +167,7 @@
     },
     "kernel/kv8": {
       "rows": 0,
-      "atRelease": 4
+      "atRelease": 0
     },
     "kernel/kv9": {
       "rows": 0,

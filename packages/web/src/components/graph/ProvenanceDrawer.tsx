@@ -1,11 +1,12 @@
 import type { ConflictWire, ExplainResultWire, FactWire } from '@nexttime/shared';
 import { useCapability } from '../../hooks/useCapability.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
-import { formatDateTime, formatRelative } from '../../lib/format.js';
+import { formatDateTime, formatSeen } from '../../lib/format.js';
 import { auditHrefForNode } from '../../lib/graph-route.js';
 import { explainToProvenance } from '../../lib/graph-view.js';
 import { useT } from '../../lib/i18n.js';
-import { conflictTypeLabel } from '../../lib/labels.js';
+import { conflictTypeLabel, epistemicStatusLabel } from '../../lib/labels.js';
+import { KeyValue } from '../kit/key-value.js';
 import { RouteLink } from '../kit/route-link.js';
 import { Drawer } from '../ui/Drawer.js';
 import { ErrorBanner } from '../ui/ErrorBanner.js';
@@ -87,10 +88,11 @@ function ProvenanceBody({
   const t = useT();
   const explain = useCapability<ExplainResultWire>(http, 'explain', { nodeId: fact.id });
   const inConflict = conflicts.length > 0;
-  const lastObservedRelative = formatRelative(fact.lastObservedAt, t, asOf);
+  const lastObservedRelative = formatSeen(fact.lastObservedAt, t, asOf);
   const lastObservedZh = `最近观测 ${lastObservedRelative}`;
   const lastObservedEn = `Last observed ${lastObservedRelative}`;
-  const recordedRelative = formatRelative(fact.recordedAt, t, asOf);
+  const validFrom = formatDateTime(fact.validFrom);
+  const recordedRelative = formatSeen(fact.recordedAt, t, asOf);
   const recordedZh = `记录 ${recordedRelative}`;
   const recordedEn = `Recorded ${recordedRelative}`;
   return (
@@ -140,6 +142,27 @@ function ProvenanceBody({
           </div>
         </div>
       ) : null}
+      {/* What the row has no room for (modules-design 11.6): said here, where the Fact is weighed. */}
+      <KeyValue
+        testId="graph-provenance-facts"
+        items={[
+          {
+            label: t('认知状态', 'Epistemic status'),
+            value: epistemicStatusLabel(fact.epistemicStatus, t),
+          },
+          ...(fact.confidence !== null
+            ? [{ label: t('置信', 'Confidence'), value: fact.confidence.toFixed(2) }]
+            : []),
+          {
+            label: t('有效期', 'Valid'),
+            value:
+              fact.validUntil === null
+                ? t(`自 ${validFrom}`, `from ${validFrom}`)
+                : `${validFrom} – ${formatDateTime(fact.validUntil)}`,
+          },
+          { label: t('记录', 'Recorded'), value: formatDateTime(fact.recordedAt) },
+        ]}
+      />
       {explain.state.status === 'loading' ? (
         <SkeletonRows count={3} label="Loading provenance" testId="graph-provenance-loading" />
       ) : explain.state.status === 'error' ? (

@@ -15,6 +15,9 @@ export interface NavItem {
   /** What the page needs is the route's own declaration (`lib/route-access`), not the item's: the
    *  sidebar hides an item whose route the reader's role cannot open. */
   readonly href: string;
+  /** The part of the page a role that cannot open `href` may open (`navHrefFor`): the item then
+   *  leads there. */
+  readonly memberHref?: string;
 }
 
 /** Which shell a section belongs to (docs/console/refactor-plan-2026-11-28.md §4.1, decision D1):
@@ -62,6 +65,8 @@ export const WORK_NAV: readonly NavItem[] = [
     href: hrefs.approvals(),
     // Only an operator or the owner reads the queue: for every other role the page could only
     // say "not you" (#541 acceptance P2 — a dead end for the read-only auditor first of all).
+    // C-017: a member has one part of it, the requests made for them.
+    memberHref: hrefs.myActionRequests(),
   },
   // S11 GO6: a goal runs many Tasks, so it sits just above them.
   { section: 'goals', label: '目标', sub: 'Goals', icon: 'flag', href: hrefs.goals() },
@@ -126,8 +131,14 @@ export const GOVERN_NAV: readonly NavItem[] = [
   },
   { section: 'catalog', label: '能力目录', sub: 'Catalog', icon: 'grid', href: hrefs.catalog() },
   // Batch 4b (refactor plan §4.2): the packs this deployment ships and every install of one —
-  // distribution, not a definition, so a page of its own (`#/govern/catalog/packs`, unchanged).
-  { section: 'packs', label: '能力包', sub: 'Packs', icon: 'box', href: hrefs.catalog('packs') },
+  // distribution, not a definition, so a page of its own (`#/govern/catalog/installed`).
+  {
+    section: 'packs',
+    label: '能力包',
+    sub: 'Packs',
+    icon: 'box',
+    href: hrefs.catalog('installed'),
+  },
   // S10 E3-1a: evaluation suites — what a Worker version is measured against, open to every person
   // (`list_eval_suites`), never to an agent.
   {

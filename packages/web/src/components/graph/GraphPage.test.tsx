@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import { HttpError } from '../../lib/http-client.js';
+import { pickRowAction } from '../kit/row-menu.test-helpers.js';
 import { GraphPage } from './GraphPage.js';
-import { FACTS, HOST, WEB, scriptedHttp } from './test-fixtures.js';
+import { CONFLICT, EXPLAIN_F1, FACTS, HOST, WEB, scriptedHttp } from './test-fixtures.js';
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   window.location.hash = '';
 });
 
@@ -24,6 +26,16 @@ function renderPage(http = scriptedHttp()) {
   return { http, ...view };
 }
 
+/** The panes one above the other: nothing opens by itself, and the way back is always shown. */
+function stackPanes(): void {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(max-width: 960px)',
+    media: query,
+    addEventListener: () => undefined,
+    removeEventListener: () => undefined,
+  }));
+}
+
 async function openHost(http = scriptedHttp()) {
   window.location.hash = '#/work/graph?type=Host';
   const view = renderPage(http);
@@ -35,13 +47,19 @@ async function openHost(http = scriptedHttp()) {
 }
 
 describe('GraphPage', () => {
-  it('lands on the recently-updated browse list, with the object pane empty and a legend', async () => {
+  it('lands on the recently-updated browse list with its first Object open, and a legend', async () => {
     const { http } = renderPage();
     expect(screen.getByTestId('graph-results-loading')).toBeTruthy();
     const rows = await screen.findAllByTestId('graph-result-row');
     expect(rows).toHaveLength(2);
     expect(screen.getByText('最近更新')).toBeTruthy();
-    expect(screen.getByTestId('graph-no-object')).toBeTruthy();
+    // Side by side the first result is open from the start; nobody asked for it, so the focus
+    // stays where it was and there is no way back to offer.
+    const card = await screen.findByTestId('graph-object-card');
+    expect(card.getAttribute('data-object-id')).toBe('h-1');
+    expect(rows.map((row) => row.getAttribute('aria-current'))).toEqual(['true', null]);
+    expect(document.activeElement).toBe(document.body);
+    expect(screen.queryByTestId('graph-trail')).toBeNull();
     // S8 W4 (audit G3, i18n correctness fix): `formatWindow` now returns one language via `t()`
     // (default zh-CN here) instead of always gluing both together.
     expect(screen.getByTestId('graph-legend').textContent).toContain('2 小时');
@@ -59,9 +77,11 @@ describe('GraphPage', () => {
     renderPage();
     const rows = await screen.findAllByTestId('graph-result-row');
     for (const row of rows) {
-      const time = within(row as HTMLElement).getByText(/^(观测|更新) /);
+      const time = within(row as HTMLElement).getByText(/(观测|更新)$/);
       expect(time.hasAttribute('data-volatile')).toBe(true);
     }
+    const card = await screen.findByTestId('graph-object-card');
+    expect(within(card).getByText(/更新$/).hasAttribute('data-volatile')).toBe(true);
   });
 
   it('follows nextCursor with 加载更多', async () => {
@@ -73,22 +93,68 @@ describe('GraphPage', () => {
     expect(screen.queryByTestId('graph-load-more')).toBeNull();
   });
 
-  it('submits the type + query into the hash and re-searches', async () => {
+  it('searches what is typed once typing rests, a type at once, and takes the first result along', async () => {
     const { http } = renderPage();
     await screen.findAllByTestId('graph-result-row');
-    fireEvent.change(screen.getByTestId('graph-type-select'), { target: { value: 'Host' } });
-    fireEvent.change(screen.getByTestId('graph-q'), { target: { value: 'linux' } });
-    fireEvent.submit(screen.getByTestId('graph-search-form'));
+    // Every Object's row holds the letters, so the type alone decides which one comes first.
+    const before = http.callsTo('search').length;
+    const box = screen.getByTestId('graph-q') as HTMLInputElement;
+    fireEvent.change(box, { target: { value: 'i' } });
+    fireEvent.change(box, { target: { value: 'id' } });
+    await waitFor(() => expect(window.location.hash).toContain('q=id'));
+    // One search for the two letters and the four, not two.
+    expect(http.callsTo('search').slice(before)).toEqual([{ query: 'id', limit: 25 }]);
+    expect(box.value).toBe('id');
+
+    // Pressing the type filter is not picking a row: the list goes on choosing what is open.
+    fireEvent.click(screen.getByTestId('graph-type-select'));
+    fireEvent.change(screen.getByTestId('graph-type-select'), { target: { value: 'Container' } });
+    expect(http.callsTo('search').at(-1)).toMatchObject({ query: 'id' });
     await waitFor(() =>
       expect(http.callsTo('search').at(-1)).toEqual({
-        query: 'linux',
-        objectType: 'Host',
+        query: 'id',
+        objectType: 'Container',
         limit: 25,
       }),
     );
-    expect(window.location.hash).toBe('#/work/graph?q=linux&type=Host');
     expect(screen.getByText('结果')).toBeTruthy();
-    expect(await screen.findAllByTestId('graph-result-row')).toHaveLength(1);
+    // The Object that had opened by itself gives way to the first one the filter leaves.
+    await waitFor(() =>
+      expect(screen.getByTestId('graph-object-card').getAttribute('data-object-id')).toBe('c-1'),
+    );
+
+    fireEvent.click(screen.getByTestId('graph-search-clear'));
+    await waitFor(() => expect(window.location.hash).not.toContain('q='));
+    expect(box.value).toBe('');
+    expect(document.activeElement).toBe(box);
+    expect(screen.queryByTestId('graph-search-clear')).toBeNull();
+  });
+
+  it('keeps an Object the reader picked while they go on searching', async () => {
+    renderPage();
+    const rows = await screen.findAllByTestId('graph-result-row');
+    fireEvent.click(rows[1] as HTMLElement);
+    await waitFor(() => expect(window.location.hash).toBe('#/work/graph?objectId=c-1'));
+    expect(document.activeElement).toBe(screen.getByTestId('graph-object-pane'));
+    fireEvent.change(screen.getByTestId('graph-type-select'), { target: { value: 'Host' } });
+    await waitFor(() => expect(screen.getAllByTestId('graph-result-row')).toHaveLength(1));
+    expect(window.location.hash).toBe('#/work/graph?objectId=c-1&type=Host');
+  });
+
+  it('opens nothing by itself where the panes are stacked, and shows no empty pane', async () => {
+    stackPanes();
+    renderPage();
+    const rows = await screen.findAllByTestId('graph-result-row');
+    expect(window.location.hash).toBe('#/work/graph');
+    expect(screen.queryByTestId('graph-object-pane')).toBeNull();
+    fireEvent.click(rows[0] as HTMLElement);
+    await screen.findByTestId('graph-object-card');
+    expect(document.activeElement).toBe(screen.getByTestId('graph-object-pane'));
+    const back = screen.getByTestId('graph-back');
+    expect(back.textContent).toContain('返回搜索');
+    fireEvent.click(back);
+    await waitFor(() => expect(screen.queryByTestId('graph-object-pane')).toBeNull());
+    expect(document.activeElement).toBe(screen.getAllByTestId('graph-result-row')[0]);
   });
 
   it('shows the empty and error states of the result list', async () => {
@@ -122,12 +188,12 @@ describe('GraphPage', () => {
     expect(screen.getByTestId('graph-object-freshness').getAttribute('data-freshness')).toBe(
       'fresh',
     );
-    // Properties are behind a disclosure and redacted.
-    const properties = screen.getByTestId('graph-object-properties');
-    expect(properties.textContent).toContain('[redacted]');
-    expect(properties.textContent).not.toContain('secret-value');
-
-    expect(screen.getByTestId('graph-fact-count').textContent).toBe('(3)');
+    expect(screen.getByTestId('graph-object-identity').textContent).toBe(
+      `${'身份'} hostname = node-a`,
+    );
+    expect(screen.getByTestId('graph-tab-facts').textContent).toBe('邻居与事实3');
+    expect(screen.getByTestId('graph-tab-properties').textContent).toBe('属性2');
+    expect(screen.getByTestId('graph-tab-conflicts').textContent).toBe('冲突1');
     const groups = screen.getAllByTestId('graph-group');
     expect(groups.map((group) => group.getAttribute('data-link-type'))).toEqual([
       'depends_on',
@@ -140,15 +206,13 @@ describe('GraphPage', () => {
     expect(byId.get('f-1')?.getAttribute('data-freshness')).toBe('fresh');
     expect(byId.get('f-2')?.getAttribute('data-freshness')).toBe('conflict');
     // S8 W1-A10: bilingual via t() now; default zh-CN renders '冲突'.
+    // One mark a row: the conflict stands in the freshness's place.
     expect(
-      within(byId.get('f-2') as HTMLElement).getByTestId('graph-fact-conflict').textContent,
-    ).toBe('冲突 ×1');
+      within(byId.get('f-2') as HTMLElement).getByTestId('graph-fact-freshness').textContent,
+    ).toBe('冲突');
     expect(byId.get('f-3')?.getAttribute('data-freshness')).toBe('unobserved');
     // Legacy sweep (console batch, 2026-10-16): the epistemic status reads as a label.
-    expect(within(byId.get('f-3') as HTMLElement).getByText('断言')).toBeTruthy();
-    expect(within(byId.get('f-3') as HTMLElement).queryByText('asserted')).toBeNull();
-    expect(within(byId.get('f-1') as HTMLElement).getByText('置信 0.95')).toBeTruthy();
-
+    expect(byId.get('f-3')?.querySelector('.graph-fact-facts')?.textContent).toBe('断言还没验证');
     // Neighbour names: the Containers were not in the Host-only search, so they resolve through
     // get_object (deduplicated: c-1 appears in two Facts but is fetched once).
     await waitFor(() => {
@@ -162,18 +226,39 @@ describe('GraphPage', () => {
     expect(screen.getAllByTestId('graph-node')).toHaveLength(2);
   });
 
-  it('expands a neighbour (trail grows), goes back (cache hit), and opens the provenance drawer', async () => {
+  it('shows the properties a line each, a secret masked, and compares a Conflict on its own tab', async () => {
+    await openHost();
+    fireEvent.click(screen.getByTestId('graph-tab-properties'));
+    const properties = screen.getByTestId('graph-object-properties');
+    expect([...properties.querySelectorAll('dt')].map((dt) => dt.textContent)).toEqual([
+      'os',
+      'apiToken',
+    ]);
+    expect(properties.textContent).toContain('[redacted]');
+    expect(properties.textContent).not.toContain('secret-value');
+    // A character that cannot be seen is spelled out.
+    expect(properties.textContent).not.toContain('\u200b');
+    expect(properties.textContent).toContain('li');
+    fireEvent.click(screen.getByTestId('graph-tab-conflicts'));
+    const pane = screen.getByTestId('graph-object-pane');
+    expect(within(pane).getByTestId('graph-conflict-row').getAttribute('data-conflict-id')).toBe(
+      CONFLICT.id,
+    );
+    expect(within(pane).queryByTestId('graph-neighbour-list')).toBeNull();
+  });
+
+  it('walks to a neighbour by its name (trail grows), goes back (cache hit), and opens the provenance drawer', async () => {
     const { http } = await openHost();
     const rows = screen.getAllByTestId('graph-fact-row');
     const f1 = rows.find((row) => row.getAttribute('data-fact-id') === 'f-1') as HTMLElement;
-    fireEvent.click(within(f1).getByTestId('graph-fact-expand'));
+    fireEvent.click(within(f1).getByTestId('graph-fact-neighbour'));
     await waitFor(() => expect(window.location.hash).toBe('#/work/graph?objectId=c-1&type=Host'));
     await waitFor(() =>
       expect(screen.getByTestId('graph-object-card').getAttribute('data-object-id')).toBe('c-1'),
     );
     expect(screen.getByTestId('graph-trail-current').textContent).toContain('web');
     expect(screen.getAllByTestId('graph-trail-link')).toHaveLength(1);
-    expect(screen.getByTestId('graph-fact-count').textContent).toBe('(2)');
+    expect(screen.getByTestId('graph-tab-facts').textContent).toBe('邻居与事实2');
     // Both state_at calls used the same frozen instant.
     const stateAtCalls = http.callsTo('state_at') as { objectId: string; at: string }[];
     expect(new Set(stateAtCalls.map((call) => call.at)).size).toBe(1);
@@ -194,7 +279,7 @@ describe('GraphPage', () => {
     const f1Again = rowsAgain.find(
       (row) => row.getAttribute('data-fact-id') === 'f-1',
     ) as HTMLElement;
-    fireEvent.click(within(f1Again).getByTestId('graph-fact-provenance'));
+    pickRowAction(f1Again, 'graph-fact-menu', 'graph-fact-provenance');
     const drawer = await screen.findByTestId('graph-provenance-drawer');
     expect(http.callsTo('explain')).toEqual([{ nodeId: 'f-1' }]);
     await within(drawer).findByTestId('graph-provenance-chain');
@@ -217,8 +302,9 @@ describe('GraphPage', () => {
     window.location.hash = '#/work/graph?type=Host';
     renderPage();
     const [row] = await screen.findAllByTestId('graph-result-row');
-    (row as HTMLElement).focus();
-    fireEvent.keyDown(row as HTMLElement, { key: 'Enter' });
+    // A real button, which Enter and Space press.
+    expect((row as HTMLElement).tagName).toBe('BUTTON');
+    fireEvent.click(row as HTMLElement);
     await screen.findByTestId('graph-object-card');
     const nodes = screen.getAllByTestId('graph-node');
     const webNode = nodes.find((node) => node.getAttribute('data-object-id') === 'c-1') as Element;
@@ -228,24 +314,215 @@ describe('GraphPage', () => {
     await waitFor(() =>
       expect(screen.getByTestId('graph-object-card').getAttribute('data-object-id')).toBe('c-1'),
     );
-    // The row actions are real buttons.
-    for (const button of screen.getAllByTestId('graph-fact-provenance')) {
-      expect(button.tagName).toBe('BUTTON');
+    for (const name of screen.getAllByTestId('graph-fact-neighbour')) {
+      expect(name.tagName).toBe('A');
     }
   });
 
-  it('time-travels with 截至', async () => {
-    const { http } = await openHost();
-    fireEvent.change(screen.getByTestId('graph-as-of-input'), {
-      target: { value: '2026-01-02T03:04' },
+  it('says the Conflicts are still being read, and reads them again on retry', async () => {
+    let answer: 'hang' | 'fail' | 'ok' = 'hang';
+    window.location.hash = '#/work/graph?objectId=h-1';
+    const script = scriptedHttp({
+      list_conflicts: () => {
+        if (answer === 'hang') return new Promise(() => undefined);
+        if (answer === 'fail') throw new HttpError('capability_error', 'boom', 'internal_error');
+        return { items: [CONFLICT] };
+      },
     });
-    fireEvent.submit(screen.getByTestId('graph-as-of-form'));
-    await screen.findByTestId('graph-as-of-notice');
-    const expectedAt = new Date('2026-01-02T03:04').toISOString();
-    await waitFor(() =>
-      expect(http.callsTo('state_at').at(-1)).toEqual({ objectId: 'h-1', at: expectedAt }),
+    renderPage(script);
+    await screen.findByTestId('graph-object-card');
+    expect(screen.getByTestId('graph-tab-conflicts').textContent).toBe('冲突');
+    fireEvent.click(screen.getByTestId('graph-tab-conflicts'));
+    expect(screen.getByTestId('graph-conflicts-loading')).toBeTruthy();
+    cleanup();
+
+    answer = 'fail';
+    renderPage(script);
+    await screen.findByTestId('graph-object-card');
+    fireEvent.click(screen.getByTestId('graph-tab-conflicts'));
+    const error = within(screen.getByTestId('graph-object-pane')).getByTestId(
+      'graph-conflicts-error',
     );
-    expect(window.location.hash).toContain(`at=${encodeURIComponent(expectedAt)}`);
+    answer = 'ok';
+    fireEvent.click(within(error).getByRole('button', { name: '重试' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('graph-tab-conflicts').textContent).toBe('冲突1'),
+    );
+  });
+
+  it('keeps the Object on show while it is read again: open group, no jump, and a failed read', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({
+      ...(FACTS[0] as (typeof FACTS)[number]),
+      id: `m-${i}`,
+    }));
+    let verified = false;
+    let fail = false;
+    let release: () => void = () => undefined;
+    const http = scriptedHttp({
+      verify_fact: () => {
+        verified = true;
+        return { ...many[9], epistemicStatus: 'verified' };
+      },
+      state_at: async () => {
+        if (verified)
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        if (fail) throw new HttpError('capability_error', 'boom', 'internal_error');
+        return {
+          object: HOST,
+          facts: many.map((f) =>
+            verified && f.id === 'm-9' ? { ...f, epistemicStatus: 'verified' } : f,
+          ),
+        };
+      },
+    });
+    await openHost(http);
+    fireEvent.click(screen.getByTestId('graph-group-show-all'));
+    const row = () => document.querySelector('[data-fact-id="m-9"]') as HTMLElement;
+    within(row()).getByTestId('graph-fact-verify').focus();
+    fireEvent.click(within(row()).getByTestId('graph-fact-verify'));
+    const confirm = await screen.findByTestId('graph-fact-verify-confirm');
+    fireEvent.click(within(confirm).getByTestId('confirm-button'));
+    await waitFor(() => expect(http.callsTo('state_at')).toHaveLength(2));
+    // Being read: all twelve rows are still there, and the focus did not go to the pane.
+    expect(screen.queryByTestId('graph-object-loading')).toBeNull();
+    expect(screen.getAllByTestId('graph-fact-row')).toHaveLength(12);
+    expect(document.activeElement).not.toBe(screen.getByTestId('graph-object-pane'));
+    expect(screen.getByTestId('graph-refresh').getAttribute('aria-busy')).toBe('true');
+    await act(async () => release());
+    await waitFor(() => expect(row().textContent).toContain('已验证'));
+    expect(screen.getAllByTestId('graph-fact-row')).toHaveLength(12);
+    // 「验证」 went with the write; the focus stays on its row.
+    expect(document.activeElement).toBe(row());
+
+    fail = true;
+    fireEvent.click(screen.getByTestId('graph-refresh'));
+    await waitFor(() => expect(http.callsTo('state_at')).toHaveLength(3));
+    await act(async () => release());
+    expect(await screen.findByTestId('graph-refresh-error')).toBeTruthy();
+    expect(screen.getAllByTestId('graph-fact-row')).toHaveLength(12);
+  });
+
+  it('reads at now after a Fact is retired, so that it goes, and the focus goes to the next row', async () => {
+    let retiredAt = Number.POSITIVE_INFINITY;
+    const http = scriptedHttp({
+      invalidate_fact: () => {
+        retiredAt = Date.now();
+        return { ...FACTS[0], invalidatedAt: new Date(retiredAt).toISOString() };
+      },
+      state_at: (params) => ({
+        object: HOST,
+        // As the kernel: at an earlier instant the Fact still stood.
+        facts: FACTS.filter(
+          (fact) => fact.id !== 'f-1' || Date.parse((params as { at: string }).at) < retiredAt,
+        ),
+      }),
+    });
+    await openHost(http);
+    const f1 = screen
+      .getAllByTestId('graph-fact-row')
+      .find((row) => row.getAttribute('data-fact-id') === 'f-1') as HTMLElement;
+    pickRowAction(f1, 'graph-fact-menu', 'graph-fact-invalidate');
+    fireEvent.change(await screen.findByTestId('graph-fact-invalidate-reason'), {
+      target: { value: 'gone' },
+    });
+    fireEvent.click(
+      within(screen.getByTestId('graph-fact-invalidate-confirm')).getByRole('button', {
+        name: /^作废/,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('graph-tab-facts').textContent).toBe('邻居与事实2'),
+    );
+    expect(document.activeElement?.getAttribute('data-fact-id')).toBe('f-2');
+  });
+
+  it('reads the same instant again after a write while viewing an earlier one', async () => {
+    const at = '2026-12-20T00:00:00.000Z';
+    window.location.hash = `#/work/graph?objectId=h-1&at=${encodeURIComponent(at)}`;
+    const http = scriptedHttp({ invalidate_fact: () => FACTS[0] });
+    renderPage(http);
+    await screen.findByTestId('graph-object-card');
+    const before = http.callsTo('state_at').length;
+    pickRowAction(
+      screen.getAllByTestId('graph-fact-row')[0] as HTMLElement,
+      'graph-fact-menu',
+      'graph-fact-invalidate',
+    );
+    fireEvent.change(await screen.findByTestId('graph-fact-invalidate-reason'), {
+      target: { value: 'gone' },
+    });
+    fireEvent.click(
+      within(screen.getByTestId('graph-fact-invalidate-confirm')).getByTestId('confirm-button'),
+    );
+    await waitFor(() => expect(http.callsTo('state_at')).toHaveLength(before + 1));
+    expect(http.callsTo('state_at').at(-1)).toEqual({ objectId: 'h-1', at });
+  });
+
+  it('leaves the focus on the 冲突 tab when the last Conflict there is resolved', async () => {
+    let open = true;
+    const http = scriptedHttp({
+      list_conflicts: () => ({ items: open ? [CONFLICT] : [] }),
+      explain: () => EXPLAIN_F1,
+      resolve_conflict: () => {
+        open = false;
+        return { ...CONFLICT, status: 'resolved' };
+      },
+    });
+    await openHost(http);
+    const tab = screen.getByTestId('graph-tab-conflicts');
+    fireEvent.click(tab);
+    const pane = within(screen.getByTestId('graph-object-pane'));
+    fireEvent.click(pane.getByTestId('graph-conflict-review'));
+    const resolve = await pane.findByTestId('graph-conflict-resolve');
+    resolve.focus();
+    fireEvent.click(resolve);
+    fireEvent.change(await screen.findByTestId('graph-conflict-reason'), {
+      target: { value: 'newer' },
+    });
+    fireEvent.click(
+      within(screen.getByTestId('graph-conflict-resolve-confirm')).getByTestId('confirm-button'),
+    );
+    await pane.findByTestId('graph-object-conflicts-empty');
+    expect(tab.textContent).toBe('冲突0');
+    await waitFor(() => expect(document.activeElement).toBe(tab));
+  });
+
+  it('time-travels with 看某个时刻: picked from lists, refused ahead of now, one press back', async () => {
+    const { http } = await openHost();
+    fireEvent.click(screen.getByTestId('graph-as-of'));
+    const picker = await screen.findByTestId('graph-as-of-picker');
+    // No field of the browser's own, whose format follows the system's language (audit G3).
+    expect(picker.querySelector('input')).toBeNull();
+    const now = new Date();
+    const late = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59);
+    fireEvent.change(within(picker).getByLabelText('时'), { target: { value: '23' } });
+    fireEvent.change(within(picker).getByLabelText('分'), { target: { value: '59' } });
+    const apply = within(picker).getByTestId('graph-as-of-apply') as HTMLButtonElement;
+    if (late.getTime() > now.getTime()) {
+      expect(apply.disabled).toBe(true);
+      expect(within(picker).getByTestId('graph-as-of-note').textContent).toContain('还没到');
+    }
+    fireEvent.change(within(picker).getByLabelText('年月'), {
+      target: {
+        value: (within(picker).getByLabelText('年月') as HTMLSelectElement).options[0]?.value,
+      },
+    });
+    const at = new Date(now.getTime() - 3_600_000);
+    fireEvent.change(within(picker).getByLabelText('日'), { target: { value: at.getDate() } });
+    fireEvent.change(within(picker).getByLabelText('时'), { target: { value: at.getHours() } });
+    fireEvent.change(within(picker).getByLabelText('分'), { target: { value: at.getMinutes() } });
+    expect(apply.disabled).toBe(false);
+    fireEvent.click(apply);
+    await screen.findByTestId('graph-as-of-notice');
+    at.setSeconds(0, 0);
+    await waitFor(() =>
+      expect(http.callsTo('state_at').at(-1)).toEqual({ objectId: 'h-1', at: at.toISOString() }),
+    );
+    expect(window.location.hash).toContain(`at=${encodeURIComponent(at.toISOString())}`);
+    // The head is read anew with its buttons, so the focus waits on the pane.
+    expect(document.activeElement).toBe(screen.getByTestId('graph-object-pane'));
     fireEvent.click(screen.getByTestId('graph-as-of-now'));
     await waitFor(() => expect(screen.queryByTestId('graph-as-of-notice')).toBeNull());
     expect(window.location.hash).toBe('#/work/graph?objectId=h-1&type=Host');
@@ -268,31 +545,31 @@ describe('GraphPage', () => {
     expect(banner.getAttribute('data-error-code')).toBe('forbidden');
   });
 
-  it('deep-links: ?objectId= opens the Object directly with a one-crumb trail', async () => {
+  it('deep-links: ?objectId= opens the Object directly, with no trail of its own', async () => {
     window.location.hash = `#/work/graph?objectId=${WEB.id}`;
     renderPage();
     const card = await screen.findByTestId('graph-object-card');
     expect(card.getAttribute('data-object-id')).toBe(WEB.id);
-    expect(screen.getByTestId('graph-back').textContent).toContain('返回搜索');
-    // The Host neighbour (both Facts point at it) resolves by get_object and its chip links to
+    expect(screen.queryByTestId('graph-trail')).toBeNull();
+    // The Host neighbour (both Facts point at it) resolves by get_object and its name links to
     // a deep link too.
     await waitFor(() =>
       expect(screen.getAllByTestId('graph-fact-neighbour')[0]?.textContent).toContain('node-a'),
     );
-    expect(
-      screen.getAllByTestId('graph-fact-neighbour')[0]?.querySelector('a')?.getAttribute('href'),
-    ).toBe(`#/work/graph?objectId=${HOST.id}`);
+    expect(screen.getAllByTestId('graph-fact-neighbour')[0]?.getAttribute('href')).toBe(
+      `#/work/graph?objectId=${HOST.id}`,
+    );
   });
 });
 
 describe('GraphPage — 类型抽屉 (C5/G1)', () => {
   it('opens from the header action, deep-links via ?types=1, and closes back to a clean hash', async () => {
     const { http } = renderPage();
-    await screen.findAllByTestId('graph-result-row');
+    await screen.findByTestId('graph-object-card');
     expect(screen.queryByTestId('graph-types-drawer')).toBeNull();
 
     fireEvent.click(screen.getByTestId('graph-open-types'));
-    expect(window.location.hash).toBe('#/work/graph?types=1');
+    expect(window.location.hash).toBe('#/work/graph?objectId=h-1&types=1');
     const drawer = await screen.findByTestId('graph-types-drawer');
     const rows = await screen.findAllByTestId('graph-type-row');
     expect(rows.length).toBeGreaterThan(0);
@@ -300,7 +577,7 @@ describe('GraphPage — 类型抽屉 (C5/G1)', () => {
 
     fireEvent.keyDown(drawer, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByTestId('graph-types-drawer')).toBeNull());
-    expect(window.location.hash).toBe('#/work/graph');
+    expect(window.location.hash).toBe('#/work/graph?objectId=h-1');
   });
 
   it('deep-links straight into a type’s detail via ?types=1&typeName=', async () => {
@@ -331,7 +608,13 @@ describe('GraphPage without list_types / list_conflicts', () => {
     );
     await screen.findByTestId('graph-object-card');
     expect(screen.getByTestId('graph-type-input')).toBeTruthy();
-    expect(screen.queryByTestId('graph-fact-conflict')).toBeNull();
+    // Not read is not zero: no number on the tab, and it says so inside and in the search pane.
+    expect(screen.getByTestId('graph-tab-conflicts').textContent).toBe('冲突');
+    expect(screen.getByTestId('graph-conflicts-count').textContent).toBe('没有读到');
+    fireEvent.click(screen.getByTestId('graph-tab-conflicts'));
+    const pane = screen.getByTestId('graph-object-pane');
+    expect(within(pane).getByTestId('graph-conflicts-error')).toBeTruthy();
+    expect(screen.queryByTestId('graph-object-conflicts-empty')).toBeNull();
     // Without the ontology's identity keys the name still comes from the stored identity.
     expect(
       screen.getByTestId('graph-object-card').querySelector('.graph-object-title')?.textContent,
@@ -403,8 +686,9 @@ describe('GraphPage browse by relationship', () => {
     await screen.findByTestId('graph-relation-view');
     expect(window.location.hash).toBe('#/work/graph?relation=runs_on');
     fireEvent.click(screen.getByTestId('graph-relation-close'));
-    await screen.findByTestId('graph-no-object');
-    expect(window.location.hash).toBe('#/work/graph');
+    // Back at the search, its first result opens as it does on arrival.
+    await screen.findByTestId('graph-object-card');
+    expect(window.location.hash).toBe('#/work/graph?objectId=h-1');
   });
 
   it('follows nextCursor with 加载更多, naming the endpoints of every page', async () => {

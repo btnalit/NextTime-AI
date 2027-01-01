@@ -2,17 +2,16 @@ import type { ObjectWire } from '@nexttime/shared';
 import type { ReactNode } from 'react';
 import {
   formatDateTime,
-  formatRelative,
-  prettyJsonVisible,
-  redactSensitive,
+  formatDay,
+  formatSeen,
+  formatTime,
+  shortId,
+  zhJoin,
 } from '../../lib/format.js';
 import { objectDisplayName } from '../../lib/graph-view.js';
 import { useT } from '../../lib/i18n.js';
-import { DataRow } from '../ui/DataList.js';
-import { Icon } from '../ui/Icon.js';
-import { RefChip } from '../ui/RefChip.js';
+import { CatalogRow } from '../catalog/CatalogLayout.js';
 import { FreshnessChip } from './FreshnessChip.js';
-import { useGraphObjects } from './GraphObjectsContext.js';
 
 export interface ObjectCardProps {
   readonly object: ObjectWire;
@@ -23,9 +22,8 @@ export interface ObjectCardProps {
   readonly testId?: string;
 }
 
-/** The search-result row (`ObjectSearch`): type · name · RefChip · freshness · last observed.
- *  Enter / Space / click focuses the Object (`DataRow`'s own keyboard path); the name is also a
- *  real link to the deep-linkable `?objectId=` hash. */
+/** A row of the search results: the name and its freshness, and under them the type and when the
+ *  Object was last seen. An Object nothing observes says when it last changed instead. */
 export function ObjectRow({
   object,
   identityKeys,
@@ -33,43 +31,40 @@ export function ObjectRow({
   onOpen,
   selected,
   testId,
-}: ObjectCardProps & { readonly onOpen: (objectId: string) => void; readonly selected?: boolean }) {
+}: ObjectCardProps & { readonly onOpen: (objectId: string) => void; readonly selected: boolean }) {
   const t = useT();
-  const { hrefFor } = useGraphObjects();
-  const name = objectDisplayName(object, identityKeys);
-  const observedRelative = formatRelative(object.lastObservedAt, t, asOf);
-  const updatedRelative = formatRelative(object.updatedAt, t, asOf);
+  const observed = object.lastObservedAt !== null;
+  const at = object.lastObservedAt ?? object.updatedAt;
+  const when = formatSeen(at, t, asOf);
   return (
-    <DataRow
-      leading={<span className="tag graph-type-tag">{object.objectType}</span>}
-      title={
-        <RefChip kind="object" id={object.id} name={name} href={hrefFor(object.id)} size="s" />
+    <CatalogRow
+      name={objectDisplayName(object, identityKeys) ?? shortId(object.id)}
+      mark={
+        <FreshnessChip input={{ lastObservedAt: object.lastObservedAt }} asOf={asOf} size="s" />
       }
-      meta={
+      line={
         <>
-          <FreshnessChip input={{ lastObservedAt: object.lastObservedAt }} asOf={asOf} size="s" />
+          <span>{object.objectType}</span>
           {/* `data-volatile`: a server time, so the screenshot gate masks it (e2e/lib/
               determinism.ts) — unmasked, the graph baselines drifted a digit a day. */}
-          <span className="meta-sep" title={formatDateTime(object.lastObservedAt)} data-volatile="">
-            {object.lastObservedAt
-              ? t(`观测 ${observedRelative}`, `Observed ${observedRelative}`)
-              : t(`更新 ${updatedRelative}`, `Updated ${updatedRelative}`)}
+          <span className="graph-row-when" title={formatDateTime(at)} data-volatile="">
+            {observed
+              ? t(zhJoin(when, '观测'), `observed ${when}`)
+              : t(zhJoin(when, '更新'), `updated ${when}`)}
           </span>
         </>
       }
-      onSelect={() => onOpen(object.id)}
       selected={selected}
-      testId={testId}
+      onSelect={() => onOpen(object.id)}
+      testId={testId ?? 'graph-result-row'}
     />
   );
 }
 
 /**
- * components/graph/ObjectCard: the focused Object's header block on the graph page — type, name
- * (or the grey bare-id chip when the identity has nothing readable, §5.9 principle 3), freshness
- * from `lastObservedAt` (S5.2: an Object never expires, its clock only stops advancing), and the
- * identity key + current properties behind a disclosure (redacted like every params dump in the
- * console). `actions` is the header's right side (Refresh, As-of).
+ * components/graph/ObjectCard (docs/console/modules-design-2026-12-24.md 11.6 图谱): the head of
+ * the focused Object — its type and freshness, its name, and one line on when it was last seen,
+ * when it last changed and what identifies it. `actions` stands at the right end.
  */
 export function ObjectCard({
   object,
@@ -80,70 +75,44 @@ export function ObjectCard({
 }: ObjectCardProps & { readonly actions?: ReactNode }) {
   const t = useT();
   const name = objectDisplayName(object, identityKeys);
-  const identityEntries = object.identityKey ? Object.entries(object.identityKey) : [];
+  const identity = object.identityKey ? Object.entries(object.identityKey) : [];
+  const seen = formatSeen(object.lastObservedAt, t, asOf);
+  const changed = `${formatDay(object.updatedAt, t, asOf)} ${formatTime(object.updatedAt)}`;
   return (
-    <section className="card graph-object-card" data-testid={testId} data-object-id={object.id}>
-      <header className="graph-object-head">
-        <div className="stack-s grow">
-          <div className="row-wrap">
-            <span className="tag graph-type-tag">{object.objectType}</span>
-            <FreshnessChip
-              input={{ lastObservedAt: object.lastObservedAt }}
-              asOf={asOf}
-              testId="graph-object-freshness"
-            />
-          </div>
-          <h2 className="graph-object-title">
-            {name ?? <span className="text-3">（无名称 unnamed）</span>}
-          </h2>
-          <RefChip kind="object" id={object.id} name={name} size="s" />
+    <section className="graph-object-card" data-testid={testId} data-object-id={object.id}>
+      <div className="graph-object-head">
+        <div className="graph-object-marks">
+          <span className="tag graph-type-tag">{object.objectType}</span>
+          <FreshnessChip
+            input={{ lastObservedAt: object.lastObservedAt }}
+            asOf={asOf}
+            testId="graph-object-freshness"
+          />
         </div>
-        {actions !== undefined ? <div className="row-wrap">{actions}</div> : null}
-      </header>
-      <dl className="definition-list">
-        <dt>{t('最近观测', 'Last observed')}</dt>
-        <dd>
-          {object.lastObservedAt ? (
-            <time title={formatDateTime(object.lastObservedAt)}>
-              {formatRelative(object.lastObservedAt, t, asOf)}
-            </time>
-          ) : (
-            <span className="text-3">{t('无', 'Never')}</span>
-          )}
-        </dd>
-        <dt>{t('更新', 'Updated')}</dt>
-        <dd>
-          <time title={formatDateTime(object.updatedAt)}>
-            {formatRelative(object.updatedAt, t, asOf)}
-          </time>
-        </dd>
-        {identityEntries.length > 0 ? (
-          <>
-            <dt>{t('身份', 'Identity')}</dt>
-            <dd className="graph-identity">
-              {identityEntries.map(([key, value]) => (
-                <span key={key} className="graph-identity-pair">
-                  <span className="text-3">{key}</span>
-                  <span className="mono truncate" title={String(value)}>
-                    {String(value)}
-                  </span>
-                </span>
-              ))}
-            </dd>
-          </>
+        {actions !== undefined ? <div className="graph-object-tools">{actions}</div> : null}
+      </div>
+      <h2 className="graph-object-title">{name ?? shortId(object.id)}</h2>
+      <p className="graph-object-line">
+        <span title={formatDateTime(object.lastObservedAt)} data-volatile="">
+          {object.lastObservedAt
+            ? t(zhJoin(seen, '观测'), `Observed ${seen}`)
+            : t('没有观测过', 'Never observed')}
+        </span>
+        <span title={formatDateTime(object.updatedAt)} data-volatile="">
+          {t(`${changed} 更新`, `updated ${changed}`)}
+        </span>
+        {identity.length > 0 ? (
+          <span data-testid="graph-object-identity">
+            {t('身份', 'identity')}{' '}
+            {identity.map(([key, value], index) => (
+              <span key={key} className="mono">
+                {index > 0 ? ', ' : ''}
+                {key} = {String(value)}
+              </span>
+            ))}
+          </span>
         ) : null}
-      </dl>
-      <details className="disclosure" data-testid="graph-object-properties">
-        <summary>
-          <Icon name="chevron-right" size="s" className="icon-chevron" />
-          {t('属性', 'Properties')} ({Object.keys(object.properties).length})
-        </summary>
-        <div className="disclosure-body">
-          <pre className="code-block pre-wrap">
-            {prettyJsonVisible(redactSensitive(object.properties))}
-          </pre>
-        </div>
-      </details>
+      </p>
     </section>
   );
 }

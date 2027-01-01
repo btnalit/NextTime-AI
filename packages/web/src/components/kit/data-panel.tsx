@@ -3,8 +3,8 @@ import { useT } from '../../lib/i18n.js';
 import type { Tone } from '../../lib/status-tone.js';
 
 /**
- * components/kit/data-panel: the four data-panel pieces of the console redesign's data-panel board
- * (round 4, 2026-12-02) — `Ring`, `StatusStrip`, `Meter` and `StatTile`. They draw only what the
+ * components/kit/data-panel: the data-panel pieces of the console redesign's data-panel board
+ * (round 4, 2026-12-02) — `Ring`, `StatusStrip`, `Meter`, `Wells` and `StatTile`. They draw only what the
  * caller already read from a capability; none of them fetch, and none invents a figure (a delta
  * line needs a baseline the kernel gives, so there is no `delta` prop until one exists — C-033).
  *
@@ -206,6 +206,47 @@ export function Meter({ segments, rest, label, testId }: MeterProps) {
         ))}
       </div>
     </figure>
+  );
+}
+
+export interface WellItem {
+  readonly key: string;
+  readonly label: string;
+  readonly value: ReactNode;
+  /** One line qualifying the value. */
+  readonly sub?: ReactNode;
+  /** The cell's; its value and qualifying line take `<testId>-value` and `<testId>-sub`. */
+  readonly testId?: string;
+}
+
+/** The board's 「浅底块」: a few figures inside a card, each its name over its value on a light
+ *  fill — for facts that are read, not opened. */
+export function Wells({
+  items,
+  testId,
+}: { readonly items: readonly WellItem[]; readonly testId?: string }) {
+  return (
+    <dl className="dp-wells" data-testid={testId}>
+      {items.map((item) => (
+        <div key={item.key} className="dp-well" data-testid={item.testId}>
+          <dt>{item.label}</dt>
+          <dd
+            className="dp-well-value"
+            data-testid={item.testId ? `${item.testId}-value` : undefined}
+          >
+            {item.value}
+          </dd>
+          {item.sub !== undefined ? (
+            <dd
+              className="dp-well-sub"
+              data-testid={item.testId ? `${item.testId}-sub` : undefined}
+            >
+              {item.sub}
+            </dd>
+          ) : null}
+        </div>
+      ))}
+    </dl>
   );
 }
 

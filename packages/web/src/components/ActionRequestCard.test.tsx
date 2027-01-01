@@ -231,6 +231,11 @@ describe('ActionRequestCard', () => {
     expect(document.querySelector('.action-card-status')?.getAttribute('data-status')).toBe(
       'pending_approval',
     );
+    // C-017: whom it waits for is one step away, among the reader's own requests.
+    const { actionRequestId } = baseCard();
+    expect(screen.getByTestId('action-card-follow').getAttribute('href')).toBe(
+      `#/work/approvals/mine/${actionRequestId}`,
+    );
   });
 
   it('goes read-only and shows the outcome line once status is no longer pending_approval', () => {

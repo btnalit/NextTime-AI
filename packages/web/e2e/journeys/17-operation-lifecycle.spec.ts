@@ -173,11 +173,11 @@ test.describe('Journey ⑰: 一个 Operation 的去留', () => {
     await page.keyboard.press('Escape');
     await expect(drawer).toBeHidden();
 
-    // --- 3. 能力目录 → Operation：打开这份草稿，写上原因，丢弃 --------------------------------------
+    // --- 3. 能力目录 → 动作：打开这份草稿，写上原因，丢弃 --------------------------------------
     await goToByLabel(page, '能力目录');
     await page
       .getByRole('tablist', { name: 'Catalog section' })
-      .getByRole('tab', { name: 'Operation', exact: true })
+      .getByRole('tab', { name: /^动作/ })
       .click();
     const operations = page.getByRole('list', { name: 'Operations', exact: true });
     const observeRows = operations.getByRole('button', { name: new RegExp(OBSERVE_OP) });

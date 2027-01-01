@@ -122,6 +122,22 @@ export class ProposedGoalLimitError extends Error {
   }
 }
 
+/** 409 `turn_already_proposed_goal` — the Turn the call comes from already proposed a goal, and a
+ *  Turn starts at most one GoalRun (`goal_runs_one_per_turn`, goal/0001), whatever became of it
+ *  since. Nothing was written. The message is for the agent: the goal to talk about, and when
+ *  another proposal can be made. */
+export class TurnAlreadyProposedGoalError extends Error {
+  readonly code = 'turn_already_proposed_goal' as const;
+  readonly details: { readonly goalRunId: string; readonly status: GoalRunStatus };
+  constructor(goalRunId: string, status: GoalRunStatus) {
+    super(
+      `this turn already proposed goal ${goalRunId} (now ${status}), and one turn proposes at most one goal; nothing was proposed. Do not propose again in this turn: tell the person about that goal. Another goal, or this one planned differently (they reject this proposal first), is proposed in a later turn, after their next message`,
+    );
+    this.name = 'TurnAlreadyProposedGoalError';
+    this.details = { goalRunId, status };
+  }
+}
+
 export interface CreateGoalRunInput {
   /** The requester — the principal the run acts for (`on_behalf_of`) and the one who confirms. */
   readonly requesterId: string;
@@ -250,6 +266,19 @@ async function proposedRunOfKey(
   return row ? { goalRunId: row.id, requesterId: row.on_behalf_of, status: row.status } : null;
 }
 
+/** The run a Turn proposed, whatever its status now — at most one (`goal_runs_one_per_turn`). */
+async function goalRunOfTurn(
+  client: PoolClient,
+  workspaceId: string,
+  turnId: string,
+): Promise<{ readonly id: string; readonly status: GoalRunStatus } | undefined> {
+  const result = await client.query<{ id: string; status: GoalRunStatus }>(
+    'select id, status from goal_runs where workspace_id = $1 and originated_in_turn_id = $2',
+    [workspaceId, turnId],
+  );
+  return result.rows[0];
+}
+
 /** How many runs for this requester are proposed — waiting to be confirmed or rejected. */
 async function proposedRunsOf(
   client: PoolClient,
@@ -375,6 +404,13 @@ export async function createGoalRun(
     });
     if (existing)
       return replayProposal(client, workspaceId, existing, input.checkAccounts === true);
+  }
+  // After the replay (a retry in the same Turn is answered), before the cap: rejecting a goal to
+  // make room would not help this Turn. Two calls of one Turn at once come from one requester, so
+  // the lock above orders them; the index stays the guarantee.
+  if (input.originatedInTurnId !== undefined) {
+    const ofTurn = await goalRunOfTurn(client, workspaceId, input.originatedInTurnId);
+    if (ofTurn) throw new TurnAlreadyProposedGoalError(ofTurn.id, ofTurn.status);
   }
   if (input.maxProposed !== undefined) {
     const proposed = await proposedRunsOf(client, workspaceId, input.requesterId);

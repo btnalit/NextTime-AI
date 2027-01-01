@@ -83,6 +83,7 @@ test.describe('S7-E acceptance: platform default entry model round-trips through
 
     try {
       await select.selectOption('fake/fake-echo');
+      await page.getByRole('button', { name: '保存', exact: true }).click();
       await expect(page.getByTestId('platform-default-model-saved')).toBeVisible({
         timeout: 15_000,
       });
@@ -99,9 +100,13 @@ test.describe('S7-E acceptance: platform default entry model round-trips through
       const cleanupSelect = page.getByTestId('platform-default-model-select');
       if (await cleanupSelect.isVisible().catch(() => false)) {
         await cleanupSelect.selectOption(PI_DEFAULT);
-        await expect(page.getByTestId('platform-default-model-saved')).toBeVisible({
-          timeout: 15_000,
-        });
+        const save = page.getByRole('button', { name: '保存', exact: true });
+        if (await save.isVisible()) {
+          await save.click();
+          await expect(page.getByTestId('platform-default-model-saved')).toBeVisible({
+            timeout: 15_000,
+          });
+        }
       }
     }
   });

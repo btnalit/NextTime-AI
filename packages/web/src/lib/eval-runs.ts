@@ -1,5 +1,6 @@
 import {
   type EvalBudgetWire,
+  type EvalRunSummaryWire,
   type EvalTrialCallWire,
   type EvalTrialError,
   type EvalTrialWire,
@@ -34,6 +35,16 @@ export function trialOutcomeStatus(
   if (trialVoided(trial)) return 'voided';
   if (trial.status === 'errored') return 'errored';
   return trial.verdict === 'passed' ? 'passed' : 'failed';
+}
+
+/** A 试跑's run in one status, from its counts (a run of one trial). */
+export function runOutcomeStatus(
+  run: Pick<EvalRunSummaryWire, 'running' | 'queued' | 'errored' | 'failed'>,
+): EvalTrialOutcome {
+  if (run.running > 0) return 'running';
+  if (run.queued > 0) return 'queued';
+  if (run.errored > 0) return 'errored';
+  return run.failed > 0 ? 'failed' : 'passed';
 }
 
 /** Why an `errored` trial ended without a verdict, in a sentence. */

@@ -401,6 +401,19 @@ export function Routed({
       );
       break;
     }
+    case 'myActionRequests':
+      page = (
+        <ApprovalQueuePage
+          http={session.http}
+          pushes={session.ws}
+          onSelect={(id, options) => navigate(id ? hrefs.approval(id) : hrefs.approvals(), options)}
+          section="mine"
+          sectionItemId={route.actionRequestId}
+          onSection={(tab, itemId, options) => navigate(hrefs.approvalsTab(tab, itemId), options)}
+          platformAdmin={session.user?.platformRole === 'admin'}
+        />
+      );
+      break;
     case 'goals': {
       const checkpointId = readCheckpoint(window.location.hash);
       page =
@@ -554,7 +567,7 @@ export function Routed({
       break;
     case 'catalog': {
       // Batch 4b (refactor plan §4.2): every `#/govern/catalog/<tab>` still opens — the four kinds
-      // of definition on 能力目录, 能力包 and 安装历史 on 能力包, and an old 管理员提案 link in
+      // of definition on 能力目录, 能力包 and 安装记录 on 能力包, and an old 管理员提案 link in
       // 审批中心, where the proposals are now.
       const { tab, itemId } = route;
       if (tab === 'proposals') {
@@ -567,7 +580,16 @@ export function Routed({
             tab={tab}
             onTabChange={(next) => navigate(hrefs.catalog(next))}
             itemId={itemId}
-            onSelectItem={(id, options) => navigate(hrefs.catalog(tab, id ?? undefined), options)}
+            // A pack's address is `packs/<name>` whether it is installed or not: what opens it
+            // from elsewhere need not know, and installing it does not move it.
+            onSelectItem={(id, options) =>
+              navigate(
+                id !== null && tab === 'installed'
+                  ? hrefs.catalog('packs', id)
+                  : hrefs.catalog(tab, id ?? undefined),
+                options,
+              )
+            }
             platformAdmin={session.user?.platformRole === 'admin'}
           />
         );

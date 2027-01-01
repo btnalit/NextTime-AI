@@ -8,6 +8,7 @@ import {
   type OperationAbsentAnswersWire,
   type OperationDefinitionChangeWire,
   type OperationGovernanceChangeWire,
+  type OperationParamSummaryWire,
   type PrincipalKind,
   type ProviderHealthWire,
   type Role,
@@ -279,6 +280,9 @@ export interface OperationCatalogRow {
    *  instance its calls act on — they queue only with calls on the same one. Absent: its calls
    *  queue with every call of the system. */
   readonly target?: OperationTargetFields;
+  /** Legacy 465 (`OperationSummaryWire.params`): what it takes. `[]` for nothing; absent when its
+   *  stored schema cannot be read, and from an older kernel. */
+  readonly params?: readonly OperationParamSummaryWire[];
 }
 
 /** S11 「门确认不存在」 A: what an observe Operation's declaration means, in a sentence — the

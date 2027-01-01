@@ -8,7 +8,12 @@ import { usePushToasts } from './usePushToasts.js';
 
 // The hook's toasts, as pushed (the legacy toast kit itself is not this test's subject).
 const pushed = vi.hoisted(
-  () => [] as { title: string; description?: string; action?: { label: string } }[],
+  () =>
+    [] as {
+      title: string;
+      description?: string;
+      action?: { label: string; onClick: () => void };
+    }[],
 );
 vi.mock('../components/ui/Toast.js', () => ({
   useToast: () => ({
@@ -86,11 +91,13 @@ describe('usePushToasts (#541 review N2)', () => {
     expect(pushed[0]?.action?.label).toMatch(/^去审批$/);
   });
 
-  it('the member it was requested for is told who decides, with no way onto the approvals page', async () => {
+  it('the member it was requested for is told who decides, and opens it among their own requests (C-017), never the approvals page', async () => {
     await renderFor('member');
     expect(pushed).toHaveLength(1);
     expect(pushed[0]?.title).toMatch(/^已提交审批：restart$/);
     expect(pushed[0]?.description).toMatch(/等待操作员或工作区所有者处理/);
-    expect(pushed[0]?.action).toBeUndefined();
+    expect(pushed[0]?.action?.label).toBe('看进度');
+    pushed[0]?.action?.onClick();
+    expect(window.location.hash).toBe('#/work/approvals/mine/ar-1');
   });
 });
