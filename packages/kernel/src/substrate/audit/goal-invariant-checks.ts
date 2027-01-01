@@ -4,8 +4,8 @@ import type { PoolClient } from 'pg';
 /**
  * substrate/audit/goal-invariant-checks (S11 GO1; docs/goal-orchestration-and-admin-agent-plan-
  * 2026-10-16.md §3.3): the scheduled checks for the goal-execution invariants I-G1, I-G2, I-G5,
- * I-G6 and I-G9 — since GO19a (docs/procedure-steps-in-goals-design-2026-12-22.md §6) I-G10 and
- * I-G15, and since RS3 (docs/goal-refutation-design-2026-12-23.md §3.2) I-G17, I-G18 and I-G19 —
+ * I-G6 and I-G9 — since GO19 (docs/procedure-steps-in-goals-design-2026-12-22.md §6) I-G10 to
+ * I-G12 and I-G15, and since RS3 (docs/goal-refutation-design-2026-12-23.md §3.2) I-G17, I-G18 and I-G19 —
  * run by `invariant-checks.ts`'s `runInvariantChecks` with the rest and exported as
  * the same `nexttime_invariant_violations{invariant="I-G…"}` gauges. Same posture as that module
  * (read its doc comment): read-only, cross-workspace, plain SQL against the tables that hold the
@@ -27,9 +27,11 @@ import type { PoolClient } from 'pg';
  * | I-G1 one Task per attempt | `tasks_step_attempt_uidx` missing or not a valid unique index; a `worker` StepRun whose attempt Tasks do not number exactly 1..`attempt_count` (GO19: a step of another kind has none, design §5); a StepRun with more than one unfinished attempt Task at once (attempts are sequential, one layer of retry); an attempt Task with more than one WorkerRun (S11 GO2: the advancer's Tasks have no Task-internal retry, so a second run means a retry layer under the StepRun's) |
  * | I-G2 only current-plan steps advance | a guard trigger of `goal_runs` / `plan_revisions` / `step_runs` (goal/0001) or `tasks_goal_step_immutable` (task/0007) missing or not enabled; an unfinished StepRun (`pending` … `failed`, not superseded) whose definition is not in its GoalRun's current plan unchanged — dropped or redefined without being superseded; a finished one whose key the current plan redefines; a key of the current plan with no live StepRun while the GoalRun runs; an attempt Task started under a revision outside its StepRun's live window or under a revision never accepted; an accepted revision off the chain that `based_on_revision` walks back from the current one (newer than it, or skipped by it — I-G3); a revision on that chain that is not accepted |
  * | I-G5 an outcome rests on verification or the requester's word — the goal's, and a step's success on its own checks (GO4b) | `goal_runs_status_guard` (goal/0005), `goal_acceptance_checks_guard`, `step_runs_acceptance_guard` or `step_acceptance_checks_guard` (goal/0006), `goal_absence_baselines_guard`, `goal_acceptance_checks_seen_before` or `step_acceptance_checks_seen_before` (goal/0012), `goal_check_baselines_guard` or `goal_acceptance_checks_baseline` (goal/0029), `action_requests_reconciliation_seen_before` (governance/0029), `goal_review_assessments_guard` (goal/0019) or `tasks_review_guard` (task/0014) missing or not enabled; a GoalRun completed by check (`verified_by_check`) other than `achieved` (a CHECK keeps a person's Decision off it), or whose latest acceptance round has a check not `passed`, a check on a plan other than the current one, no check the platform made (an observation, or a Fact of the graph — GO4c), a review (GO18 F7) — or no round at all; a GoalRun completed on a review (`reviewer_assessed`, GO18) other than `achieved`, with a person's Decision, or whose latest round has a check not `passed`, one off the current plan, no review or a requester's confirmation — or no round at all; or (either basis) whose latest round has a check not as the plan in force declares it, or lacks one it declares (goal/0007, review #493 on GO4c); a GoalRun completed on the requester's word whose outcome Decision is not the requester's own, approved, naming the run and that outcome; a `passed` acceptance check with no evidence — an observation without an Observation of that check that satisfied its predicate, an absence check without one in which the gate confirmed the thing is not there or without an earlier baseline of its call that saw the thing (I-AB1, S11 「门确认不存在」 B-c), a fact check whose Fact is not the Link it names (GO4c), a confirmation without the requester's own Decision for that check, a review without its assessment passing it (GO18); in a run with `baselines_required`, a `passed` observation or fact check of the goal's whose latest baseline of that check by then, older than its evidence, is not as its plan says — did not hold for a change, held for a `hold` (I-BL1, I-BL2, RS2) — or that has none; a succeeded StepRun whose plan entry declares acceptance checks with no round of them, or whose latest round has a check not `passed` for its current attempt, lacks one it declares, or has one not as its plan entry declares it; a `passed` step acceptance check without its evidence, as for the goal's; the platform's `effect_seen` on a reconciled action resting on a "not there" answer without the request's own absence reconcile check under a confirmed version, or without an earlier baseline of its call that saw the thing before the action was raised (I-AB1, S11 「门确认不存在」 reconcile). A step's `observe_compare` check (OC-0) is one a later version made: what it declares and rests on is not judged here, neither as a breach nor as vouched for |
- * | I-G6 budget | a `running` GoalRun past its wall-clock budget by more than the grace period; or over its token, step or revision budget with no Task of it still running and nothing finished for the grace period — the advancer checks budgets between steps, so a Task that overshoots mid-run is not counted until it ends, and a run whose Worker steps all wait behind a person's decision has nothing for its tokens to stop (GO19a); or (S11 GO10) running with more autonomous planning rounds that ran a planner than `GOAL_PLANNER_NO_PROGRESS_LIMIT` since the later of its confirmation, its latest resume (`goal_run.resume`) and its latest step that succeeded — the breaker pauses it `no_progress` before another opens |
+ * | I-G6 budget | a `running` GoalRun past its wall-clock budget by more than the grace period; or over its token, step or revision budget with no Task of it still running and nothing finished for the grace period — the advancer checks budgets between steps, so a Task that overshoots mid-run is not counted until it ends, and a run whose Worker steps all wait behind a person's decision or an action has nothing for its tokens to stop (GO19); or (S11 GO10) running with more autonomous planning rounds that ran a planner than `GOAL_PLANNER_NO_PROGRESS_LIMIT` since the later of its confirmation, its latest resume (`goal_run.resume`) and its latest step that succeeded — the breaker pauses it `no_progress` before another opens |
  * | I-G9 only live steps act | `action_requests_status_guard` (governance/0021, the `withdrawn` guard) or `action_requests_step_run_immutable` (governance/0022) missing or not enabled; a request of a cancelled StepRun, or of a cancelling / cancelled GoalRun, or of a superseded StepRun that the superseding revision did not release (`plan_revisions.removals`, goal/0004), still awaiting a decision or approved and queued (it is withdrawn in the transaction that cancels or revises); a request of a cancelled StepRun, or of a superseded one not released, that started executing after the step ended; a request created after its StepRun was superseded or cancelled; a request whose StepRun is not the one its Worker's Task runs for, or that records a StepRun with no Worker's Task behind it — unless that is an `operation` step, whose requests are the platform's (GO19) |
  * | I-G10 only a Worker's step has Tasks | `tasks_goal_step_kind` (task/0023) or `step_runs_kind` (goal/0028) missing or not enabled; a Task that names an `operation` or `approval` step; a StepRun whose `kind` is not what its plan entry says |
+ * | I-G11 the platform acts only for a goal step its requester confirmed | `action_requests_platform_guard` (governance/0052) missing or not enabled; a platform ActionRequest without a step, for another than an `operation` step, made for another than the goal's requester, of a read-only goal, or not for the gate, Operation and definition its step's plan entry names (I-G13) |
+ * | I-G12 one request per attempt of an operation step, and the step follows it | `step_runs_operation_guard` (goal/0031) missing or not enabled; `action_requests_step_attempt_uidx` missing or not a valid unique index; an attempt with more than one platform request; a platform request of an attempt its step never started; a started operation step whose recorded request is none, not one the platform made for it in that attempt or an earlier one, or an earlier one's where that attempt has its own; an operation step that succeeded though its request did not run |
  * | I-G15 a person decides a checkpoint, and only that moves it | `step_approvals_guard`, `step_runs_approval_guard` or `step_runs_withdraw_approval` (goal/0028) missing or not enabled; an approved or rejected StepApproval decided by another than a person of the workspace, by the requester when the plan does not let them or by another when it asks the requester, or without that person's own Decision of it that names the goal; an approval step that waits without a pending request of its attempt, or a pending request whose step does not wait on it; an approval step that succeeded without an approved request of its attempt, or failed without a rejected or expired one |
  * | I-G17 a refutation is of an achieved goal | a row of `goal_refutations` whose GoalRun is not `completed` as `achieved` — a refutation never changes the run, and a completed run never changes |
  * | I-G18 only the requester refutes, and takes it back | a refutation whose giver is not its GoalRun's requester or not a person of the workspace, or withdrawn by another than its giver |
@@ -121,6 +123,22 @@ function triggersEnabled(
   };
 }
 
+/** The unique index `index` of `table` missing, not unique or not valid. */
+function uniqueIndexValid(table: string, index: string): Condition {
+  return {
+    label: 'index',
+    sql: `select $1::text as workspace_id, $2::text as id,
+                 'missing or not a valid unique index' as detail
+          where not exists (
+            select 1 from pg_index i
+              join pg_class c on c.oid = i.indexrelid
+             where c.relname = $2
+               and i.indisunique and i.indisvalid
+          )`,
+    params: [table, index],
+  };
+}
+
 // -------------------------------------------------------------------------------------------
 // I-G1 — each attempt of a StepRun is at most one Task.
 // -------------------------------------------------------------------------------------------
@@ -133,17 +151,7 @@ export async function checkIG1(
     client,
     'I-G1',
     [
-      {
-        label: 'index',
-        sql: `select 'tasks' as workspace_id, 'tasks_step_attempt_uidx' as id,
-                     'missing or not a valid unique index' as detail
-              where not exists (
-                select 1 from pg_index i
-                  join pg_class c on c.oid = i.indexrelid
-                 where c.relname = 'tasks_step_attempt_uidx'
-                   and i.indisunique and i.indisvalid
-              )`,
-      },
+      uniqueIndexValid('tasks', 'tasks_step_attempt_uidx'),
       {
         label: 'attempts',
         sql: `select s.workspace_id, s.id,
@@ -926,12 +934,12 @@ export async function checkIG6(
                        g.budget_max_steps, g.budget_max_revisions,
                        -- What the run's calls counted, as the budget is judged (legacy 967 stage 2).
                        coalesce(sum(t.tokens_counted), 0) as tokens,
-                       -- Every attempt of every step, an approval step's too (GO19a).
+                       -- Every attempt of every step, whatever its kind (GO19).
                        (select coalesce(sum(s.attempt_count), 0) from step_runs s
                          where s.workspace_id = g.workspace_id and s.goal_run_id = g.id) as steps,
                        exists (select 1 from step_runs s
                                 where s.workspace_id = g.workspace_id and s.goal_run_id = g.id
-                                  and s.kind <> 'approval'
+                                  and s.kind = 'worker'
                                   and s.status in ('ready', 'running', 'waiting', 'failed')
                        ) as tokens_stop_a_step,
                        count(t.id) filter (
@@ -1084,7 +1092,7 @@ export async function checkIG9(
 }
 
 // -------------------------------------------------------------------------------------------
-// I-G10, I-G15 — GO19a: a step that asks a person.
+// I-G10, I-G11, I-G12, I-G15 — GO19: a step that is an action, or asks a person.
 // -------------------------------------------------------------------------------------------
 
 export async function checkIG10(
@@ -1115,6 +1123,132 @@ export async function checkIG10(
                        || ${stepKind('s')} as detail
                 from step_runs s
                where s.kind <> ${stepKind('s')}
+               order by s.updated_at desc, s.id desc`,
+      },
+    ],
+    sampleLimit,
+  );
+}
+
+export async function checkIG11(
+  client: PoolClient,
+  sampleLimit: number,
+): Promise<GoalInvariantCheckResult> {
+  return runConditions(
+    client,
+    'I-G11',
+    [
+      triggersEnabled('guard', [['action_requests', 'action_requests_platform_guard']]),
+      {
+        label: 'not-of-its-step',
+        sql: `select ar.workspace_id, ar.id,
+                     'for ' || ar.on_behalf_of || ' in step '
+                       || coalesce(s.step_key || ', kind ' || s.kind, 'none') || ', requester '
+                       || coalesce(g.on_behalf_of::text, 'none')
+                       || case when g.read_only then ', read-only goal' else '' end as detail
+                from action_requests ar
+                left join step_runs s
+                  on s.workspace_id = ar.workspace_id and s.id = ar.step_run_id
+                left join goal_runs g
+                  on g.workspace_id = s.workspace_id and g.id = s.goal_run_id
+               where ar.actor_runtime = 'platform'
+                 and (s.kind is distinct from 'operation'
+                      or g.on_behalf_of is distinct from ar.on_behalf_of
+                      or g.read_only)
+               order by ar.requested_at desc, ar.id desc`,
+      },
+      {
+        label: 'not-as-confirmed',
+        sql: `select ar.workspace_id, ar.id,
+                     ar.action_kind || ' of gate ' || ar.gatekeeper_id || ', definition '
+                       || coalesce(ar.operation_digest, 'none') || ', step ' || s.step_key
+                       || ' names ' || coalesce((e.entry -> 'operation')::text, 'none') as detail
+                from action_requests ar
+                join step_runs s on s.workspace_id = ar.workspace_id and s.id = ar.step_run_id
+                left join lateral (
+                  select step as entry
+                    from plan_revisions pr
+                   cross join lateral jsonb_array_elements(pr.plan -> 'steps') as step
+                   where pr.workspace_id = s.workspace_id and pr.goal_run_id = s.goal_run_id
+                     and pr.revision = s.introduced_in_revision and step ->> 'key' = s.step_key
+                   limit 1) e on true
+               where ar.actor_runtime = 'platform' and s.kind = 'operation'
+                 and (ar.gatekeeper_id::text
+                        is distinct from lower(e.entry #>> '{operation,gatekeeperId}')
+                      or ar.action_kind is distinct from e.entry #>> '{operation,name}'
+                      or ar.operation_digest is distinct from e.entry #>> '{operation,digest}')
+               order by ar.requested_at desc, ar.id desc`,
+      },
+    ],
+    sampleLimit,
+  );
+}
+
+export async function checkIG12(
+  client: PoolClient,
+  sampleLimit: number,
+): Promise<GoalInvariantCheckResult> {
+  return runConditions(
+    client,
+    'I-G12',
+    [
+      triggersEnabled('guard', [['step_runs', 'step_runs_operation_guard']]),
+      uniqueIndexValid('action_requests', 'action_requests_step_attempt_uidx'),
+      {
+        label: 'several-of-an-attempt',
+        sql: `select ar.workspace_id, ar.step_run_id as id,
+                     count(*) || ' requests of attempt ' || ar.step_attempt as detail
+                from action_requests ar
+               where ar.actor_runtime = 'platform'
+               group by ar.workspace_id, ar.step_run_id, ar.step_attempt
+              having count(*) > 1
+               order by max(ar.requested_at) desc, ar.step_run_id`,
+      },
+      {
+        label: 'attempt-not-started',
+        sql: `select ar.workspace_id, ar.id,
+                     'made for attempt ' || coalesce(ar.step_attempt::text, 'none') || ', step '
+                       || s.step_key || ' has started ' || s.attempt_count as detail
+                from action_requests ar
+                join step_runs s on s.workspace_id = ar.workspace_id and s.id = ar.step_run_id
+               where ar.actor_runtime = 'platform'
+                 and coalesce(ar.step_attempt > s.attempt_count, true)
+               order by ar.requested_at desc, ar.id desc`,
+      },
+      {
+        label: 'request-not-its-own',
+        sql: `select s.workspace_id, s.id,
+                     'step ' || s.step_key || ', attempt ' || s.attempt_count || ', request '
+                       || coalesce(s.action_request_id::text, 'none') as detail
+                from step_runs s
+               where s.kind = 'operation' and s.attempt_count > 0
+                 and not exists (
+                   select 1 from action_requests ar
+                    where ar.workspace_id = s.workspace_id and ar.id = s.action_request_id
+                      and ar.step_run_id = s.id and ar.actor_runtime = 'platform'
+                      and ar.step_attempt <= s.attempt_count
+                      -- An attempt given an earlier one's request back has none of its own (I-G4).
+                      and not exists (
+                        select 1 from action_requests own
+                         where own.workspace_id = s.workspace_id and own.step_run_id = s.id
+                           and own.actor_runtime = 'platform'
+                           and own.step_attempt = s.attempt_count and own.id <> ar.id))
+               order by s.updated_at desc, s.id desc`,
+      },
+      {
+        label: 'succeeded-without-running',
+        sql: `select s.workspace_id, s.id,
+                     'step ' || s.step_key || ', request ' || coalesce(ar.status, 'none') as detail
+                from step_runs s
+                left join action_requests ar
+                  on ar.workspace_id = s.workspace_id and ar.id = s.action_request_id
+               where s.kind = 'operation' and s.status = 'succeeded'
+                 and not coalesce(
+                       ar.status in ('executed', 'verified')
+                       -- Once seen to have run it may be compensated after the step succeeded.
+                       or (ar.status in ('failed', 'compensated')
+                           and ar.failure_kind = 'outcome_unknown'
+                           and ar.reconciliation = 'effect_seen'), false)
                order by s.updated_at desc, s.id desc`,
       },
     ],
@@ -1264,17 +1398,7 @@ export async function checkIG19(
     'I-G19',
     [
       triggersEnabled('guard', [['goal_refutations', 'goal_refutations_guard']]),
-      {
-        label: 'index',
-        sql: `select 'goal_refutations' as workspace_id, 'goal_refutations_live_uidx' as id,
-                     'missing or not a valid unique index' as detail
-              where not exists (
-                select 1 from pg_index i
-                  join pg_class c on c.oid = i.indexrelid
-                 where c.relname = 'goal_refutations_live_uidx'
-                   and i.indisunique and i.indisvalid
-              )`,
-      },
+      uniqueIndexValid('goal_refutations', 'goal_refutations_live_uidx'),
       {
         label: 'several-in-force',
         sql: `select r.workspace_id, r.goal_run_id as id,

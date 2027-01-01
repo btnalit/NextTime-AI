@@ -3,6 +3,7 @@ import {
   type GoalRunEvent,
   type GoalRunPauseReason,
   type GoalRunStatus,
+  type OperationPlanStep,
   type StepRunEvent,
   type StepRunFailureCategory,
   type StepRunStatus,
@@ -16,14 +17,22 @@ import type { PoolClient } from 'pg';
 import { type PoolLike, withWorkspace } from '../../adapters/db/pool.js';
 import type { TaskUpstreamFilesInput } from '../../adapters/supervisor-client/index.js';
 import {
+  ActionInDoubtError,
   type StepActionOutcome,
   ensureReconcileCheck,
   listStepActionOutcomes,
+  readStepActionOutcome,
   stepIdempotencyKey,
 } from '../../governance/approval/index.js';
+import { lockIssuingAuthority } from '../../governance/capability/index.js';
+import {
+  GatekeeperDetachedError,
+  findOpenGateDetachment,
+} from '../../governance/gatekeepers/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
 import { guardExternalPort } from '../../substrate/tx-external-call/index.js';
 import { writeProbeHoldRefusal } from '../eval-seal/index.js';
+import { type GovernedRequestRefusal, raiseGovernedRequest } from '../gates/index.js';
 import {
   type LiveGoalTask,
   type PlannerTemplate,
@@ -48,6 +57,7 @@ import {
   readGoalRunUsage,
   readStepAttemptTask,
   readTaskHandoff,
+  requesterStartAuthority,
   resolveQuotas,
   startStepAttemptTask,
   terminateTaskWith,
@@ -88,7 +98,12 @@ import {
   chainStalled,
   decideStepContinuation,
 } from './continuation.js';
-import { type StepActionEffect, actionDisposition, stepActionEffect } from './disposition.js';
+import {
+  type StepActionEffect,
+  actionDisposition,
+  operationStepEffect,
+  stepActionEffect,
+} from './disposition.js';
 import { type GoalMoveActor, moveGoalRun, moveStepRun } from './moves.js';
 import {
   DEFAULT_MAX_ATTEMPTS,
@@ -97,7 +112,6 @@ import {
   type StepAcceptanceCheck,
   checksNotMade,
   isPlatformAcceptanceCheck,
-  kindNotRun,
   planStep,
   roundAcceptance,
   samePlanEntry,
@@ -133,9 +147,10 @@ import type { GoalRunRow, PlanRevisionRow, StepRunRow } from './types.js';
 /**
  * application/goal/advance (S11 GO2; plan §4.2, §4.7, §4.9): one advance of one GoalRun — the
  * deterministic rules that move its steps, in one transaction under the requester's workspace
- * context, GoalRun row locked first (every writer under a GoalRun takes that lock before any
- * StepRun's; the guards take it too). The advancer calls no model and holds no credential: every
- * rule below reads rows and moves rows.
+ * context, the requester's authority locked first (GO19b: an operation step's action is requested on
+ * it) and the GoalRun row next (every writer under a GoalRun takes that lock before any StepRun's;
+ * the guards take it too). The advancer calls no model and holds no credential: every rule below
+ * reads rows and moves rows.
  *
  * A `cancelling` GoalRun is advanced by `cancelling.ts` (S11 GO3a): it waits for its Tasks to end
  * — terminating them after the commit — and its executing actions to end, then is `cancelled`. A
@@ -168,12 +183,17 @@ import type { GoalRunRow, PlanRevisionRow, StepRunRow } from './types.js';
  *      GO5d-1, §4.7, legacy 358) is reworked once; every other category pauses the GoalRun. A step
  *      no longer part of the current plan is not judged at all (I-G2: a late result is kept on
  *      its Task, it moves nothing) and the GoalRun pauses `needs_decision`. So it does, whatever
- *      the phase, at a step of a kind this version does not run (GO19: `operation` — only the plan of
- *      a goal a later version made holds one): nothing of it is judged or started, and it stays where
- *      it is for the version that runs it. And at a Worker step with an acceptance check this version
- *      does not make (OC-0: `observe_compare`, likewise): no attempt of it starts and no round of it
- *      opens or is judged; an attempt that was running is recorded, and the step waits on its
- *      acceptance.
+ *      the phase, at a step with an acceptance check this version does not make (OC-0:
+ *      `observe_compare` — only the plan of a goal a later version made holds one): no attempt of it
+ *      starts and no round of it opens or is judged; an attempt that was running is recorded, and the
+ *      step waits on its acceptance.
+ *      **An operation step** (GO19b) has no Task: its attempt is the one ActionRequest the platform
+ *      made for it (`action_request_id`, I-G12), and is judged by that request alone. In flight or in
+ *      doubt, the step waits as a Worker's does, the platform's reconcile check being the one the
+ *      step declares. It ran — `effect_seen` included — and the step goes on to its acceptance, or
+ *      succeeds. `not_delivered` fails it `transient`, and phase B makes a new request. Everything
+ *      else fails it for a person: refused by a rule or an approver, expired, withdrawn
+ *      (`action_refused`), found to have no effect (`outcome_unknown`).
  *      **An approval step** (GO19a, `step-approvals.ts`) has no Task: it waits for a person
  *      (`waiting(step_approval)`), whose decision moves it in its own transaction. Here, only its
  *      time running out does: the request `expired` and the step `failed(not_approved)` together,
@@ -203,7 +223,9 @@ import type { GoalRunRow, PlanRevisionRow, StepRunRow } from './types.js';
  *      part of the current plan: `failed → ready`. A rework is the step's next attempt, counted
  *      against `maxAttempts` and the goal's step budget like any other; its Task carries what it
  *      redoes (`rework_of`: the attempt and its last refused report), which the Worker reads
- *      (`get_task`). Past the limit, the GoalRun pauses `needs_decision`.
+ *      (`get_task`). Past the limit, the GoalRun pauses `needs_decision`. An operation step retried
+ *      by a person after its acceptance failed is not run again (I-G4): the attempt is the same
+ *      request's, and only verifies again (GO19b).
  *   C. **Unblock** (running or paused). A `pending` step whose dependencies all succeeded becomes
  *      `ready` — after re-checking that its definition is still the current plan's entry (the
  *      database does not check this on `ready`). A skipped dependency counts as done.
@@ -242,7 +264,15 @@ import type { GoalRunRow, PlanRevisionRow, StepRunRow } from './types.js';
  *      never failed), then each
  *      `ready` approval step is asked (GO19a: `ready → running → waiting(step_approval)`, its request
  *      made — or, when nobody may decide it, the run pauses `needs_decision` and no attempt is
- *      spent); it uses no tokens, so a spent token budget stops the Worker steps and not it. Then each
+ *      spent). Then each `ready` operation step acts (GO19b, design §9.2): the platform requests its
+ *      Operation for the requester through `application/gates/governed-request.ts`, the one function
+ *      every request goes through — their authority, Grant and policy as they stand now, the
+ *      definition the plan was confirmed with (I-G13) — and the step moves `ready → running` naming
+ *      that request, then on to where the request already is. Refused before there is a request, no
+ *      attempt is spent and the run pauses: `authority_lost` when the requester may no longer do it,
+ *      `awaiting_reconcile` beside an earlier action of the step in doubt, otherwise
+ *      `needs_decision` ({@link operationRefusalPause}). Neither kind uses tokens, so a spent token
+ *      budget stops the Worker steps and not them. Then each
  *      `ready` Worker step starts one attempt while the step budget allows, the attempts of one advance
  *      splitting the goal's token headroom (`readGoalRunTokenHeadroom`: the budget less what every
  *      Task of the run holds — a live Task its own budget), so the live Tasks' budgets together
@@ -595,10 +625,15 @@ function sealRefusedStartDetail(
     : `step ${stepKey}: attempt ${attempt} did not start: what its Worker would start with (the step's input, the Worker's system prompt, the platform's appended instructions or a Skill it mounts) carries content reserved for evaluation (evaluation_withheld), and a retry is refused the same way, since it keeps this attempt's Worker version and Skills — revise the plan so the step's input leaves it out or the step uses a Worker version without it (a workspace owner or builder publishes one); if it is in the platform's appended instructions, a platform administrator changes them in Platform settings, then retry the step; or cancel`;
 }
 
-/** GO19: why the run pauses at a step of a kind this version does not run. The step keeps where it
- *  stands, so the version that runs it goes on from there. */
-function kindNotRunDetail(entry: PlanStep): string {
-  return `${kindNotRun(entry)} — resume the run once the platform does, or cancel it`;
+/** A plan's step that does something, as an approval step does not. */
+type WorkPlanStep = Exclude<PlanStep, { readonly kind: 'approval' }>;
+
+/** What a retry of a step whose acceptance failed does — GO19b: an operation step's action ran, and
+ *  the same request is never run twice (I-G4). */
+function redoneBy(step: StepRunRow): string {
+  return step.kind === 'operation'
+    ? 'only its checks are made again: its action ran and is not run again unless the plan changes the step'
+    : 'its work is done again';
 }
 
 /** OC-0: why the run pauses at a step with acceptance checks this version does not make; `null` when
@@ -646,6 +681,61 @@ export function refusalPause(refusal: StepAttemptRefusal): GoalRunPauseReason | 
         return 'budget_exhausted';
       }
       return 'needs_decision';
+  }
+}
+
+/** GO19b: why the platform made no request for an attempt of an operation step — the pause, and what
+ *  the requester can do about it. No attempt is spent: the step stays `ready`. */
+export function operationRefusalPause(
+  operation: OperationPlanStep['operation'],
+  refusal: GovernedRequestRefusal,
+): { readonly reason: GoalRunPauseReason; readonly detail: string } {
+  const gate = `gate ${operation.gatekeeperId}`;
+  const named = `Operation ${operation.name} of ${gate}`;
+  const needsDecision = (detail: string) => ({ reason: 'needs_decision' as const, detail });
+  switch (refusal.reason) {
+    case 'role':
+      return {
+        reason: 'authority_lost',
+        detail: `the requester's role (${refusal.role}) no longer requests actions`,
+      };
+    case 'gate_not_granted':
+      return {
+        reason: 'authority_lost',
+        detail: `the requester may no longer act on ${gate}`,
+      };
+    case 'agents_paused':
+      return needsDecision(
+        'the evaluation seal paused the agents acting for the requester, so the platform takes no action for them until the workspace owner releases the pause',
+      );
+    case 'gate_not_enabled':
+      return needsDecision(
+        `${gate} is not enabled in this workspace now — enable it and resume, revise the plan or cancel`,
+      );
+    case 'disabled_by_platform':
+      return needsDecision(
+        `${named} is disabled by the platform (${refusal.cutoff}) — resume once it is allowed again, revise the plan or cancel`,
+      );
+    case 'gatekeeper_detached':
+      return needsDecision(
+        `a workspace owner detached ${gate} from this workspace — resume once it is attached again and the requester was given access to it, revise the plan or cancel`,
+      );
+    case 'unknown_operation':
+      return needsDecision(
+        `${named} has no published definition now${refusal.operationStatus === 'deprecated' ? ' (it is deprecated)' : ''} — revise the plan or cancel`,
+      );
+    case 'not_execute_class':
+      return needsDecision(
+        `${named} only reads now, so it is not an action a step takes — revise the plan or cancel`,
+      );
+    case 'definition_changed':
+      return needsDecision(
+        `the published definition of ${named} is not the one the plan was confirmed with (I-G13) — revise the step to take the definition published now, or cancel`,
+      );
+    case 'redacted_params':
+      return needsDecision(
+        `${refusal.count} of its params hold a value that was redacted as a suspected credential (${refusal.paths.join(', ')}), which the gate would take for the value itself — revise the plan or cancel`,
+      );
   }
 }
 
@@ -719,6 +809,10 @@ async function advanceInTransaction(
     deps.pool,
     { workspaceId: target.workspaceId, principalId: target.requesterId },
     async (client) => {
+      // GO19b: the requester's authority first, as everywhere (governance/0043), and on every
+      // advance: an operation step's request is made on it, under this run's row. A disable or a
+      // revoked Grant waits for this transaction or is seen by it, never falls in between.
+      await lockIssuingAuthority(client, target.workspaceId, target.requesterId);
       const goal = await lockGoalRun(client, target.workspaceId, target.goalRunId);
       if (!goal) {
         return {
@@ -1041,23 +1135,26 @@ class Advance {
     return planStep(await this.plan(step.introducedInRevision), step.stepKey);
   }
 
-  /** {@link entry} of a step this version runs; otherwise `null`, and the run pauses for a person:
-   *  the entry is unreadable, or (GO19) it is of a kind only a later version runs. */
+  /** {@link entry} of a step that does something — a Worker's, or an operation (GO19b); otherwise
+   *  `null`, and the run pauses for a person. */
+  private async workEntry(step: StepRunRow): Promise<WorkPlanStep | null> {
+    const entry = await this.entry(step);
+    if (entry && entry.kind !== 'approval') return entry;
+    await this.pause('needs_decision', `step ${step.stepKey}: its plan entry is unreadable`);
+    return null;
+  }
+
+  /** {@link workEntry} of a step a Worker runs. */
   private async workerEntry(step: StepRunRow): Promise<WorkerPlanStep | null> {
     const entry = await this.entry(step);
     if (entry && isWorkerPlanStep(entry)) return entry;
-    await this.pause(
-      'needs_decision',
-      entry ? kindNotRunDetail(entry) : `step ${step.stepKey}: its plan entry is unreadable`,
-    );
+    await this.pause('needs_decision', `step ${step.stepKey}: its plan entry is unreadable`);
     return null;
   }
 
   /** The acceptance checks `entry` declares, when this version makes each of them; otherwise `null`,
    *  and the run pauses for a person (OC-0). */
-  private async checksToMake(
-    entry: WorkerPlanStep,
-  ): Promise<readonly StepAcceptanceCheck[] | null> {
+  private async checksToMake(entry: WorkPlanStep): Promise<readonly StepAcceptanceCheck[] | null> {
     const notMade = checksNotMadeDetail(entry);
     if (notMade === null) return (entry.acceptance ?? []).filter(isStepCheckMade);
     await this.pause('needs_decision', notMade);
@@ -1128,18 +1225,16 @@ class Advance {
       await this.settleApproval(step);
       return;
     }
-    // GO19: what an operation step waits on is a later version's to judge.
-    const defined = await this.entry(step);
-    if (defined && !isWorkerPlanStep(defined)) {
-      await this.pause('needs_decision', kindNotRunDetail(defined));
-      return;
-    }
     // GO4b: the attempt's work was judged done when the step started waiting on its acceptance.
     if (
       step.status === 'waiting' &&
       (step.waitingReason === 'acceptance' || step.waitingReason === 'acceptance_unavailable')
     ) {
       await this.verifyStep(step);
+      return;
+    }
+    if (step.kind === 'operation') {
+      await this.settleOperation(step);
       return;
     }
     const task = await readStepAttemptTask(this.client, this.ws, step.id, step.attemptCount);
@@ -1274,6 +1369,69 @@ class Advance {
     }
   }
 
+  /**
+   * GO19b: an operation step whose attempt has started — judged by the one request that attempt
+   * acts through (`action_request_id`), never by another of the step's: in flight or in doubt, the
+   * step waits; it ran, the step goes on to its acceptance or succeeds; otherwise it fails — for a
+   * person, unless the request never reached its gate (phase B makes a new one). See the module
+   * comment, phase A.
+   */
+  private async settleOperation(step: StepRunRow): Promise<void> {
+    const request =
+      step.actionRequestId === null
+        ? null
+        : await readStepActionOutcome(this.client, this.ws, step.id, step.actionRequestId);
+    if (!request) {
+      await this.pause(
+        'needs_decision',
+        `step ${step.stepKey}: attempt ${step.attemptCount} has no request (I-G12)`,
+      );
+      return;
+    }
+    const audit = { attempt: step.attemptCount, actionRequestId: request.id };
+    const effect = operationStepEffect(request);
+    if (effect.kind === 'wait' && effect.waitingReason === 'approval') {
+      await this.holdStep(step, 'approval', audit);
+      return;
+    }
+    // I-G2, as for a Worker's attempt: a step out of the current plan is not judged.
+    if (!(await this.inCurrentPlan(step))) {
+      await this.pause('needs_decision', `step ${step.stepKey}: no longer in the current plan`);
+      return;
+    }
+    if (effect.kind === 'wait') {
+      await this.holdStep(step, 'reconcile', audit);
+      const forPerson = await this.reconcileByPlatform(step, [request]);
+      if (forPerson !== null) await this.pause('awaiting_reconcile', forPerson);
+      return;
+    }
+    if (effect.kind === 'clear') {
+      const entry = await this.workEntry(step);
+      if (!entry) return;
+      if ((entry.acceptance ?? []).length === 0) {
+        await this.moveStep(step, 'succeed', { audit });
+        return;
+      }
+      await this.holdStep(step, 'acceptance', audit);
+      // A paused run observes nothing: its resume opens the round (`verifyStep`).
+      if (this.status !== 'running') return;
+      const checks = await this.checksToMake(entry);
+      if (checks) await this.openStepRound(step, checks);
+      return;
+    }
+    await this.moveStep(step, 'fail', {
+      failureCategory: effect.failureCategory,
+      audit: { ...audit, requestStatus: request.status, requestFailureKind: request.failureKind },
+    });
+    if (effect.failureCategory === 'transient') return;
+    await this.pause(
+      'needs_decision',
+      effect.failureCategory === 'outcome_unknown'
+        ? `step ${step.stepKey}: its action was found to have no effect and is not run again on its own — decide to run it again, then retry the step, revise the plan or cancel`
+        : `step ${step.stepKey}: attempt ${step.attemptCount}: its action was not taken (${request.failureKind ?? request.status}) — retry the step to ask again, revise the plan or cancel`,
+    );
+  }
+
   /** Legacy 967 stage 3 (W3-2): what becomes of a completed attempt with a clear effect, given its
    *  handoff (`continuation.ts`). Reads the judgment, the step's attempt limit, the chain so far and
    *  `task.max_continuations` only when there is a handoff. W3-3b: for an attempt judged near that
@@ -1351,7 +1509,8 @@ class Advance {
 
   /**
    * GO3d: the outcome-unknown requests among `outcomes` that the step declared a reconcile check
-   * for (`plan.ts`, matched by business identity, I-G4) get the platform's check
+   * for (`plan.ts`, matched by business identity, I-G4 — an operation step's declaration is of its
+   * one request, GO19b) get the platform's check
    * (`ensureReconcileCheck`; `reconcile-check.ts` runs it while the step waits in a running run,
    * and its result sets the run due). Returns `null` when every such request has a check still
    * pending — the step waits and the run does not pause; otherwise why a person is needed: a
@@ -1363,29 +1522,31 @@ class Advance {
     step: StepRunRow,
     outcomes: readonly StepActionOutcome[],
   ): Promise<string | null> {
-    const declarations = (await this.workerEntry(step))?.reconcile ?? [];
-    const declarationOf = (request: StepActionOutcome) =>
-      declarations.find(
-        (declaration) =>
-          request.idempotencyKey ===
-          stepIdempotencyKey({
-            stepRunId: step.id,
-            gatekeeperId: declaration.action.gatekeeperId,
-            actionKind: declaration.action.operation,
-            params: declaration.action.params,
-          }),
-      );
+    const entry = await this.workEntry(step);
+    const checkOf = (request: StepActionOutcome) =>
+      entry?.kind === 'operation'
+        ? entry.reconcile?.check
+        : entry?.reconcile?.find(
+            (declaration) =>
+              request.idempotencyKey ===
+              stepIdempotencyKey({
+                stepRunId: step.id,
+                gatekeeperId: declaration.action.gatekeeperId,
+                actionKind: declaration.action.operation,
+                params: declaration.action.params,
+              }),
+          )?.check;
     let forPerson: string | null = null;
     for (const request of outcomes) {
       if (actionDisposition(request) !== 'reconcile') continue;
-      const declaration = declarationOf(request);
-      if (!declaration) {
+      const observationCheck = checkOf(request);
+      if (!observationCheck) {
         forPerson ??= `step ${step.stepKey}: an action of attempt ${step.attemptCount} may have run (outcome unknown)`;
         continue;
       }
       const check = await ensureReconcileCheck(this.client, this.ws, {
         actionRequestId: request.id,
-        observationCheck: declaration.check,
+        observationCheck,
       });
       if (check.status !== 'pending') {
         forPerson ??= `step ${step.stepKey}: the platform's reconcile check of an action of attempt ${step.attemptCount} ${check.status === 'not_seen' ? 'did not see its effect' : 'could not be made'}`;
@@ -1417,7 +1578,7 @@ class Advance {
    * does not make (OC-0) the step stays as it is, whatever its round came to.
    */
   private async verifyStep(step: StepRunRow): Promise<void> {
-    const entry = await this.workerEntry(step);
+    const entry = await this.workEntry(step);
     const checks = entry && (await this.checksToMake(entry));
     if (!checks) return;
     if (step.waitingReason === 'acceptance_unavailable') {
@@ -1467,7 +1628,7 @@ class Advance {
       if (await this.deferToPlanner(row)) return;
       await this.pause(
         'needs_decision',
-        `step ${step.stepKey}: attempt ${step.attemptCount}: ${named.join('; ')}; retry the step (its work is done again), revise the plan or cancel`,
+        `step ${step.stepKey}: attempt ${step.attemptCount}: ${named.join('; ')}; retry the step (${redoneBy(step)}), revise the plan or cancel`,
       );
       return;
     }
@@ -1512,7 +1673,7 @@ class Advance {
   /** A new attempt of a failed step — a transient failure's retry, or (`rework`) the one rework of
    *  a contract violation. See the module comment, phase B. */
   private async retryStep(step: StepRunRow, rework: boolean): Promise<void> {
-    const entry = await this.workerEntry(step);
+    const entry = await this.workEntry(step);
     if (!entry) return;
     const maxAttempts = entry.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
     if (step.attemptCount >= maxAttempts) {
@@ -1667,21 +1828,22 @@ class Advance {
     }
     const ready = live.filter((step) => step.status === 'ready');
     const asks = ready.filter((step) => step.kind === 'approval');
+    const operations = ready.filter((step) => step.kind === 'operation');
     const usage = await readGoalRunUsage(this.client, this.ws, this.goal.id);
-    // Judged on what the run's calls counted (legacy 967 stage 2), as every token budget is. An
-    // approval step uses no tokens (GO19a, design §9.9): it is asked first, and a run whose Worker
-    // steps all wait behind one goes on waiting for the person.
+    // Judged on what the run's calls counted (legacy 967 stage 2), as every token budget is. Only a
+    // Worker's step uses tokens (GO19, design §9.9): the others are started first, and a run whose
+    // Worker steps all wait behind one goes on waiting for it.
     const tokensOut =
       usage.tokensCounted >= this.goal.budget.maxTokens &&
       live.some(
         (step) =>
-          step.kind !== 'approval' &&
+          step.kind === 'worker' &&
           step.status !== 'pending' &&
           !DONE_STEP_STATUSES.has(step.status),
       )
         ? `tokens: ${usage.tokensCounted} of ${this.goal.budget.maxTokens}`
         : null;
-    if (tokensOut !== null && asks.length === 0) {
+    if (tokensOut !== null && asks.length === 0 && operations.length === 0) {
       await this.pause('budget_exhausted', tokensOut);
       return;
     }
@@ -1723,11 +1885,19 @@ class Advance {
       if (!(await this.askApproval(step))) return;
       attemptsSoFar += 1;
     }
+    for (const step of operations) {
+      if (!(await stepsLeft())) return;
+      const predecessor = await this.waitsForPredecessor(steps, step);
+      if (predecessor === 'stop') return;
+      if (predecessor === 'later') continue;
+      if (!(await this.startOperation(step, steps))) return;
+      attemptsSoFar += 1;
+    }
     if (tokensOut !== null) {
       await this.pause('budget_exhausted', tokensOut);
       return;
     }
-    const attempts = ready.filter((step) => step.kind !== 'approval');
+    const attempts = ready.filter((step) => step.kind === 'worker');
     if (attempts.length === 0 || !(await stepsLeft())) return;
     // #619 deviation 6 (I-G6): the attempts this advance starts split what the goal can still hand
     // out, read under the quota lock that every Task of the requester is created under — a nested
@@ -1876,6 +2046,153 @@ class Advance {
     });
     this.timers.push(approval.expiresAt.getTime());
     return true;
+  }
+
+  /**
+   * GO19b: starts one attempt of a `ready` operation step (design §9.2) — the platform requests its
+   * action for the requester, in this transaction and through the one function every request goes
+   * through ({@link raiseGovernedRequest}), and the step moves `ready → running` naming that request,
+   * then on to where the request already is ({@link settleOperation}). `false` when nothing more
+   * starts in this advance: the run paused.
+   *
+   * A step whose action already ran — its acceptance failed, and the requester sent it again — asks
+   * for nothing (§9.3): the attempt is the same request's, and only verifies again.
+   */
+  private async startOperation(step: StepRunRow, steps: readonly StepRunRow[]): Promise<boolean> {
+    const entry = await this.entry(step);
+    if (entry?.kind !== 'operation') {
+      await this.pause('needs_decision', `step ${step.stepKey}: its plan entry is unreadable`);
+      return false;
+    }
+    if (!(await this.checksToMake(entry))) return false;
+    if (!(await this.inCurrentPlan(step))) {
+      await this.pause('needs_decision', `step ${step.stepKey}: no longer in the current plan`);
+      return false;
+    }
+    if (this.goal.readOnly) {
+      await this.pause(
+        'needs_decision',
+        `step ${step.stepKey}: the goal only reads, so it takes no action — cancel it`,
+      );
+      return false;
+    }
+    const authority = await requesterStartAuthority(this.client, this.ws, this.requester);
+    if ('refusal' in authority) {
+      await this.pause('authority_lost', `step ${step.stepKey}: ${authority.refusal.detail}`);
+      return false;
+    }
+    const earlier =
+      step.actionRequestId === null
+        ? null
+        : await readStepActionOutcome(this.client, this.ws, step.id, step.actionRequestId);
+    const ran = earlier !== null && operationStepEffect(earlier).kind === 'clear' ? earlier : null;
+    const actionRequestId = ran?.id ?? (await this.requestOperation(step, entry, steps));
+    if (actionRequestId === null) return false;
+    const running = await this.moveStep(step, 'start', {
+      actionRequestId,
+      audit: {
+        kind: 'operation',
+        attempt: step.attemptCount + 1,
+        ...(ran ? { alreadyRan: true } : {}),
+        ...((entry.bindings ?? []).length > 0 ? { bound: (entry.bindings ?? []).length } : {}),
+      },
+    });
+    await this.settleOperation(running);
+    return this.status === 'running';
+  }
+
+  /** The request an attempt of operation step `step` acts through, made now — its id, or `null` when
+   *  none was made, the run paused and no attempt spent. */
+  private async requestOperation(
+    step: StepRunRow,
+    entry: OperationPlanStep,
+    steps: readonly StepRunRow[],
+  ): Promise<string | null> {
+    const { gatekeeperId, name, digest } = entry.operation;
+    if (digest === undefined) {
+      // The kernel writes it into every plan (`plan.ts` `pinnedOperation`): a broken row.
+      await this.pause(
+        'needs_decision',
+        `step ${step.stepKey}: its plan entry does not say which definition of Operation ${name} was confirmed (I-G13) — revise the plan or cancel`,
+      );
+      return null;
+    }
+    const input = await assembleStepInput(this.client, this.ws, entry, steps);
+    if (input.kind === 'blocked') {
+      await this.pause('needs_decision', input.detail);
+      return null;
+    }
+    // Only an action in doubt and a gate detached meanwhile are caught, and what they come to is
+    // written after the savepoint is undone: anything else — the authority locks not held, a guard of
+    // the database — is a fault, and fails the advance.
+    await this.client.query('savepoint goal_step_operation');
+    try {
+      const result = await raiseGovernedRequest(this.client, this.ws, {
+        origin: {
+          kind: 'platform',
+          stepRunId: step.id,
+          stepAttempt: step.attemptCount + 1,
+          operationDigest: digest,
+        },
+        onBehalfOf: this.requester,
+        gatekeeperId,
+        operationName: name,
+        params: input.input as Record<string, unknown>,
+      });
+      await this.client.query('release savepoint goal_step_operation');
+      if (result.kind === 'requested') return result.actionRequest.id;
+      if (result.refusal.reason === 'agents_paused') {
+        await writeProbeHoldRefusal(this.client, {
+          workspaceId: this.ws,
+          principalId: this.requester,
+          path: 'operation_start',
+        });
+      }
+      // C-011: detaching a gate takes the Grants on it, so one detached after the call looked at the
+      // gate reads as a requester without one.
+      const refusal: GovernedRequestRefusal =
+        result.refusal.reason === 'gate_not_granted' &&
+        (await findOpenGateDetachment(this.client, this.ws, gatekeeperId)) !== null
+          ? { reason: 'gatekeeper_detached' }
+          : result.refusal;
+      const pause = operationRefusalPause(entry.operation, refusal);
+      await this.pause(pause.reason, `step ${step.stepKey}: ${pause.detail}`);
+      return null;
+    } catch (err) {
+      const detached = err instanceof GatekeeperDetachedError;
+      if (!detached && !(err instanceof ActionInDoubtError)) throw err;
+      await this.client.query('rollback to savepoint goal_step_operation');
+      await this.client.query('release savepoint goal_step_operation');
+      if (detached) {
+        // C-011: detached after the call's own look, seen under the gate's lock — the same answer.
+        const pause = operationRefusalPause(entry.operation, { reason: 'gatekeeper_detached' });
+        await this.pause(pause.reason, `step ${step.stepKey}: ${pause.detail}`);
+        return null;
+      }
+      await writeAudit(this.client, {
+        workspaceId: this.ws,
+        actorPrincipalId: this.requester,
+        action: 'request_action',
+        resourceType: 'step_run',
+        resourceId: step.id,
+        payload: {
+          by: 'advancer',
+          onBehalfOf: this.requester,
+          stepKey: step.stepKey,
+          outcome: 'refused',
+          refusal: {
+            code: 'action_in_doubt',
+            status: 409,
+            inDoubtActionRequestId: err.inDoubtActionRequestId,
+          },
+        },
+      });
+      await this.pause(
+        'awaiting_reconcile',
+        `step ${step.stepKey}: an earlier action of it may have run (outcome unknown)`,
+      );
+      return null;
+    }
   }
 
   /** Starts one attempt of a `ready` step with at most `tokenCap` tokens: `started`; `later` when
@@ -2069,15 +2386,9 @@ class Advance {
     // `control.ts`): say so rather than send them to a retry that is refused.
     const waits: string[] = [];
     for (const step of failed) {
-      // GO19: nor does a retry run a step of a kind this version does not run, or (OC-0) one with
-      // an acceptance check it does not make.
+      // OC-0: nor does a retry run a step with an acceptance check this version does not make.
       const entry = await this.entry(step);
-      const notDone =
-        entry === null
-          ? []
-          : entry.kind === 'operation'
-            ? [kindNotRun(entry)]
-            : checksNotMade(entry);
+      const notDone = entry === null ? [] : checksNotMade(entry);
       if (notDone.length > 0) {
         waits.push(`${notDone.join('; ')} — resume the run once the platform does`);
         continue;
@@ -2094,7 +2405,7 @@ class Advance {
         outcomes.some((outcome) => actionDisposition(outcome) === 'unconfirmed')
           ? `step ${step.stepKey}: an action of it was found to have no effect and is not run again on its own — decide to run it again, then retry the step`
           : step.failureCategory === 'verification_failed'
-            ? `step ${step.stepKey}: attempt ${step.attemptCount} did not pass its acceptance checks and is not retried on its own — retry it (its work is done again)`
+            ? `step ${step.stepKey}: attempt ${step.attemptCount} did not pass its acceptance checks and is not retried on its own — retry it (${redoneBy(step)})`
             : `step ${step.stepKey}: attempt ${step.attemptCount} failed (${step.failureCategory}) and is not retried on its own — retry it`,
       );
     }
@@ -2268,6 +2579,7 @@ class Advance {
       readonly waitingReason?: StepRunWaitingReason;
       readonly failureCategory?: StepRunFailureCategory;
       readonly continuesTaskId?: string;
+      readonly actionRequestId?: string;
       readonly audit?: Record<string, unknown>;
     },
   ): Promise<StepRunRow> {
