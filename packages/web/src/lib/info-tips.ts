@@ -30,7 +30,7 @@ export const INFO_TIPS = {
     // #1671 review: the visible word is 「代表」, and a shared-credential gate does not run the action
     // as this person's own account (`enums.ts` credential modes) — so the tip says both ways.
     topic: { zh: '代表', en: 'On behalf of' },
-    zh: '动作替这个人发起；门用共享凭证或这个人自己连上的账户执行，智能体拿不到系统的凭证。',
+    zh: '动作替这个人发起；门用共享凭证或这个人自己连的账户执行，智能体拿不到系统的凭证。',
     en: 'The action is made for this person; the gate runs it with a shared credential or their own connected account, never one the agent holds.',
   },
   requesterSelfApprove: {

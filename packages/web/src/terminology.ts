@@ -149,7 +149,7 @@ export const TERMS: readonly Term[] = [
     concept: 'ApprovalPolicy',
     zh: '审批规则',
     en: 'approval rule',
-    means: '「审批策略」只是平台「模型与策略」页上那个标签的名字，指路时带「」写',
+    means: '「审批策略」只是「模型与配额」页上那个标签的名字，指路时带「」写',
     retired: { zh: /(?<!「)审批策略(?!」)/, en: /(?<!auto-)\bapproval polic(y|ies)\b/i },
   },
   {
