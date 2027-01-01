@@ -220,6 +220,38 @@ describe.runIf(DATABASE_URL !== undefined)(
     const rowsOf = async <T extends object>(sql: string, ...params: unknown[]) =>
       (await pool.query<T>(sql, params)).rows;
 
+    /** A live Handle of `principalId`'s own session of `kind`; returns its `jti`. */
+    const handleOf = async (principalId: string, kind: string, role: Role): Promise<string> => {
+      const { privateKey } = await generateKeyPair(HANDLE_SIGNING_ALG, { crv: 'Ed25519' });
+      const sessionId = randomUUID();
+      await inWorkspace((client) =>
+        client.query(
+          `insert into sessions (workspace_id, id, principal_id, kind, on_behalf_of, status)
+           values ($1, $2, $3, $4, $3, 'ready')`,
+          [workspaceId, sessionId, principalId, kind],
+        ),
+      );
+      const { jti } = await inWorkspace((client) =>
+        issueHandle(client, {
+          sessionId,
+          scope: { capabilities: ['observe_operation'], resources: {} },
+          ttlSeconds: 600,
+          privateKey,
+          basis: { kind: 'role', role, credential: null },
+        }),
+      );
+      return jti;
+    };
+    const revokedOf = async (
+      jtis: readonly string[],
+    ): Promise<readonly (boolean | undefined)[]> => {
+      const rows = await rowsOf<{ jti: string; revoked: boolean }>(
+        'select jti, revoked_at is not null as revoked from capability_handles where jti = any($1)',
+        jtis,
+      );
+      return jtis.map((jti) => rows.find((row) => row.jti === jti)?.revoked);
+    };
+
     /** Rows of other modules the preview reads, written past their triggers: this file is about
      *  who names the gate, not about how each came to be. */
     async function seed(statements: readonly [string, unknown[]][]): Promise<void> {
@@ -597,26 +629,6 @@ describe.runIf(DATABASE_URL !== undefined)(
         previewDigest: moveDigest,
       });
       // The member's entry agent and admin agent hold Handles; so does the owner's entry agent.
-      const { privateKey } = await generateKeyPair(HANDLE_SIGNING_ALG, { crv: 'Ed25519' });
-      const handleOf = async (principalId: string, kind: string, role: Role) => {
-        const sessionId = randomUUID();
-        await inWorkspace((client) =>
-          client.query(
-            `insert into sessions (workspace_id, id, principal_id, kind, on_behalf_of, status)
-             values ($1, $2, $3, $4, $3, 'ready')`,
-            [workspaceId, sessionId, principalId, kind],
-          ),
-        );
-        return inWorkspace((client) =>
-          issueHandle(client, {
-            sessionId,
-            scope: { capabilities: ['observe_operation'], resources: {} },
-            ttlSeconds: 600,
-            privateKey,
-            basis: { kind: 'role', role, credential: null },
-          }),
-        );
-      };
       const handles = [
         await handleOf(memberId, 'entry', 'member'),
         await handleOf(ownerId, 'entry', 'owner'),
@@ -722,15 +734,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           },
         ]);
       }
-      const revoked = await rowsOf<{ jti: string; revoked: boolean }>(
-        'select jti, revoked_at is not null as revoked from capability_handles where jti = any($1)',
-        handles.map((handle) => handle.jti),
-      );
-      expect(handles.map(({ jti }) => revoked.find((row) => row.jti === jti)?.revoked)).toEqual([
-        true,
-        true,
-        false,
-      ]);
+      expect(await revokedOf(handles)).toEqual([true, true, false]);
       const [audit] = await rowsOf<{ payload: { detached: object } }>(
         "select payload from audit_records where action = 'detach_gatekeeper' and resource_id = $1 and payload ? 'detached'",
         gatekeeperId,
@@ -935,7 +939,10 @@ describe.runIf(DATABASE_URL !== undefined)(
       guard = async () => {};
       expect((await getGate(gatekeeperId)).detachment).toBeDefined();
 
+      // An entry agent's Handle was issued without this gate: its next Turn gets one that has it.
+      const entry = await handleOf(memberId, 'entry', 'member');
       expect(await reattach()).toEqual({ gatekeeperId, reattachedAt: expect.any(String) });
+      expect(await revokedOf([entry])).toEqual([true]);
       const shown = await getGate(gatekeeperId);
       expect(shown.detachment).toBeUndefined();
       expect(shown.health).toBeDefined();

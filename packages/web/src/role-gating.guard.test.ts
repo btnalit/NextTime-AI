@@ -977,7 +977,7 @@ const WRITE_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
 const READ_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
   'components/systems/DisconnectSystem.tsx': {
     names: ['preview_gatekeeper_detach'],
-    why: 'C-011: read from the sheet 「断开…」 opens, behind canDisconnect (the same role)',
+    why: 'C-011: read in the sheet DisconnectSystemSection opens, behind canDisconnect (same role)',
   },
   'components/systems/GateAddressChangeSheet.tsx': {
     names: ['preview_gate_address_change'],

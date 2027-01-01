@@ -72,7 +72,7 @@ const byName = (a: { name: string; id: string }, b: { name: string; id: string }
 /**
  * Whether `text` names `operationName` as an Operation: the whole name, and for a name that is a
  * plain word (`list`) only where it is written as one — after a gate's name and a dot
- * (`docker.list`), or as code.
+ * (`stock.list`), or as code.
  */
 export function textNamesOperation(text: string, operationName: string): boolean {
   const name = operationName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
