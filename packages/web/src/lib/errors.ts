@@ -107,7 +107,8 @@ const PRINCIPAL_REFUSAL_TITLES: Readonly<Record<PrincipalRefusalReason, string>>
   platform_managed: 'Managed by the platform',
   human_api_key: 'People sign in with a password',
   reserved_name: 'Name reserved',
-  disabled: 'Disabled',
+  disabled: 'Removed or disabled',
+  not_addable_back: 'Cannot be added back from here',
 };
 
 const PRINCIPAL_REFUSAL_TITLES_ZH: Readonly<Record<PrincipalRefusalReason, string>> = {
@@ -116,7 +117,8 @@ const PRINCIPAL_REFUSAL_TITLES_ZH: Readonly<Record<PrincipalRefusalReason, strin
   platform_managed: '由平台管理',
   human_api_key: '人类用户用密码登录',
   reserved_name: '名称被保留',
-  disabled: '已停用',
+  disabled: '已移出或停用',
+  not_addable_back: '不能从这里加回来',
 };
 
 /** The platform plane's own `last_owner` / `self_disable` keep their `lib/platform-errors.ts` copy,
@@ -148,8 +150,12 @@ const PRINCIPAL_REFUSAL_NEXT_STEPS: Readonly<
   // (`PrincipalDetail`, which reads the member again on this refusal) — #1198 UX P3.
   // `set_principal_role` and `rotate_api_key` (legacy 734) both refuse a disabled member.
   disabled: {
-    zh: '这个成员已停用，角色和 API key 都不能再改，什么也没有改。',
-    en: 'This member is disabled, so neither their role nor their API key can change, and nothing changed.',
+    zh: '这个成员已被移出或停用，角色和 API key 都不能再改，什么也没有改。',
+    en: 'This member was removed or disabled, so neither their role nor their API key can change, and nothing changed.',
+  },
+  not_addable_back: {
+    zh: '这条成员资格已经不属于任何账号（这个人已经加回来，或者账号已合并、清除），什么也没有改。成员列表里没有这个人的话，用「添加成员」按登录名添加。',
+    en: 'This membership no longer belongs to an account (the person was already added back, or the account was merged or purged), so nothing changed. If they are not in the list, add them by login with Add member.',
   },
 };
 
@@ -265,6 +271,11 @@ export const CODE_TITLES: Readonly<Record<string, string>> = {
   connection_target_refused: 'Address not allowed',
   endpoint_already_connected: 'Already connected',
   self_connection_suspended: 'Suspended by the platform',
+  // C-011: an owner detached the system from the workspace (`detach_gatekeeper`).
+  gatekeeper_detached: 'Disconnected',
+  gatekeeper_not_detached: 'Not disconnected',
+  gatekeeper_name_mismatch: 'Name does not match',
+  gatekeeper_detach_preview_changed: 'Impact changed',
   // Legacy 701: moving a self-connected gate to a new address.
   connection_secret_in_use: 'Connection secret already used',
   // Legacy 711: a secret serves one connection or one move, within 24 hours of minting it.
@@ -405,6 +416,11 @@ export const CODE_TITLES_ZH: Readonly<Record<string, string>> = {
   connection_target_refused: '这个地址不允许接入',
   endpoint_already_connected: '这个地址已经接入',
   self_connection_suspended: '已被平台暂停',
+  // C-011: an owner detached the system from the workspace (`detach_gatekeeper`).
+  gatekeeper_detached: '系统已断开',
+  gatekeeper_not_detached: '系统没有断开',
+  gatekeeper_name_mismatch: '名称对不上',
+  gatekeeper_detach_preview_changed: '影响范围变了',
   // Legacy 701: moving a self-connected gate to a new address.
   connection_secret_in_use: '连接密钥已经用过',
   // Legacy 711: a secret serves one connection or one move, within 24 hours of minting it.
@@ -641,12 +657,12 @@ export const ERROR_NEXT_STEPS: Readonly<
   // Changing one's own password, signed in. The sign-in page never shows this one: it says the same
   // for a lock as for a wrong password (`LoginPage`).
   locked: {
-    zh: '当前密码连续输错多次，暂时不能再试，这期间输对了也不行。请过几分钟再来；忘了当前密码，请平台管理员重置。',
-    en: 'The current password was wrong several times in a row, so it cannot be tried for a few minutes, not even the right one. Come back in a few minutes; if you forgot it, ask a platform administrator to reset it.',
+    zh: '当前密码连续输错多次，暂时不能再试，这期间输对了也不行。请过几分钟再来；忘了当前密码，需要平台管理员重置。',
+    en: 'The current password was wrong several times in a row, so it cannot be tried for a few minutes, not even the right one. Come back in a few minutes; if you forgot it, a platform administrator can reset it.',
   },
   forbidden: {
-    zh: '你当前的角色不能做这件事。需要的话，请工作区所有者或平台管理员来处理。',
-    en: 'Your role cannot do this. If it is needed, ask a workspace owner or a platform administrator.',
+    zh: '你当前的角色不能做这件事。确实要做，需要工作区所有者或平台管理员处理。',
+    en: 'Your role cannot do this. If it is needed, a workspace owner or a platform administrator does it.',
   },
   meta_ontology_write_forbidden: {
     zh: '平台内置的本体类型由平台维护，不能在这里修改。',
@@ -728,8 +744,8 @@ export const ERROR_NEXT_STEPS: Readonly<
   // (`targetRefusedMessage`); this is every other rule's.
   // Never "ask for the allow list": it skips every check and matches by suffix (review #501).
   target_refused: {
-    zh: '这个门的地址不是平台允许调用的目标（指向平台自己的网络或本机，或者无法解析），调用没有发出。工作区所有者要在「系统与授权」用门可达的地址重新接入它；门只能跑在平台网络上时，请平台管理员把它做成平台提供的门。',
-    en: 'This gate’s address is not a target the platform calls (it points into the platform’s own networks or the local host, or does not resolve), so nothing was sent. A workspace owner connects the gate again at a reachable address under Systems & access; if the gate can only run on the platform’s network, ask a platform admin to make it a platform-provided gate.',
+    zh: '这个门的地址不是平台允许调用的目标（指向平台自己的网络或本机，或者无法解析），调用没有发出。工作区所有者要在「系统与授权」用门可达的地址重新接入它；门只能跑在平台网络上时，需要平台管理员把它做成平台提供的门。',
+    en: 'This gate’s address is not a target the platform calls (it points into the platform’s own networks or the local host, or does not resolve), so nothing was sent. A workspace owner connects the gate again at a reachable address under Systems & access; if the gate can only run on the platform’s network, a platform admin can make it a platform-provided gate.',
   },
   manifest_fetch_failed: {
     zh: '拿不到接口清单。确认清单地址能访问，再重新导入。',
@@ -744,6 +760,23 @@ export const ERROR_NEXT_STEPS: Readonly<
   connection_target_refused: {
     zh: '这个地址不能接入：它指向平台内部网络、主机名解析不出来，或是用 http:// 连公网地址。换成外部系统的最终地址（不经过跳转），公网地址用 https://。',
     en: 'This address cannot be connected: it points into the platform network, its host name does not resolve, or it uses http:// to a public internet address. Use the external system’s final address (no redirect), and https:// for a public one.',
+  },
+  // C-011: what reaches a system an owner disconnected, and the disconnect's own refusals.
+  gatekeeper_detached: {
+    zh: '工作区已断开这个系统，什么都没有执行。要再用它，需要工作区所有者在「系统与授权」里重新接回。',
+    en: 'This workspace disconnected the system, so nothing ran. To use it again, a workspace owner reconnects it under Systems & access.',
+  },
+  gatekeeper_not_detached: {
+    zh: '这个系统现在没有断开，可能有人刚接回它。刷新后查看最新状态。',
+    en: 'The system is not disconnected now; someone may have just reconnected it. Refresh to see the latest.',
+  },
+  gatekeeper_name_mismatch: {
+    zh: '键入的名称和这个系统的名称不一样，什么都没有改。',
+    en: 'The name typed is not this system’s name, so nothing was changed.',
+  },
+  gatekeeper_detach_preview_changed: {
+    zh: '你看过之后，用到这个系统的授权、任务或流程变了，所以没有断开。重新看一遍影响范围再确认。',
+    en: 'The grants, tasks or procedures that use this system changed since you looked, so it was not disconnected. Look at the impact again, then confirm.',
   },
   // Legacy 701: moving a self-connected gate to a new address (`*_gate_address_change`), and a
   // request refused because its gate moved since it was made (`gate_address_changed`, I-GA3).
@@ -817,8 +850,8 @@ export const ERROR_NEXT_STEPS: Readonly<
   // composer, which says it its own way (`composerEvaluationContentStep`). Never says which case
   // or which part: the refusal must not teach anyone what is held out.
   evaluation_content_withheld: {
-    zh: 'Worker 要读的内容（任务输入、系统提示词、平台的附加指令或挂载的 Skill）里有评测用例集留作测试的部分（只在「治理 → 评测」给人看，任何智能体都不能读到），所以 Worker 没有启动，任务记为失败，原因写「含评测保留的内容」。在任务输入里的话，去掉那一段再试；在平台的附加指令里的话，平台管理员可以在「平台设置」里修改；在系统提示词或 Skill 里的话，请找工作区的所有者或构建者修改。',
-    en: 'What the Worker would read (the task input, its system prompt, the platform’s appended instructions or a mounted Skill) holds text an evaluation suite keeps for testing (shown to people under Govern → Evaluation only; no agent may read it), so the Worker was not started and the task is recorded as failed, reserved for evaluation. If it is in the task input, remove that part and try again; if it is in the platform’s appended instructions, a platform administrator can change them in Platform settings; if it is in the system prompt or a Skill, ask a workspace owner or builder to change it.',
+    zh: 'Worker 要读的内容（任务输入、系统提示词、平台的附加指令或挂载的 Skill）里有评测用例集留作测试的部分（只在「治理 → 评测」给人看，任何智能体都不能读到），所以 Worker 没有启动，任务记为失败，原因写「含评测保留的内容」。在任务输入里的话，去掉那一段再试；在平台的附加指令里的话，平台管理员可以在「平台设置」里修改；在系统提示词或 Skill 里的话，需要工作区的所有者或构建者修改。',
+    en: 'What the Worker would read (the task input, its system prompt, the platform’s appended instructions or a mounted Skill) holds text an evaluation suite keeps for testing (shown to people under Govern → Evaluation only; no agent may read it), so the Worker was not started and the task is recorded as failed, reserved for evaluation. If it is in the task input, remove that part and try again; if it is in the platform’s appended instructions, a platform administrator can change them in Platform settings; if it is in the system prompt or a Skill, a workspace owner or builder can change it.',
   },
   // S10 E3-2c (kernel application/eval-seal hold.ts): the agents of whoever this was for — a
   // person's own, or the evaluation's — are paused by the seal. Never says which refusals opened
@@ -912,12 +945,12 @@ export const ERROR_NEXT_STEPS: Readonly<
     en: 'Confirm or reject one of the goals waiting first, then propose a new one.',
   },
   quota_exceeded: {
-    zh: '已经达到配额上限。请工作区所有者调整配额，或等配额周期重置。',
-    en: 'The quota is used up. Ask a workspace owner to raise it, or wait for the period to reset.',
+    zh: '已经达到配额上限。要继续用，需要工作区所有者调整配额，或者等配额周期重置。',
+    en: 'The quota is used up. Wait for the period to reset; to go on sooner, a workspace owner needs to raise it.',
   },
   service_unavailable: {
-    zh: '它依赖的服务暂时不可用，或者它要读的文件坏了。稍后重试；反复出现时，请平台管理员查看平台运行状态和服务日志。',
-    en: 'A service it depends on is unavailable, or a file it reads is broken. Retry later; if it keeps happening, ask a platform administrator to check the platform status and the service logs.',
+    zh: '它依赖的服务暂时不可用，或者它要读的文件坏了。稍后重试；反复出现时，需要平台管理员查看平台运行状态和服务日志。',
+    en: 'A service it depends on is unavailable, or a file it reads is broken. Retry later; if it keeps happening, a platform administrator can check the platform status and the service logs.',
   },
   internal_error: {
     zh: '平台内部出错了。稍后重试；反复出现时，把「技术细节」发给平台管理员。',
@@ -942,21 +975,21 @@ export const ERROR_NEXT_STEPS: Readonly<
   // Sweep of kernel codes with no console copy (legacy 333 follow-up): each says what was refused,
   // that nothing was written, and who acts next and where.
   endpoint_is_platform_gate: {
-    zh: '这个地址是平台已经提供的门实例，工作区不能自己再接入一遍，什么也没有保存。到能力目录启用这个平台门；在那里看不到它时，请平台管理员处理。',
-    en: 'This address belongs to a gate instance the platform already provides; a workspace cannot connect it again itself, and nothing was saved. Enable that platform gate from the catalog; if it is not there, ask a platform administrator.',
+    zh: '这个地址是平台已经提供的门实例，工作区不能自己再接入一遍，什么也没有保存。到能力目录启用这个平台门；在那里看不到它时，需要平台管理员处理。',
+    en: 'This address belongs to a gate instance the platform already provides; a workspace cannot connect it again itself, and nothing was saved. Enable that platform gate from the catalog; if it is not there, it needs a platform administrator.',
   },
   connector_not_self_serve: {
-    zh: '平台目前不允许工作区自己接入这类系统（平台管理员关闭了它，或改由平台提供），什么也没有保存。平台提供的话，到能力目录启用它的门实例；否则请平台管理员在「集成」里开放。',
-    en: 'The platform does not let a workspace connect this kind of system itself right now (a platform administrator turned it off, or provides it as a preset), and nothing was saved. If the platform provides it, enable one of its gate instances from the catalog; otherwise ask a platform administrator to allow it under Integrations.',
+    zh: '平台目前不允许工作区自己接入这类系统（平台管理员关闭了它，或改由平台提供），什么也没有保存。平台提供的话，到能力目录启用它的门实例；否则需要平台管理员在「集成」里开放。',
+    en: 'The platform does not let a workspace connect this kind of system itself right now (a platform administrator turned it off, or provides it as a preset), and nothing was saved. If the platform provides it, enable one of its gate instances from the catalog; otherwise a platform administrator can allow it under Integrations.',
   },
   module_not_found: {
-    zh: '这个平台部署的模块索引里没有它，什么也没有改。刷新页面后重新选择；仍然需要它时，请平台管理员确认部署里带了这个模块。',
-    en: 'This deployment’s module index does not carry it, and nothing changed. Reload the page and choose again; if it is still needed, ask a platform administrator to check the deployment ships this module.',
+    zh: '这个平台部署的模块索引里没有它，什么也没有改。刷新页面后重新选择；还是要用它的话，需要平台管理员确认部署里带了这个模块。',
+    en: 'This deployment’s module index does not carry it, and nothing changed. Reload the page and choose again; if it is still needed, a platform administrator can check the deployment ships this module.',
   },
   // S11 P1-C: `preview_pack_install` / `install_pack` named a pack this deployment does not ship.
   pack_not_found: {
-    zh: '这个平台部署附带的能力包里没有它，什么也没有改。刷新页面后重新选择；仍然需要它时，请平台管理员确认部署里带了这个能力包。',
-    en: 'This deployment ships no such pack, and nothing changed. Reload the page and choose again; if it is still needed, ask a platform administrator to check the deployment ships this pack.',
+    zh: '这个平台部署附带的能力包里没有它，什么也没有改。刷新页面后重新选择；还是要用它的话，需要平台管理员确认部署里带了这个能力包。',
+    en: 'This deployment ships no such pack, and nothing changed. Reload the page and choose again; if it is still needed, a platform administrator can check the deployment ships this pack.',
   },
   // S11 P1-F: `install_pack` for a pack whose `requires.packs` this workspace does not meet.
   pack_dependency_unmet: {
@@ -996,27 +1029,27 @@ export const ERROR_NEXT_STEPS: Readonly<
   // The three `QuotaExceededError` codes (HTTP 429; WS `quota_exceeded` above), each naming the
   // quota the 「模型与配额」 page edits under the same label (`lib/quotas.ts`).
   depth_exceeded: {
-    zh: 'Worker 一层层委派下去，超过了工作区的「派生链深度上限」，这次没有创建任务。让智能体少嵌套几层后重新发起，或请工作区所有者在「模型与配额」调高这个上限。',
-    en: 'Workers delegating to Workers went past the workspace’s max delegation depth, so no task was created. Have the agent nest less and request again, or ask a workspace owner to raise the limit under Models.',
+    zh: 'Worker 一层层委派下去，超过了工作区的「派生链深度上限」，这次没有创建任务。让智能体少嵌套几层后重新发起；要调高这个上限，需要工作区所有者在「模型与配额」里改。',
+    en: 'Workers delegating to Workers went past the workspace’s max delegation depth, so no task was created. Have the agent nest less and request again; raising the limit needs a workspace owner, under Models.',
   },
   concurrency_exceeded: {
-    zh: '你同时在运行的 Worker 任务已经达到工作区的「每用户并发 WorkerRun 数」，这次没有创建任务。等一些任务结束（可以在「任务」里查看或取消），或请工作区所有者在「模型与配额」调高这个上限。',
-    en: 'You already have as many Worker tasks running as the workspace’s concurrent WorkerRuns per user allows, so no task was created. Wait for some to finish (see or cancel them under Tasks), or ask a workspace owner to raise the limit under Models.',
+    zh: '你同时在运行的 Worker 任务已经达到工作区的「每用户并发 WorkerRun 数」，这次没有创建任务。等一些任务结束（可以在「任务」里查看或取消）；要调高这个上限，需要工作区所有者在「模型与配额」里改。',
+    en: 'You already have as many Worker tasks running as the workspace’s concurrent WorkerRuns per user allows, so no task was created. Wait for some to finish (see or cancel them under Tasks); raising the limit needs a workspace owner, under Models.',
   },
   daily_cost_exceeded: {
-    zh: '工作区今天的花费已经达到「每工作区日成本」，这次没有创建任务。等预算按天重置后再试；急需的话，请工作区所有者在「模型与配额」调高它。',
-    en: 'The workspace’s spending today has reached its daily cost budget, so no task was created. Retry once the budget resets for the next day; if it cannot wait, ask a workspace owner to raise it under Models.',
+    zh: '工作区今天的花费已经达到「每工作区日成本」，这次没有创建任务。等预算按天重置后再试；急需的话，需要工作区所有者在「模型与配额」调高它。',
+    en: 'The workspace’s spending today has reached its daily cost budget, so no task was created. Retry once the budget resets for the next day; if it cannot wait, a workspace owner can raise it under Models.',
   },
   // S10 E3-2a: this UTC month's evaluation spending reached `evaluation.monthly_cost_budget_usd`.
   evaluation_budget_exhausted: {
-    zh: '这个月的评测花费已经达到「评测月度预算」，什么也没有启动。等下个月（UTC）预算重置后再试；急需的话，请工作区所有者在「模型与配额」调高它。',
-    en: 'Evaluation spending this month has reached the monthly evaluation budget, so nothing was started. Retry once it resets next month (UTC); if it cannot wait, ask a workspace owner to raise it under Models.',
+    zh: '这个月的评测花费已经达到「评测月度预算」，什么也没有启动。等下个月（UTC）预算重置后再试；急需的话，需要工作区所有者在「模型与配额」调高它。',
+    en: 'Evaluation spending this month has reached the monthly evaluation budget, so nothing was started. Retry once it resets next month (UTC); if it cannot wait, a workspace owner can raise it under Models.',
   },
   // S10 E3-2b: what is left of the month's evaluation budget does not cover a draft evaluation's
   // first stage; the draft's check before it starts; a draft whose evaluation runs.
   evaluation_budget_insufficient: {
-    zh: '这个月剩下的评测预算不够跑草稿评测的第一个阶段，什么也没有启动。等下个月（UTC）预算重置后再试；急需的话，请工作区所有者在「模型与配额」调高「评测月度预算」。',
-    en: 'What is left of this month’s evaluation budget does not cover the draft evaluation’s first stage, so nothing was started. Retry once it resets next month (UTC); if it cannot wait, ask a workspace owner to raise the monthly evaluation budget under Models.',
+    zh: '这个月剩下的评测预算不够跑草稿评测的第一个阶段，什么也没有启动。等下个月（UTC）预算重置后再试；急需的话，需要工作区所有者在「模型与配额」调高「评测月度预算」。',
+    en: 'What is left of this month’s evaluation budget does not cover the draft evaluation’s first stage, so nothing was started. Retry once it resets next month (UTC); if it cannot wait, a workspace owner can raise the monthly evaluation budget under Models.',
   },
   draft_check_failed: {
     zh: '草稿没有通过评测前的检查（像凭证的值、平台 id、太长、和基线一样、改动太多，或含评测保留的内容），什么也没有启动。在 Skill 草稿的「评测」对话框里看具体是哪几项，改好草稿后再评测。',
@@ -1158,28 +1191,28 @@ const CHANGE_SCOPE_STEPS: Readonly<
   Record<GateChangeRefusalRule, { readonly zh: string; readonly en: string }>
 > = {
   list_unset: {
-    zh: '还没人设过这个门可以改动哪些 compose 项目，所以它拒绝一切改动，什么都没有执行。请平台管理员在「集成 → 门实例」打开这个门，在「编辑 → 可以改动的 compose 项目」勾选目标所在的项目，再重新发起。',
-    en: 'Nobody has set which compose projects this gate may change, so it refuses every change and nothing ran. Ask a platform administrator to open the gate under Integrations → Gate instances and tick the target’s project under Edit → Compose projects it may change, then request it again.',
+    zh: '还没人设过这个门可以改动哪些 compose 项目，所以它拒绝一切改动，什么都没有执行。需要平台管理员在「集成 → 门实例」打开这个门，在「编辑 → 可以改动的 compose 项目」勾选目标所在的项目。勾好之后，你再重新发起。',
+    en: 'Nobody has set which compose projects this gate may change, so it refuses every change and nothing ran. A platform administrator can open the gate under Integrations → Gate instances and tick the target’s project under Edit → Compose projects it may change. Once that is done, request it again.',
   },
   not_listed: {
-    zh: '目标所在的 compose 项目不在这个门可以改动的名单上，什么都没有执行。确实要改动它，就请平台管理员在「集成 → 门实例」打开这个门，在「编辑 → 可以改动的 compose 项目」勾选这个项目，再重新发起。',
-    en: 'The target’s compose project is not among those this gate may change, so nothing ran. If it should be, ask a platform administrator to open the gate under Integrations → Gate instances and tick the project under Edit → Compose projects it may change, then request it again.',
+    zh: '目标所在的 compose 项目不在这个门可以改动的名单上，什么都没有执行。确实要改动它，需要平台管理员在「集成 → 门实例」打开这个门，在「编辑 → 可以改动的 compose 项目」勾选这个项目。勾好之后，你再重新发起。',
+    en: 'The target’s compose project is not among those this gate may change, so nothing ran. If it should be, a platform administrator can open the gate under Integrations → Gate instances and tick the project under Edit → Compose projects it may change. Once that is done, request it again.',
   },
   platform_project: {
     zh: '目标属于平台自己的 compose 项目。这个门从不改动它，改名单也没有用，什么都没有执行。请换一个目标。',
     en: 'The target belongs to the platform’s own compose project. This gate never changes it, whatever the list says, so nothing ran. Pick another target.',
   },
   no_project: {
-    zh: '目标容器不属于任何 compose 项目。这个门只改动名单上的项目里的容器，改名单也没有用，什么都没有执行。要让它能改，先用 docker compose 启动这个容器，再请平台管理员勾选它的项目，然后重新发起。',
-    en: 'The target container belongs to no compose project. This gate only changes containers of the projects on its list, so no list can allow it and nothing ran. To make it changeable, start the container with docker compose, ask a platform administrator to tick its project, then request it again.',
+    zh: '目标容器不属于任何 compose 项目。这个门只改动名单上的项目里的容器，改名单也没有用，什么都没有执行。要让它能改：先用 docker compose 启动这个容器；它的项目还需要平台管理员在名单里勾选。勾好之后，你再重新发起。',
+    en: 'The target container belongs to no compose project. This gate only changes containers of the projects on its list, so no list can allow it and nothing ran. To make it changeable, start the container with docker compose; a platform administrator can then tick its project on the list. Once that is done, request it again.',
   },
   platform_unknown: {
-    zh: '这个门认不出哪个 compose 项目是平台自己的，所以拒绝一切改动，什么都没有执行。请平台管理员在「集成 → 门实例」打开这个门，按顶部的说明修好，再重新发起。',
-    en: 'This gate cannot tell which compose project is the platform’s own, so it refuses every change and nothing ran. Ask a platform administrator to open the gate under Integrations → Gate instances and fix it as the note at the top says, then request it again.',
+    zh: '这个门认不出哪个 compose 项目是平台自己的，所以拒绝一切改动，什么都没有执行。需要平台管理员在「集成 → 门实例」打开这个门，按顶部的说明修好。修好之后，你再重新发起。',
+    en: 'This gate cannot tell which compose project is the platform’s own, so it refuses every change and nothing ran. A platform administrator can open the gate under Integrations → Gate instances and fix it as the note at the top says. Once that is done, request it again.',
   },
   list_unavailable: {
-    zh: '这个门没能从平台取到可以改动的 compose 项目名单，所以没有改动，什么都没有执行。稍后重新发起；反复出现时，请平台管理员在「集成 → 门实例」检查这个门。',
-    en: 'This gate could not read from the platform which compose projects it may change, so nothing ran. Request it again shortly; if it keeps happening, ask a platform administrator to check the gate under Integrations → Gate instances.',
+    zh: '这个门没能从平台取到可以改动的 compose 项目名单，所以没有改动，什么都没有执行。稍后重新发起；反复出现时，需要平台管理员在「集成 → 门实例」检查这个门。',
+    en: 'This gate could not read from the platform which compose projects it may change, so nothing ran. Request it again shortly; if it keeps happening, a platform administrator can check the gate under Integrations → Gate instances.',
   },
 };
 

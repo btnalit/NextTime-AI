@@ -7,6 +7,8 @@ import {
   type GoalOriginStatsWire,
   type GoalStatsWire,
   GoalStatsWireSchema,
+  type ProcedureCheckStatsWire,
+  ProcedureStatsWireSchema,
   type Role,
   STATS_MINIMUM_SAMPLE,
 } from '@nexttime/shared';
@@ -22,7 +24,7 @@ import type { ResolvedCaller } from './resolve-caller.js';
 /**
  * application/gateway/get-goal-stats-handler.integration.test: DB-gated (real Postgres; auto-skip without
  * DATABASE_URL) — `get_goal_stats` (RS4 and AN5, docs/goal-stats-read-models-design-2027-01-01.md): who
- * may call it, and how it counts. The goals are written with the guards off, as other modules' write
+ * may call it, and how it counts; and the checks of `get_procedure_stats`, counted by the same module. The goals are written with the guards off, as other modules' write
  * paths end them; each is built to be of one class, so what is expected is counted while building and
  * never by the code under test. What a person's act leaves in the audit log is taken from the real
  * capabilities once (`confirm_goal` … `end_goal`), so a change of those records fails here.
@@ -90,7 +92,10 @@ interface GoalFixture {
   readonly withdrawn?: boolean;
   readonly baselinesRequired?: boolean;
   readonly scheduled?: boolean;
-  readonly fromProcedure?: boolean;
+  /** The Procedure and version it was made from; `true`: some other. */
+  readonly fromProcedure?: boolean | readonly [procedureId: string, version: number];
+  /** `false`: it ended as a proposal nobody confirmed. */
+  readonly confirmed?: boolean;
   /** The step's Worker can act. */
   readonly acts?: boolean;
   readonly endedAt?: Date;
@@ -112,7 +117,7 @@ function randomOf(seed: number): () => number {
 }
 
 describe.runIf(DATABASE_URL !== undefined)(
-  'get_goal_stats (RS4, AN5, integration, real Postgres)',
+  'get_goal_stats and the checks of get_procedure_stats (RS4, AN5, integration, real Postgres)',
   () => {
     let pool: Pool;
 
@@ -217,6 +222,8 @@ describe.runIf(DATABASE_URL !== undefined)(
         const endedAt = fixture.endedAt ?? at('13:00:00');
         const confirmedAt = new Date(endedAt.getTime() - 3_600_000);
         const revisions = fixture.revisions ?? [[]];
+        const source =
+          fixture.fromProcedure === true ? ([randomUUID(), 1] as const) : fixture.fromProcedure;
         const plans = revisions.map((acceptance) => ({ acceptance, decided: 'accepted' }));
         if (fixture.turnedDown) {
           plans.splice(-1, 0, { acceptance: fixture.turnedDown, decided: 'rejected' });
@@ -231,8 +238,8 @@ describe.runIf(DATABASE_URL !== undefined)(
              on_behalf_of, statement, current_revision, confirmed_at, budget_max_tokens,
              budget_max_steps, budget_max_revisions, budget_max_wall_clock_seconds, created_at,
              ended_at, baselines_required, trigger_id, trigger_run_id, read_only)
-           values ($1, $2, $3, $4, $5, $6, 'a goal', $7, $8, 100000, 10, 5, 3600, $8, $9, $10, $11,
-                   $11, $12)
+           values ($1, $2, $3, $4, $5, $6, 'a goal', $7, $8, 100000, 10, 5, 3600, $13, $9, $10,
+                   $11, $11, $12)
            returning id`,
           [
             workspaceId,
@@ -241,12 +248,13 @@ describe.runIf(DATABASE_URL !== undefined)(
             basis,
             basis === 'requester' ? decisionId : null,
             principals.member,
-            plans.length,
-            confirmedAt,
+            fixture.confirmed === false ? null : plans.length,
+            fixture.confirmed === false ? null : confirmedAt,
             endedAt,
             fixture.baselinesRequired ?? true,
             fixture.scheduled ? randomUUID() : null,
             outcome === 'reported',
+            confirmedAt,
           ],
         );
         const goalRunId = row?.id as string;
@@ -286,8 +294,8 @@ describe.runIf(DATABASE_URL !== undefined)(
                 ...(acceptance.length > 0 ? { acceptance } : {}),
               }),
               principals.member,
-              fixture.fromProcedure && index === 0 ? randomUUID() : null,
-              fixture.fromProcedure && index === 0 ? 1 : null,
+              (index === 0 && source && source[0]) || null,
+              (index === 0 && source && source[1]) || null,
               decided,
             ],
           );
@@ -400,6 +408,30 @@ describe.runIf(DATABASE_URL !== undefined)(
         return goalRunId;
       }
 
+      /** A Procedure with `versions` versions; how each did is asked as `stats` asks. */
+      async function procedure(versions: number) {
+        const id = randomUUID();
+        for (let version = 1; version <= versions; version += 1) {
+          await raw(
+            `insert into procedures (workspace_id, id, version, status, name, description, steps,
+               proposed_by)
+             values ($1, $2, $3, $4, 'p', 'd', '[]', $5)`,
+            [workspaceId, id, version, version < versions ? 'deprecated' : 'published', actor],
+          );
+        }
+        const checks = async (): Promise<Map<number, ProcedureCheckStatsWire[]>> => {
+          const [asBuilder, asOwner] = await Promise.all(
+            (['builder', 'owner'] as const).map((role) =>
+              dispatchCapability({ pool }, human(role), 'get_procedure_stats', { procedureId: id }),
+            ),
+          );
+          expect(asBuilder).toEqual(asOwner);
+          const { versions: read } = ProcedureStatsWireSchema.parse(asBuilder);
+          return new Map(read.map((row) => [row.version, row.checks]));
+        };
+        return { id, checks };
+      }
+
       /** One audit record. */
       async function audit(input: {
         readonly action: string;
@@ -447,6 +479,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         raw,
         human,
         stats,
+        procedure,
         goal,
         audit,
         act,
@@ -516,9 +549,11 @@ describe.runIf(DATABASE_URL !== undefined)(
       await refused({ from: '2026-02-30' });
     });
 
-    it('is all zeros, and no share or time, in a workspace with nothing in it', async () => {
+    it('is all zeros, and no share or time, in a workspace where no goal ever started', async () => {
       const w = await workspace();
+      await w.goal({ status: 'cancelled', confirmed: false, revisions: [[observe('c1')]] });
       const empty = await w.stats();
+      expect(empty.requested.goals.ended).toBe(0);
       expect(empty.requested.platformChecked.total).toBe(0);
       expect(empty.requested.interventions).toMatchObject({
         goals: 0,
@@ -1038,7 +1073,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           gateName: 'docker-a',
           operation: 'container.inspect',
           linkType: null,
-          goals: 3,
+          uses: 3,
           before: { ...none, held: 1, notHeld: 1, notLookedAt: 1 },
           after: { passed: 1, notPassed: 1, notReached: 1 },
           overridden: 1,
@@ -1051,7 +1086,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           gateName: null,
           operation: 'container.inspect',
           linkType: null,
-          goals: 1,
+          uses: 1,
           before: { ...none, notSeen: 1 },
           after: { passed: 0, notPassed: 0, notReached: 1 },
           overridden: 0,
@@ -1064,7 +1099,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           gateName: null,
           operation: null,
           linkType: null,
-          goals: 1,
+          uses: 1,
           before: { ...none, noFact: 1 },
           after: { passed: 1, notPassed: 0, notReached: 0 },
           overridden: 0,
@@ -1077,7 +1112,7 @@ describe.runIf(DATABASE_URL !== undefined)(
           gateName: null,
           operation: null,
           linkType: 'observed',
-          goals: 1,
+          uses: 1,
           before: { ...none, notLookedAt: 1 },
           after: { passed: 1, notPassed: 0, notReached: 0 },
           overridden: 0,
@@ -1085,13 +1120,13 @@ describe.runIf(DATABASE_URL !== undefined)(
         },
       ];
       expect(answer.checkShapes).toHaveLength(expected.length);
-      for (const { goals, before, after } of answer.checkShapes) {
+      for (const { uses, before, after } of answer.checkShapes) {
         for (const parts of [before, after]) {
-          expect(Object.values(parts).reduce((sum, n) => sum + n, 0)).toBe(goals);
+          expect(Object.values(parts).reduce((sum, n) => sum + n, 0)).toBe(uses);
         }
       }
       expect(answer.checkShapes).toEqual(expect.arrayContaining(expected));
-      expect(answer.checkShapes[0]?.goals).toBe(3);
+      expect(answer.checkShapes[0]?.uses).toBe(3);
       const sent = JSON.stringify(answer);
       for (const kept of [SECRET_PARAM, FREE_LINK_TYPE, 'State.Running', 'a goal', 'it was not']) {
         expect(sent).not.toContain(kept);
@@ -1127,9 +1162,9 @@ describe.runIf(DATABASE_URL !== undefined)(
         round: { c3: 'passed' },
       });
       const shapes = (await w.stats()).checkShapes.map(
-        ({ kind, intent, goals, before, after, overridden }) => ({
+        ({ kind, intent, uses, before, after, overridden }) => ({
           shape: `${kind} ${intent}`,
-          goals,
+          uses,
           before: Object.fromEntries(Object.entries(before).filter(([, n]) => n > 0)),
           after: Object.fromEntries(Object.entries(after).filter(([, n]) => n > 0)),
           overridden,
@@ -1138,26 +1173,68 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(shapes).toEqual([
         {
           shape: 'observe_predicate change',
-          goals: 3,
+          uses: 3,
           before: { held: 1, notHeld: 2 },
           after: { passed: 2, notReached: 1 },
           overridden: 0,
         },
         {
           shape: 'observe_absent change',
-          goals: 1,
+          uses: 1,
           before: { held: 1 },
           after: { notReached: 1 },
           overridden: 0,
         },
         {
           shape: 'observe_predicate hold',
-          goals: 1,
+          uses: 1,
           before: { held: 1 },
           after: { notPassed: 1 },
           overridden: 1,
         },
       ]);
+    });
+
+    it('goes by the first look that settled, where a check was looked at more than once', async () => {
+      const w = await workspace();
+      const c1 = observe('c1');
+      const goalRunId = await w.goal({
+        revisions: [[observe('c0'), c1]],
+        looks: [
+          { check: observe('c0'), seen: 'notHeld' },
+          { check: c1, seen: 'notHeld' },
+          { check: c1, seen: 'held' },
+        ],
+      });
+      // The one of `c1` it began with never settled.
+      await w.raw(
+        `insert into goal_check_baselines (workspace_id, goal_run_id, check_key, take, kind,
+           observation_check, status)
+         values ($1, $2, 'c1', 1, 'observe_predicate', $3, 'pending')`,
+        [w.workspaceId, goalRunId, JSON.stringify(c1.check)],
+      );
+      const answer = await w.stats();
+      expect(answer.checkShapes.map(({ uses, before }) => ({ uses, before }))).toEqual([
+        { uses: 2, before: expect.objectContaining({ notHeld: 2, held: 0, notLookedAt: 0 }) },
+      ]);
+      // The class of the goal goes by the last look instead.
+      expect(answer.requested.platformChecked.notCheckable).toMatchObject({ alreadyTrue: 1 });
+    });
+
+    it('a look that had not settled when the goal ended leaves it unlooked at', async () => {
+      const w = await workspace();
+      const c1 = observe('c1');
+      const goalRunId = await w.goal({ outcome: 'not_achieved', revisions: [[c1]] });
+      await w.raw(
+        `insert into goal_check_baselines (workspace_id, goal_run_id, check_key, take, kind,
+           observation_check, status)
+         values ($1, $2, 'c1', 1, 'observe_predicate', $3, 'pending')`,
+        [w.workspaceId, goalRunId, JSON.stringify(c1.check)],
+      );
+      expect((await requestedOf(w)).platformChecked).toMatchObject({
+        total: 0,
+        notCheckable: { notLookedAt: 1 },
+      });
     });
 
     it('goes by what was accepted and by the last round, and not by a step’s own look', async () => {
@@ -1188,7 +1265,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       for (const shape of answer.checkShapes) {
         expect(shape).toMatchObject({
           intent: 'change',
-          goals: 1,
+          uses: 1,
           before: { notHeld: 1 },
           after: { passed: 1, notPassed: 0, notReached: 0 },
         });
@@ -1338,6 +1415,314 @@ describe.runIf(DATABASE_URL !== undefined)(
           stop: want.stop,
         });
       }
+    });
+
+    describe('the checks of each version of a Procedure (get_procedure_stats)', () => {
+      const shown = (counts: Record<string, number>) =>
+        Object.fromEntries(Object.entries(counts).filter(([, n]) => n > 0));
+      const brief = (checks: readonly ProcedureCheckStatsWire[] = []) =>
+        checks.map(({ before, after, ...check }) => ({
+          ...check,
+          before: shown(before),
+          after: shown(after),
+        }));
+      const up = observe('up');
+      const kept = observe('kept', { intent: 'hold' });
+      const seen = factOf('seen', 'observed');
+
+      it('counts each by its key, in the Procedure’s order, over the goals made from the version', async () => {
+        const w = await workspace();
+        const p = await w.procedure(3);
+        const revisions = [[up, kept, seen]];
+        await w.goal({
+          fromProcedure: [p.id, 1],
+          basis: 'verified_by_check',
+          revisions,
+          looks: [
+            { check: up, seen: 'notHeld' },
+            { check: kept, seen: 'held' },
+            { check: seen, seen: 'noFact' },
+          ],
+          round: { up: 'passed', kept: 'passed', seen: 'passed' },
+          refuted: 'wrong_at_completion',
+        });
+        await w.goal({
+          fromProcedure: [p.id, 1],
+          revisions,
+          looks: [
+            { check: up, seen: 'held' },
+            { check: kept, seen: 'held' },
+          ],
+          round: { up: 'failed', kept: 'unavailable', seen: 'passed' },
+          overridden: ['up'],
+          scheduled: true,
+        });
+        await w.goal({ fromProcedure: [p.id, 1], status: 'cancelled', revisions });
+        await w.goal({
+          fromProcedure: [p.id, 2],
+          revisions: [[absent('up')]],
+          looks: [{ check: absent('up'), seen: 'notHeld' }],
+          round: { up: 'passed' },
+        });
+        // Not of this Procedure; never confirmed; of no Procedure.
+        await w.goal({ fromProcedure: true, revisions });
+        await w.goal({
+          fromProcedure: [p.id, 1],
+          status: 'cancelled',
+          confirmed: false,
+          revisions,
+        });
+        await w.goal({ revisions });
+
+        const checks = await p.checks();
+        expect(brief(checks.get(1))).toEqual([
+          {
+            key: 'up',
+            kind: 'observe_predicate',
+            intent: 'change',
+            uses: 3,
+            before: { held: 1, notHeld: 1, notLookedAt: 1 },
+            after: { passed: 1, notPassed: 1, notReached: 1 },
+            overridden: 1,
+            passedThenRefuted: 1,
+          },
+          {
+            key: 'kept',
+            kind: 'observe_predicate',
+            intent: 'hold',
+            uses: 3,
+            before: { held: 2, notLookedAt: 1 },
+            after: { passed: 1, notPassed: 1, notReached: 1 },
+            overridden: 0,
+            passedThenRefuted: 1,
+          },
+          {
+            key: 'seen',
+            kind: 'fact_predicate',
+            intent: 'change',
+            uses: 3,
+            before: { noFact: 1, notLookedAt: 2 },
+            after: { passed: 2, notReached: 1 },
+            overridden: 0,
+            passedThenRefuted: 1,
+          },
+        ]);
+        expect(brief(checks.get(2))).toEqual([
+          {
+            key: 'up',
+            kind: 'observe_absent',
+            intent: 'change',
+            uses: 1,
+            before: { notHeld: 1 },
+            after: { passed: 1 },
+            overridden: 0,
+            passedThenRefuted: 0,
+          },
+        ]);
+        expect(checks.get(3)).toEqual([]);
+      });
+
+      it('counts a check a goal wrote or changed itself apart, and never names it', async () => {
+        const w = await workspace();
+        const p = await w.procedure(1);
+        const held = observe('up', { intent: 'hold' });
+        const written = observe('words-of-the-requester');
+        // While it ran: its own check made `hold`, one added, one dropped.
+        await w.goal({
+          fromProcedure: [p.id, 1],
+          revisions: [
+            [up, seen],
+            [written, held],
+          ],
+          looks: [{ check: up, seen: 'held' }],
+          round: { up: 'passed', [written.key]: 'failed' },
+          overridden: [written.key],
+        });
+        // Before it was confirmed: what the Procedure has is the first plan, which nobody accepted.
+        await w.goal({
+          fromProcedure: [p.id, 1],
+          turnedDown: [up, seen],
+          revisions: [[written, up]],
+          looks: [{ check: up, seen: 'notHeld' }],
+          round: { up: 'passed', [written.key]: 'passed' },
+        });
+        const checks = await p.checks();
+        expect(brief(checks.get(1))).toEqual([
+          {
+            key: 'up',
+            kind: 'observe_predicate',
+            intent: 'change',
+            uses: 2,
+            before: { held: 1, notHeld: 1 },
+            after: { passed: 1, notReached: 1 },
+            overridden: 0,
+            passedThenRefuted: 0,
+          },
+          {
+            key: 'seen',
+            kind: 'fact_predicate',
+            intent: 'change',
+            uses: 1,
+            before: { notLookedAt: 1 },
+            after: { notReached: 1 },
+            overridden: 0,
+            passedThenRefuted: 0,
+          },
+          {
+            key: null,
+            kind: null,
+            intent: null,
+            uses: 3,
+            before: { held: 1, notLookedAt: 2 },
+            after: { passed: 2, notPassed: 1 },
+            overridden: 1,
+            passedThenRefuted: 0,
+          },
+        ]);
+        expect(JSON.stringify([...checks.values()])).not.toContain(written.key);
+      });
+
+      it('knows the Procedure’s checks in a goal the real capabilities made from it', async () => {
+        const w = await workspace();
+        const owner = w.human('owner');
+        const call = async <T>(name: string, params: Record<string, unknown>) =>
+          (await dispatchCapability({ pool }, owner, name, params)) as T;
+        const { id: definitionId } = await call<{ id: string }>('propose_worker_definition', {
+          kind: 'worker',
+          definition: { name: 'looker', description: 'Looks.', systemPrompt: 'Look.' },
+        });
+        await call('publish_worker_definition', { definitionId, version: 1 });
+        const worker = { kind: 'worker', key: 's1', definitionId, version: 1 };
+        const still = { ...factOf('still', 'observed'), intent: 'hold' };
+        const verify = (check: Check) => ({ kind: 'verify', description: check.key, check });
+        const draft = await call<{ id: string; version: number; draftDigest: string }>(
+          'propose_procedure',
+          {
+            procedure: {
+              name: 'bring it up',
+              description: 'Brings it up and looks.',
+              steps: [
+                worker,
+                verify(seen),
+                verify(still),
+                { kind: 'verify', description: 'Look.' },
+              ],
+            },
+          },
+        );
+        const procedureId = draft.id;
+        await call('publish_procedure', {
+          procedureId,
+          version: draft.version,
+          draftDigest: draft.draftDigest,
+        });
+        const { goalRunId } = await call<{ goalRunId: string }>('propose_goal', {
+          statement: 'a real goal',
+          fromProcedure: { procedureId },
+          budget: {
+            maxTokens: 100_000,
+            maxSteps: 10,
+            maxRevisions: 5,
+            maxWallClockSeconds: 3600,
+          },
+        });
+        await call('confirm_goal', { goalRunId, revision: 1 });
+        await call('pause_goal', { goalRunId });
+        await call('end_goal', { goalRunId, outcome: 'not_achieved' });
+        const stats = ProcedureStatsWireSchema.parse(
+          await call('get_procedure_stats', { procedureId }),
+        );
+        expect(stats.versions.map(({ checks }) => brief(checks))).toEqual([
+          [seen, still].map(({ key, kind, ...check }) => ({
+            key,
+            kind,
+            intent: 'intent' in check ? check.intent : 'change',
+            uses: 1,
+            before: { notLookedAt: 1 },
+            after: { notReached: 1 },
+            overridden: 0,
+            passedThenRefuted: 0,
+          })),
+        ]);
+      });
+
+      it('agrees with a count kept while building goals of two versions at random', async () => {
+        const w = await workspace();
+        const p = await w.procedure(2);
+        const random = randomOf(Number(process.env.SEED ?? 20270102));
+        const own = [
+          ['a', 'b', 'c'].map((key) => observe(key)),
+          ['b', 'd'].map((key) => observe(key, { intent: 'hold' })),
+        ] as const;
+        type Tally = Record<string, number>;
+        const counted = new Map<string, Tally>();
+        const count = (version: number, key: string, ...names: string[]): void => {
+          const id = `${version} ${key}`;
+          const tally = counted.get(id) ?? {};
+          counted.set(id, tally);
+          for (const name of ['uses', ...names]) tally[name] = (tally[name] ?? 0) + 1;
+        };
+        for (let index = 0; index < 60; index += 1) {
+          const version = random() < 0.5 ? 1 : 2;
+          const mine = own[version - 1] ?? [];
+          const refuted = random() < 0.3;
+          const passed = refuted ? ['passed', 'passedThenRefuted'] : ['passed'];
+          const later: Check[] = [];
+          const looks: { check: Check; seen: Look }[] = [];
+          const round: Record<string, 'passed' | 'failed'> = {};
+          const overridden: string[] = [];
+          for (const check of mine) {
+            const first = (['held', 'notHeld', 'notSeen'] as const)[Math.floor(random() * 4)];
+            if (first) looks.push({ check, seen: first });
+            const before = first ?? 'notLookedAt';
+            const fate = Math.floor(random() * 4);
+            if (fate === 0) {
+              count(version, check.key, before, 'notReached');
+            } else if (fate === 1) {
+              later.push(check);
+              round[check.key] = 'passed';
+              count(version, check.key, before, ...passed);
+            } else if (fate === 2) {
+              later.push(check);
+              round[check.key] = 'failed';
+              overridden.push(check.key);
+              count(version, check.key, before, 'notPassed', 'overridden');
+            } else {
+              // Made to look at something else, under its own key.
+              later.push({ ...check, check: { ...check.check, operation: 'container.list' } });
+              round[check.key] = 'passed';
+              count(version, check.key, before, 'notReached');
+              count(version, 'others', 'notLookedAt', ...passed);
+            }
+          }
+          if (random() < 0.5) {
+            later.push(observe(`extra-${index}`));
+            count(version, 'others', 'notLookedAt', 'notReached');
+          }
+          await w.goal({
+            fromProcedure: [p.id, version],
+            revisions: [mine, later],
+            looks,
+            round,
+            overridden,
+            ...(refuted ? { refuted: 'not_by_this_run' } : {}),
+          });
+        }
+        const read = new Map<string, Tally>();
+        for (const [version, checks] of await p.checks()) {
+          for (const check of checks) {
+            const { uses, before, after, overridden, passedThenRefuted } = check;
+            read.set(
+              `${version} ${check.key ?? 'others'}`,
+              shown({ uses, ...before, ...after, overridden, passedThenRefuted }),
+            );
+            for (const parts of [before, after]) {
+              expect(Object.values(parts).reduce((sum, n) => sum + n, 0)).toBe(uses);
+            }
+          }
+        }
+        expect(Object.fromEntries(read)).toEqual(Object.fromEntries(counted));
+      });
     });
 
     describe('approvals', () => {

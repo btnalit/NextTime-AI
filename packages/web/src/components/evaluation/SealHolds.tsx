@@ -14,12 +14,16 @@ import type { CapabilityCaller } from '../../lib/clients.js';
 import { describeError } from '../../lib/errors.js';
 import { formatDateTime, formatRelative } from '../../lib/format.js';
 import { type Translate, useT } from '../../lib/i18n.js';
+import { capabilityHolders } from '../../lib/role-holders.js';
+import { hrefs } from '../../lib/router.js';
 import { Button } from '../kit/button.js';
 import { Confirm } from '../kit/confirm.js';
+import { EmptyState } from '../kit/empty-state.js';
 import { ErrorBanner } from '../kit/error-banner.js';
 import { Field, describedBy } from '../kit/field.js';
 import { Notice } from '../kit/notice.js';
 import { RouteLink } from '../kit/route-link.js';
+import { SkeletonRows } from '../kit/skeleton.js';
 import { Textarea } from '../kit/textarea.js';
 import { useFocusAfterChange, useLoadWhen } from './hooks.js';
 
@@ -89,8 +93,8 @@ export function sealHoldWho(
  * back; at `EVAL_SEAL_HOLD_THRESHOLD` refusals within `EVAL_SEAL_HOLD_WINDOW_HOURS` the kernel
  * pauses every agent acting for that person (or for evaluation) until the owner releases it. This
  * lists each active pause — whose, how many refusals and where, since when — and gives the owner
- * 解除, with a required reason the audit keeps (`release_eval_seal_hold`). Renders nothing while
- * nothing is paused.
+ * 解除, with a required reason the audit keeps (`release_eval_seal_hold`). Batch 14d: the tab
+ * 暂停中的封存.
  */
 export function SealHoldsNotice({
   http,
@@ -122,18 +126,59 @@ export function SealHoldsNotice({
         {t(`已解除：${released}，它们可以再运行了。`, `Released: ${released} may run again.`)}
       </output>
     ) : null;
+  // Every state that can follow a release starts with `status`, in the same place: reading the list
+  // again must not take away the line that has just been given focus.
   if (state.status === 'error') {
     return (
-      <ErrorBanner
-        error={state.error}
-        title={t('无法读取评测防泄漏暂停', 'Could not load the evaluation seal’s pauses')}
-        onRetry={reload}
-        testId="eval-seal-holds-error"
+      <>
+        {status}
+        <ErrorBanner
+          error={state.error}
+          title={t('无法读取评测防泄漏暂停', 'Could not load the evaluation seal’s pauses')}
+          onRetry={reload}
+          testId="eval-seal-holds-error"
+        />
+      </>
+    );
+  }
+  if (can('list_eval_seal_holds') === false) {
+    return (
+      <EmptyState
+        title={t('你看不到暂停中的封存', 'You cannot see the seal’s pauses')}
+        body={t(
+          `评测防泄漏暂停了谁的智能体，只有${capabilityHolders('list_eval_seal_holds', t)}看得到。`,
+          `Whose agents the evaluation seal paused is shown to ${capabilityHolders('list_eval_seal_holds', t)} only.`,
+        )}
+        testId="eval-seal-holds-not-yours"
       />
     );
   }
-  if (state.status !== 'ready' || state.data === undefined || state.data.length === 0)
-    return status;
+  if (state.status !== 'ready' || state.data === undefined) {
+    return (
+      <>
+        {status}
+        <SkeletonRows
+          count={1}
+          label={t('正在读取评测防泄漏暂停', 'Loading the evaluation seal’s pauses')}
+        />
+      </>
+    );
+  }
+  if (state.data.length === 0) {
+    return (
+      <>
+        {status}
+        <EmptyState
+          title={t('没有暂停中的智能体', 'No agent is paused')}
+          body={t(
+            `一个人名下的智能体在 ${EVAL_SEAL_HOLD_WINDOW_HOURS} 小时内 ${EVAL_SEAL_HOLD_THRESHOLD} 次差点拿到评测保留的内容，就会全部暂停，直到工作区所有者在这里解除。`,
+            `When the agents acting for one person are stopped ${EVAL_SEAL_HOLD_THRESHOLD} times within ${EVAL_SEAL_HOLD_WINDOW_HOURS} hours from receiving content reserved for evaluation, all of them are paused until the workspace owner releases them here.`,
+          )}
+          testId="eval-seal-holds-empty"
+        />
+      </>
+    );
+  }
   return (
     <>
       {status}
@@ -205,6 +250,43 @@ export function SealHoldsNotice({
         </div>
       </Notice>
     </>
+  );
+}
+
+/** One line above the page's tabs while anything is paused: everything those agents do has stopped,
+ *  which a count on a tab does not say. Nothing while nothing is. Following its link takes the line
+ *  away: `onFollow` lets the page hand the focus on. */
+export function SealHoldsPointer({
+  holds,
+  onFollow,
+}: {
+  readonly holds: ReturnType<typeof useSealHolds>;
+  readonly onFollow: () => void;
+}) {
+  const t = useT();
+  const { state, reload } = holds;
+  if (state.status === 'error') {
+    return (
+      <ErrorBanner
+        error={state.error}
+        title={t('无法读取评测防泄漏暂停', 'Could not load the evaluation seal’s pauses')}
+        onRetry={reload}
+        testId="eval-seal-holds-error"
+      />
+    );
+  }
+  const count = state.status === 'ready' ? (state.data ?? []).length : 0;
+  if (count === 0) return null;
+  return (
+    <Notice tone="warn" testId="eval-seal-holds-pointer">
+      {t(
+        `评测防泄漏暂停了 ${count} 组智能体，解除前它们什么都不运行。`,
+        `The evaluation seal paused ${count} group(s) of agents; nothing of theirs runs until released. `,
+      )}
+      <RouteLink href={hrefs.evaluation('holds')} className="link-inline" onClick={onFollow}>
+        {t('看暂停中的封存', 'See the seal’s pauses')}
+      </RouteLink>
+    </Notice>
   );
 }
 

@@ -1735,6 +1735,55 @@ describe('CatalogPage', () => {
       expect(tags.map((tag) => tag.textContent)).toEqual(['未授权', '工作区策略未包含']);
     });
 
+    it('C-011: a gate the workspace disconnected says so, and leads to where it is reconnected', async () => {
+      const off = {
+        granted: false,
+        inEntryScope: false,
+        status: 'unreachable',
+        reason: 'detached',
+      };
+      const http = scriptedHttp({
+        list_worker_definitions: definitions,
+        execution_readiness: () => ({
+          principalId: 'p-1',
+          ready: false,
+          missing: [],
+          gates: [
+            gate('gk-1', 'prod-docker'),
+            gate('gk-2', 'billing', off),
+            gate('gk-3', 'crm', off),
+          ],
+          workers: [
+            {
+              definitionId: 'wd-1',
+              version: 2,
+              name: 'Fixer',
+              delegable: false,
+              reachableGateCount: 0,
+              blockedBy: [{ code: 'detached', gateId: 'gk-2', workerDefinitionId: 'wd-1' }],
+            },
+          ],
+        }),
+      });
+      renderPage(http, 'workers');
+      const detail = await selectRow(await screen.findByTestId('catalog-row'));
+      const notice = await within(detail).findByTestId('worker-detail-gate-gaps');
+      const lines = within(notice).getAllByTestId('worker-detail-gate-gap');
+      expect(lines.map((line) => line.textContent)).toEqual([
+        expect.stringContaining('它要在「billing」上执行操作，但工作区已断开这个系统。'),
+        expect.stringContaining('工作区已断开「crm」，接回并重新授权后才能用。'),
+      ]);
+      for (const [index, id] of ['gk-2', 'gk-3'].entries()) {
+        const link = within(lines[index] as HTMLElement).getByRole('link', { name: '去重新接回' });
+        expect(link.getAttribute('href')).toBe(`#/govern/systems/${id}`);
+      }
+      expect(
+        within(detail)
+          .getAllByTestId('worker-detail-gate-gap-tag')
+          .map((tag) => tag.textContent),
+      ).toEqual(['已断开', '已断开']);
+    });
+
     it('says the reader’s entry agent cannot delegate the version at all when readiness says so', async () => {
       const http = scriptedHttp({
         list_worker_definitions: definitions,
@@ -5803,7 +5852,7 @@ describe('CatalogPage — Skill usage (S11 W1a E2-1)', () => {
     const detail = await selectRow(await screen.findByTestId('catalog-row'));
     const usage = await within(detail).findByTestId('skill-usage-version-1');
     expect(usage.textContent).toContain('完成 3 · 失败 1');
-    expect(within(usage).getByTestId('skill-usage-attainment').textContent).toBe('67%（2 / 3）');
+    expect(within(usage).getByTestId('skill-usage-attainment').textContent).toBe('2 / 3');
     expect(http.calls.find((call) => call.name === 'get_skill_stats')?.params).toEqual({
       skillId: 'sk-1',
     });
@@ -5902,7 +5951,7 @@ describe('CatalogPage — Worker usage (S11 GO16a)', () => {
       within(within(usage).getByTestId('worker-usage-version-1-numbers')).getByTestId(
         'worker-usage-attainment',
       ).textContent,
-    ).toBe('50%（1 / 2）');
+    ).toBe('1 / 2');
     expect(http.calls.find((call) => call.name === 'get_worker_definition_stats')?.params).toEqual({
       definitionId: 'wd-1',
     });
@@ -5977,6 +6026,7 @@ describe('CatalogPage — Procedure usage (S11 W1a E2-2)', () => {
               refuted: 0,
             },
             claims: { turns: 0, achieved: 0, notAchieved: 0, lastClaimedAt: null },
+            checks: [],
             reviewSuggested: false,
             segments: [],
           },
@@ -5992,9 +6042,7 @@ describe('CatalogPage — Procedure usage (S11 W1a E2-2)', () => {
     const detail = await selectRow(await screen.findByTestId('catalog-row'));
     const usage = await within(detail).findByTestId('procedure-usage-version-1');
     expect(usage.textContent).toContain('进行中 1 · 已结束 3');
-    expect(within(usage).getByTestId('procedure-usage-attainment').textContent).toBe(
-      '67%（2 / 3）',
-    );
+    expect(within(usage).getByTestId('procedure-usage-attainment').textContent).toBe('2 / 3');
     expect(http.calls.find((call) => call.name === 'get_procedure_stats')?.params).toEqual({
       procedureId: 'pr-1',
     });

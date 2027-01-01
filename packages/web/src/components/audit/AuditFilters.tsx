@@ -139,8 +139,8 @@ export function AuditFilters({
             {disabledActors.length > 0 ? (
               <optgroup
                 label={t(
-                  '已停用的成员（含之前的成员资格）',
-                  'Disabled members (and earlier memberships)',
+                  '已移出和停用的（含之前的成员资格）',
+                  'Removed and disabled (and earlier memberships)',
                 )}
                 data-testid="audit-actor-disabled"
               >

@@ -13,6 +13,7 @@ import {
 import {
   type GatekeeperByEndpointEntry,
   GatekeeperNotFoundError,
+  assertGatekeeperAttached,
   findGatekeepersByEndpoint,
   getGatekeeper,
   listPublishedOperationsForGatekeepers,
@@ -172,6 +173,9 @@ async function resolveGateLinkTarget(
     }
     // P0b: a self connection the platform suspended is never linked (the landing re-checks).
     await assertSelfConnectionNotSuspended(client, workspaceId, existing.gatekeeperId);
+    // C-011: this instance, enabled here and detached since — aligning it waits until it is
+    // reattached. One the workspace connected itself may be linked: the landing reattaches it.
+    if (linked) await assertGatekeeperAttached(client, workspaceId, existing.gatekeeperId);
     return { kind: 'link', existing };
   }
   return { kind: 'ambiguous', candidateIds: matches.map((m) => m.gatekeeperId) };
@@ -273,7 +277,9 @@ export const requestGateInstanceEnableHandler: CapabilityHandler = async (
   const { gateId } = params as { gateId: string };
   await lockEnableGate(client, workspaceId, gateId);
   await lockGateInstanceAvailabilityShared(client, gateId);
-  if (await findGateLinkByGate(client, workspaceId, gateId)) {
+  const existing = await findGateLinkByGate(client, workspaceId, gateId);
+  if (existing) {
+    await assertGatekeeperAttached(client, workspaceId, existing.gatekeeperObjectId);
     throw new GateInstanceNotAvailableError(
       'gate_already_enabled',
       `gate instance "${gateId}" is already enabled in this workspace`,
@@ -322,7 +328,9 @@ async function readManifestInEffect(
   return { operations: operationsOf(raw), digest };
 }
 
-async function requireAvailable(client: PoolClient, gateId: string) {
+/** The instance, when the platform offers it to workspaces now — what enabling it, asking for it and
+ *  reattaching it (gate-detachment-handlers.ts) each need. */
+export async function requireAvailable(client: PoolClient, gateId: string) {
   const instance = await getGateInstance(client, gateId);
   if (!instance)
     throw new GateInstanceNotAvailableError('gate_not_found', 'gate instance not found');
@@ -426,6 +434,9 @@ export const enableGateInstanceHandler: CapabilityHandler = async (
   await lockGateInstanceAvailabilityShared(client, gateId);
   const existing = await findGateLinkByGate(client, workspaceId, gateId);
   if (existing) {
+    // C-011: enabled, and detached since — `reattach_gatekeeper` is how it comes back, not a call
+    // that would answer "enabled" and leave every call to it refused.
+    await assertGatekeeperAttached(client, workspaceId, existing.gatekeeperObjectId);
     // Legacy 254: a request cannot be open while the link exists (the request refuses
     // `gate_already_enabled` under the same lock) — completed here all the same, so none is ever
     // left open beside a link. Normally no row matches and nothing is written.
@@ -675,6 +686,9 @@ export const refreshOperationGovernanceHandler: CapabilityHandler = async (
 
   const principal = { id: ctx.principal.id, kind: ctx.principal.kind };
   const link = await findGateLinkByGatekeeper(client, workspaceId, gatekeeperId);
+  // C-011: nothing is aligned on a detached gate (a self connection: checked again with the rest
+  // in `prepareSelfConnectedManifest`).
+  await assertGatekeeperAttached(client, workspaceId, gatekeeperId);
   if (!link) {
     // Legacy 214: a gate the workspace connected itself has no platform manifest — what it runs
     // is what it describes now. The same digest binding: the gate re-described between the
@@ -834,7 +848,8 @@ async function applyAnnouncedOperations(
  * Refused before contacting anything: a Gatekeeper linked to a platform gate instance
  * (`gatekeeper_linked` — its manifest is the one the platform adopted, R-18; asking the gate
  * directly would skip that review), a self connection the platform suspended
- * (`self_connection_suspended`, P0b), and one whose endpoint is a catalog instance's but was never
+ * (`self_connection_suspended`, P0b), one the workspace detached (`gatekeeper_detached`, C-011),
+ * and one whose endpoint is a catalog instance's but was never
  * enabled through the catalog (`no_announced_manifest` — that gate is called with the platform
  * credential, and only the catalog's adopted manifest speaks for it; such a Gatekeeper predates
  * the endpoint check `create_connection` makes, or the removed `register-gatekeeper` CLI made
@@ -879,8 +894,10 @@ export async function prepareSelfConnectedManifest(
     );
   }
   // P0b: the platform suspended this connection — nothing re-syncs it, and the kernel does not
-  // contact the gate on its behalf, until the platform resumes it.
+  // contact the gate on its behalf, until the platform resumes it. C-011: nor while the workspace
+  // has it detached.
   await assertSelfConnectionNotSuspended(client, workspaceId, gatekeeperId);
+  await assertGatekeeperAttached(client, workspaceId, gatekeeperId);
   const platformGateId = await platformGateIdForEndpoint(client, record.endpoint);
   if (platformGateId !== null) {
     throw new GateInstanceNotAvailableError(

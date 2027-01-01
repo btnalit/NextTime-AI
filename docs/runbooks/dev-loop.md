@@ -1,7 +1,7 @@
 # Runbook：dev-loop（AI 开发闭环：角色、交接、门、巡检）
 
-对应交付物：`docs/state/loop.json`、`docs/state/stage.json`、`docs/state/journeys.json`、`docs/state/review-map.json`、`scripts/guards/loop-ledger.mjs`、
-`scripts/guards/stage-ledger.mjs`、`scripts/guards/journeys.mjs`、`scripts/loop-health.mjs`、`scripts/review-route.mjs`、`scripts/pr-gate.mjs`、`scripts/host-upgrade-brief.mjs`。
+对应交付物：`docs/state/loop.json`、`docs/state/stage.json`、`docs/state/journeys.json`、`docs/state/review-map.json`、`docs/state/loop-changes.json`、`scripts/guards/loop-ledger.mjs`、
+`scripts/guards/stage-ledger.mjs`、`scripts/guards/journeys.mjs`、`scripts/guards/loop-changes.mjs`、`scripts/guards/gate-loosened.mjs`、`scripts/loop-health.mjs`、`scripts/review-route.mjs`、`scripts/pr-gate.mjs`、`scripts/host-upgrade-brief.mjs`。
 前置阅读：`CLAUDE.md`、`docs/STATUS.md` §5、`docs/runbooks/release.md` §1。
 
 这份手册写的是「这个仓库的开发流程自己怎么转」：谁做哪一步、每次换手交什么、哪条规则由机器检查、
@@ -132,7 +132,7 @@
 换手不靠对话转述，要交的东西都在 PR 上。
 
 1. **作者**：开工前查认领、开工即开 draft PR 占号（§2.1）。PR 正文按模板写，结尾有「合入后由合并线程写入的状态」一节（合并后要记什么、关哪条遗留、
-   要登记的新发现按 §4 给出的档）。CI 绿后跑 `node scripts/review-route.mjs --base origin/main`，
+   要登记的新发现按 §4 给出的档）。改流程的 PR 在账本里加一行（§9）。CI 绿后跑 `node scripts/review-route.mjs --base origin/main`，
    把风险级和席位写进正文，然后**直接**把 PR 链接和 head 发给这些席位的线程，再转 ready。不经协调线程。
    - **一轮改完**：要的席位都对这个 head 说过话再推修复，不来一条推一次（`block` 让做法重来的，先叫还没看的席位停下）。
      推完只找 `review-gate` 状态里还缺的席位：提交没改到归它的文件的，原来的通过继续有效（第 3 条）。
@@ -336,6 +336,9 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | 要带参照的席位的 pass 写了对照什么，认领了某份输入的任务时对照的是那份输入（§3） | `scripts/pr-gate.mjs merge` | 合并前 |
 | 任务合入了而它要补的缺口还在旅程表里；开着的缺口有几处、上主机前必须补的是哪些 | `scripts/loop-health.mjs --github` | 协调线程的定时巡检 |
 | 阶段的每条出口有负责人、核对办法和做到它的途径，出口点名的任务在某条车道的队列里；输入有任务覆盖或写明不做；队列的 id 认领得出来、依赖不成环；对 base，出口不增、不删，`what` 与 `verify` 不改写，阶段不换，带 `ratchet-raise` 标签的除外 | `scripts/guards/stage-ledger.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
+| 流程改动账本每行写明预期动哪个读数、护栏、回看日与怎么撤回，同一读数最多两行在等结论；对 base，行不删，预期、护栏和基线不改写，没到回看日不写留下、只能提前撤回，延期不超过 28 天，带 `ratchet-raise` 标签的除外（§9） | `scripts/guards/loop-changes.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
+| PR 让门槛变松（已有文件的风险级降了或少问一个席位、标签少问一个席位、必过检查少一项）时，带 `ratchet-raise` 标签，并在账本新加一行写明谁批准的 T3。先不拦合并，误报为 0 一周后再进必过的守卫。它只认这四种。从 `pr-gate.mjs` 里去掉一项检查、给 CI 作业加跳过条件，靠主机/CI 席位看；`verdictRef`、`stewardOnly`、一天的记录上限放宽，靠文档席位看 | `scripts/guards/gate-loosened.mjs` | CI `guards`，红了不拦 |
+| 流程改动到了回看日，只按读数给结论；近 `cadence.mergeAuditDays` 天改了门槛或流程文件而账本里没有的 PR；合入后门槛变松的 PR | `scripts/loop-health.mjs`，读数要 `--github` | 协调线程的定时巡检 |
 | 编号不小于 `legacy.foundRequiredFromId` 的遗留写明发现于哪一层、哪天，词在固定词表里，日期不晚于今天（§4 第 2 条） | `scripts/guards/loop-ledger.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
 | 效率、质量、完成度三个数，和评审轮数这个读数（§7） | `scripts/loop-health.mjs --github` | 协调线程的定时巡检 |
 | 每条出口的任务走到哪了；有任务可做的车道没有开放 PR；合入的 PR 做完的任务 `stage.json` 还没记；开着的功能与修复 PR 什么都没认领 | `scripts/loop-health.mjs --github` | 协调线程的定时巡检 |
@@ -424,6 +427,9 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 | 一条出口看来已经做到（`stage-exit`，「留意」） | 协调线程 | 照它的 `verify` 核对，成立就让合并线程改 `state` 并写 `evidence` |
 | 同一条「该处理」连续报到第 3 天（`act-streak`） | 协调线程 | 换处置、写成规则或删掉这条检查（见上） |
 | 合入时席位裁定没有过门（`merged-without-review-gate`） | 协调线程 | 请状态里写的席位评审合入的 head，在 PR 上给裁定行，状态变成 `success` 这一条就消失；有问题按 §4 登记并开修复 PR。席位其实都给过的是误报，交给闭环代码线程 |
+| 流程改动到了回看日（`loop-change:LC-…`） | 协调线程 | 照报告里的结论办：留下、撤回，或样本不够延一次；延过一次样本仍不够的，由协调线程定留还是撤。撤回会去掉或放宽检查的，先要维护者同意（§9）。合并线程把 `state` 和 `review` 写进账本 |
+| 改了门槛或流程文件的 PR 账本里没有（`loop-change-missing`） | 合并线程 | 问作者要预期、护栏和回看日，下一批记录里加一行；不算流程改动的写进 `withoutRow` 并说明理由 |
+| 合入的 PR 让门槛变松（`gate-loosened`，「留意」） | 协调线程 | 写进给维护者的进度；没写批准的，问清是谁定的 |
 | 「阶段内处理」超上限、有开放的 P1、有「待分档」的行 | 协调线程 | 定档或重新分档；第 5 条规则（§4） |
 | 周新 P3 超软上限（「留意」） | 合并线程 | 本周其余新登记默认进挂起档（§4 第 4 条），不用另做决定 |
 | 今天或昨天的记录提交超过一天的上限（门会拦，报出来的是放行过或没经过门的） | 合并线程 | 把接下来合入的攒到下一批（§6） |
@@ -522,8 +528,8 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 
 「在记忆里记一条下次注意」不在这个列表里。
 
-改过的流程要回看效果（2026-12-31）：阶段关闭时，协调线程把这个阶段加的规则和检查过一遍，同类问题还在出、或三个数和评审轮数没有变好的，撤掉或换做法；
-从没拦住过东西的也删掉。评审和合并门的要求不由会话自己放宽，放宽由维护者定；嫌慢就去减少不过的原因。
+改流程的 PR 自己在 `docs/state/loop-changes.json` 加一行：预期动哪个读数、护栏、回看日；没有读数会动的写进 `withoutRow`。到期由巡检按读数定留还是撤（§7）。
+账本之前加的规则和检查，阶段关闭时照旧过一遍；从没拦住过东西的删掉。评审和合并门的要求不由会话自己放宽，放宽由维护者定；嫌慢就去减少不过的原因。
 
 新的判定器（守卫、门脚本里的检查、对答案脚本、评审规则）合入前要红过一次：PR 正文写明拿什么反例喂过它、它拦住了。
 只见过它通过的判定器不知道会不会拦（2026-12-23：评审给依据不全的报告打了满分；可用性清单里没有「照设计稿」这一条，照它验收一直是通过）。

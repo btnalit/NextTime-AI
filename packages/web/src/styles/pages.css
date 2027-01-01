@@ -2691,6 +2691,95 @@
   border-top: 1px solid var(--border);
 }
 
+/* C-011: 「断开」 ends the detail, apart from what the system is used with. */
+.system-disconnect {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border);
+}
+
+.system-disconnect > p {
+  flex: 1 1 240px;
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-12);
+}
+
+.system-reconnect {
+  margin-top: var(--space-2);
+}
+
+.system-disconnect-form {
+  flex: 1;
+}
+
+.system-disconnect-impact,
+.system-disconnect-impact > section,
+.system-disconnect-actions {
+  display: flex;
+  flex-direction: column;
+}
+
+.system-disconnect-impact {
+  gap: var(--space-5);
+  font-size: var(--fs-13);
+}
+
+.system-disconnect-impact > section {
+  gap: var(--space-3);
+}
+
+.system-disconnect-impact :is(h3, h4, p, ul) {
+  margin: 0;
+}
+
+.system-disconnect-impact h3 {
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+
+.system-disconnect-impact h4 {
+  font-size: var(--fs-13);
+  font-weight: 500;
+}
+
+.system-disconnect-impact ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-1) 0 0;
+  color: var(--text-2);
+  list-style: none;
+}
+
+.system-disconnect-impact li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 「显示全部」 reads from the names' own edge. */
+.system-disconnect-impact button {
+  margin-left: -8px;
+}
+
+.system-disconnect-actions {
+  gap: var(--space-3);
+  margin-top: auto;
+}
+
+.system-disconnect-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .access-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -4402,6 +4491,101 @@ html:has(.md-layout--wide .approval-footer) {
   color: var(--info);
 }
 
+/* 评测's budget, one row (console batch 14d, design 2026-12-24 §11.6): title, bar, figures, 调整. The
+ * bar takes what the words leave; below 640px it has a line of its own. */
+.eval-budget {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-l);
+  background: var(--surface-1);
+}
+
+.eval-budget-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  font-size: var(--fs-13);
+}
+
+.eval-budget-row > .quota-bar {
+  flex: 1 1 8rem;
+  width: auto;
+  height: 6px;
+  border-radius: 3px;
+}
+
+.eval-budget-title {
+  font-weight: 500;
+  color: var(--text);
+}
+
+.eval-budget-figures {
+  color: var(--text-2);
+}
+
+/* As wide in every month (「12月1日」 is a digit longer): the bar beside it would end elsewhere, and
+ * the screenshot gate, which masks the date, would turn red when the month does. */
+.eval-budget-figures > time {
+  display: inline-block;
+  min-width: 10em;
+}
+
+.eval-budget-notes {
+  margin: 0;
+  font-size: var(--fs-13);
+  color: var(--text-3);
+}
+
+/* Two 试跑 of one case side by side (`evaluation/CompareTrials`). */
+.eval-compare {
+  padding: var(--space-1) var(--space-3) var(--space-3);
+}
+
+.eval-compare-pick,
+.eval-compare-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+
+.eval-compare-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: var(--fs-13);
+}
+
+.eval-compare-table th,
+.eval-compare-table td {
+  padding: var(--space-2) var(--space-2) var(--space-2) 0;
+  border-top: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  font-weight: 400;
+}
+
+.eval-compare-table thead th {
+  border-top: 0;
+  color: var(--text-3);
+}
+
+.eval-compare-table thead th:first-child {
+  width: 44%;
+}
+
+.eval-compare-table tbody th {
+  color: var(--text-2);
+}
+
+.eval-compare-table .eval-compare-group {
+  padding-top: var(--space-4);
+  font-weight: 600;
+}
+
 /* ── 设置 (console redesign batch 2, refactor plan §4.3) ─────────────────────────────────────────
  * One column, no wider than a form reads well; each section a bordered surface whose rows say what
  * a setting is on the left and hold its control on the right (`components/settings/settings-layout`).
@@ -4494,6 +4678,148 @@ html:has(.md-layout--wide .approval-footer) {
 .settings-row-value {
   font-size: var(--fs-14);
   color: var(--text-2);
+}
+
+/* 设置 · 连接's systems (batch 14d): what the row is and its one action at the row's end, which
+ * takes a line of its own once it has become the credential form (`platform/GateCredentialEntry`,
+ * whose form opens with a notice). */
+.settings-system-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-5);
+}
+
+.settings-system-entry {
+  max-width: 100%;
+}
+
+.settings-system-row .settings-row-label {
+  overflow-wrap: anywhere;
+}
+
+.settings-system-entry:has(> .stack-s > .notice:first-child) {
+  flex: 1 0 100%;
+}
+
+/* 设置 · 连接's Handle form (batch 14d): each field's name on the left, its control and hint on the
+ * right; stacked below 640px. */
+.issue-handle-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.issue-handle-form > .field {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  column-gap: var(--space-3);
+  row-gap: var(--space-1);
+  align-items: start;
+}
+
+.issue-handle-form > .field > * {
+  grid-column: 2;
+}
+
+.issue-handle-form > .field > :first-child {
+  grid-column: 1;
+  /* Level with the text in a 32px control beside it. */
+  padding-top: 6px;
+  color: var(--text);
+}
+
+.issue-handle-form > .field > .field-label-row > .field-label {
+  color: inherit;
+}
+
+.issue-handle-form .field-hint {
+  margin: 0;
+}
+
+.issue-handle-form > .field > .input {
+  max-width: 20rem;
+}
+
+.issue-handle-form > .field > [role="radiogroup"] {
+  justify-self: start;
+}
+
+.issue-handle-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-5);
+}
+
+.issue-handle-scope > .checkbox {
+  padding-block: 6px;
+  color: var(--text);
+}
+
+/* A capability's code name in the picker is one long word. */
+.issue-handle-form .checkbox {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.issue-handle-form fieldset + fieldset {
+  margin-top: var(--space-2);
+}
+
+.issue-handle-notes {
+  font-size: var(--fs-13);
+  color: var(--text-2);
+}
+
+.issue-handle-notes > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: fit-content;
+  min-height: 24px;
+  border-radius: var(--radius-s);
+  cursor: pointer;
+  list-style: none;
+}
+
+.issue-handle-notes > summary::-webkit-details-marker {
+  display: none;
+}
+
+.issue-handle-notes > summary .icon-chevron {
+  width: 14px;
+  height: 14px;
+  transition: transform var(--transition);
+}
+
+.issue-handle-notes[open] > summary .icon-chevron {
+  transform: rotate(90deg);
+}
+
+.issue-handle-notes > ol {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
+  line-height: 1.6;
+}
+
+.issue-handle-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+.issue-handle-submit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
 }
 
 /* 设置 · 外观's theme picker (decision D6, components/settings/ThemePicker.tsx): three radio cards,
@@ -4644,6 +4970,38 @@ html:has(.md-layout--wide .approval-footer) {
     gap: var(--space-2);
   }
 
+  .issue-handle-form > .field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .issue-handle-form > .field > *,
+  .issue-handle-form > .field > :first-child {
+    grid-column: 1;
+    padding-top: 0;
+  }
+
+  .issue-handle-form > .field > .input {
+    max-width: none;
+  }
+
+  .eval-budget-row > .quota-bar {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  .eval-compare-pick,
+  .eval-compare-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .eval-compare-table thead th:first-child {
+    width: 30%;
+  }
+
+  .settings-system-row > .settings-row-text {
+    flex: 1 1 100%;
+  }
+
   .settings-section-head,
   .settings-section-body {
     padding-left: var(--space-4);
@@ -4653,8 +5011,9 @@ html:has(.md-layout--wide .approval-footer) {
 
 /* Design review P1-6: who last changed the workspace's agent policy, under 我的智能体's description. */
 .agent-policy-changed {
-  display: block;
-  margin-top: var(--space-1);
+  margin: 0;
+  font-size: var(--fs-13);
+  color: var(--text-3);
 }
 
 /* Design review P2-7: the workspace a per-workspace settings page shows, and the switch. */
@@ -4673,6 +5032,56 @@ html:has(.md-layout--wide .approval-footer) {
 .settings-workspace-context-name strong {
   font-weight: 600;
   color: var(--text);
+}
+
+.settings-workspace-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 32px;
+  max-width: 20rem;
+  padding: 0 10px;
+  border: 1px solid var(--control-border);
+  border-radius: var(--radius-m);
+  background: var(--surface-1);
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-13);
+  cursor: pointer;
+}
+
+.settings-workspace-switch:hover {
+  background: var(--surface-2);
+}
+
+.settings-workspace-switch-caption {
+  flex: none;
+  color: var(--text-3);
+}
+
+.settings-workspace-switch > .icon {
+  flex: none;
+  margin-left: var(--space-1);
+  color: var(--text-3);
+}
+
+/* A person in many workspaces scrolls the menu, not the page. */
+.settings-workspace-menu {
+  max-width: min(22rem, calc(100vw - 2rem));
+  max-height: min(24rem, var(--radix-dropdown-menu-content-available-height));
+  overflow-y: auto;
+}
+
+.settings-workspace-menu-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.settings-workspace-menu-role {
+  flex: none;
+  margin-left: auto;
+  padding-left: var(--space-3);
+  color: var(--text-3);
 }
 
 /* ── Show more (under a long catalog list) ── */
@@ -5031,6 +5440,152 @@ html:has(.md-layout--wide .approval-footer) {
   }
 }
 
+/* ---- 目标 → 成效 (RS4-1) ------------------------------------------------------------- */
+
+.goal-results-period {
+  align-items: center;
+}
+
+.goal-results-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: var(--space-3);
+}
+
+.goal-results-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: var(--space-3);
+  align-items: start;
+}
+
+/* Two columns fit: the longest of the three breakdowns stands beside the other two. */
+@media (min-width: 640px) and (max-width: 1243px) {
+  .goal-results-breakdown > :first-child {
+    grid-row: span 2;
+  }
+}
+
+/* A class of goals a row: what it is, how many, and under both its part of the whole. */
+.goal-results-counts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.goal-results-counts > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-3);
+}
+
+.goal-results-count-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.goal-results-count-number {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.goal-results-count-bar {
+  grid-column: 1 / -1;
+  width: 100%;
+}
+
+/* A card of its own across the page: as many columns as fit. */
+.goal-results-counts.is-quiet {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: var(--space-4) var(--space-6);
+}
+
+.goal-results-counts.is-quiet > li {
+  align-content: space-between;
+}
+
+.goal-results-counts.is-quiet .usage-share-fill {
+  background: var(--muted);
+}
+
+/* A fact a row, its figure at the right; `is-stacked`: the figure under it, for a longer one. */
+.goal-results-facts {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.goal-results-facts > div {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding-block: var(--space-2);
+}
+
+.goal-results-facts > div:first-child {
+  padding-top: 0;
+}
+
+.goal-results-facts > div:last-child {
+  padding-bottom: 0;
+}
+
+.goal-results-facts > div + div {
+  border-top: 1px solid var(--border);
+}
+
+.goal-results-facts dt,
+.goal-results-facts dd {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+}
+
+.goal-results-facts dd {
+  flex-shrink: 0;
+  align-items: flex-end;
+  max-width: 55%;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.goal-results-facts dd > span:first-child:not(.text-3) {
+  font-weight: 600;
+}
+
+.goal-results-facts.is-stacked > div {
+  flex-direction: column;
+  gap: 2px;
+}
+
+.goal-results-facts.is-stacked dt {
+  font-size: var(--fs-13);
+  color: var(--text-2);
+}
+
+.goal-results-facts.is-stacked dd {
+  align-items: flex-start;
+  max-width: none;
+  text-align: left;
+}
+
+.goal-results-check {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 /* ---- 目标 list (console batch 11b) ---------------------------------------------------- */
 
 /* Two lines of what the goal is; the rest is on its own page. */
@@ -5088,6 +5643,9 @@ td .goal-row-standing {
 
 .goal-row-budget {
   gap: 4px;
+}
+
+td .goal-row-budget {
   min-width: 130px;
   white-space: nowrap;
 }

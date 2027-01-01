@@ -1,5 +1,6 @@
 import type { OutcomeTallyWire, SkillUsageWire, WorkerDefinitionUsageWire } from '@nexttime/shared';
 import { formatRelative, shortDigest } from '../../lib/format.js';
+import { sharePercent } from '../../lib/goal-results.js';
 import type { Translate } from '../../lib/i18n.js';
 import type { KeyValueItem } from '../kit/key-value.js';
 
@@ -8,11 +9,8 @@ import type { KeyValueItem } from '../kit/key-value.js';
  * Worker 「使用情况」 sections show the same way.
  */
 
-function percent(rate: number): string {
-  return `${Math.round(rate * 100)}%`;
-}
-
-/** The attainment rate with its sample — 「33%（1 / 3）」 — or that there is no outcome yet. RS3:
+/** The attainment rate with its sample — 「40%（4 / 10）」, and only the counts below ten, as 目标 →
+ *  成效 does (`sharePercent`) — or that there is no outcome yet. RS3:
  *  beside it, how many of those outcomes are goals their requester marked as not achieved after
  *  they ended; nothing when there are none. `leftOut`: outcomes exist, listed apart, that the rate
  *  does not count — with none that it does, the words must not say there are no outcomes. */
@@ -27,13 +25,15 @@ export function AttainmentValue({
   readonly t: Translate;
   readonly testId: string;
 }) {
-  return primary.attainment !== null ? (
+  const counts = t(
+    `${primary.achieved} / ${primary.total}`,
+    `${primary.achieved} of ${primary.total}`,
+  );
+  const percent = sharePercent(primary.achieved, primary.total, t);
+  return primary.total > 0 ? (
     <span className="row-wrap">
       <span data-testid={testId}>
-        {t(
-          `${percent(primary.attainment)}（${primary.achieved} / ${primary.total}）`,
-          `${percent(primary.attainment)} (${primary.achieved} of ${primary.total})`,
-        )}
+        {percent === null ? counts : t(`${percent}（${counts}）`, `${percent} (${counts})`)}
       </span>
       {refuted > 0 ? (
         <span className="text-3 text-small" data-testid={`${testId}-refuted`}>

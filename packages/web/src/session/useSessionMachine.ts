@@ -24,10 +24,13 @@ import {
   saveApiKey,
   saveSelectedWorkspaceId,
 } from '../lib/session.js';
-import { WsClient } from '../lib/ws-client.js';
+import { WsClient, isSessionRefusal } from '../lib/ws-client.js';
 import { wsUrl } from '../lib/ws-url.js';
 import { isDefaultLanding } from '../routes.js';
 import type { PreSessionState, Session } from './types.js';
+
+/** Legacy 1249 (design round 4, 「平台连不上」): how often the unreachable page asks again by itself. */
+const UNREACHABLE_RETRY_MS = 10_000;
 
 /** R-64: a workspace switch that did not happen — the current session is still the one shown.
  *  `seq` changes per failure so the same workspace failing twice is announced twice; `generation`
@@ -82,7 +85,7 @@ export interface SessionMachine {
   readonly keyBound: (result: MeResult) => void;
   readonly claimed: (result: SessionResult) => void;
   readonly passwordChanged: (user: WireUser) => void;
-  /** Legacy 868: the `unreachable` page's 「重试」 and 「去登录」. */
+  /** Legacy 868: the `unreachable` page's 「立即重试」 and 「去登录」. */
   readonly retryBoot: () => Promise<void>;
   readonly leaveUnreachable: () => Promise<void>;
 }
@@ -271,9 +274,15 @@ export function useSessionMachine({ syncRoute }: SessionMachineOptions): Session
         // rather than a blank screen.
         console.warn('openCookieSession: authenticate failed', err);
         setSession(null);
-        setPreSession(
-          memberships.length === 0 ? { kind: 'noWorkspace', user, memberships } : { kind: 'login' },
-        );
+        if (memberships.length === 0) {
+          setPreSession({ kind: 'noWorkspace', user, memberships });
+        } else if (isSessionRefusal(err)) {
+          setPreSession({ kind: 'login' });
+        } else {
+          // Legacy 1249: HTTP answers and the WebSocket does not yet (the platform has just come
+          // back). The login is fine, so it is asked again rather than taken for signed out.
+          setPreSession({ kind: 'unreachable', error: err, retrying: false });
+        }
         return { kind: 'fellBack' };
       }
     },
@@ -423,10 +432,29 @@ export function useSessionMachine({ syncRoute }: SessionMachineOptions): Session
     if (stored) void connectApiKey(stored);
   }, [connectApiKey]);
 
+  /** R-15: this browser signed out but the kernel never confirmed it — retry the revoke, and never
+   *  resume the cookie it may still hold, whether or not the retry gets through. Every read of
+   *  `/api/auth/me` that may open a session asks this before it and again once it has answered.
+   *  True: it was so, and the sign-in page is where it went. */
+  const finishedPendingSignOut = useCallback(async (): Promise<boolean> => {
+    if (!isSignOutPending()) return false;
+    const myAttempt = attempt.current;
+    try {
+      await apiLogout();
+      clearSignOutPending();
+    } catch {
+      // Still pending: the next load retries again.
+    }
+    // A sign-in or API-key connect started meanwhile owns what is shown now.
+    if (attempt.current === myAttempt) await bootUnauthenticated();
+    return true;
+  }, [bootUnauthenticated]);
+
   /** Legacy 868: reads `/api/auth/me` (tried again on a failure that is not a signed-out answer)
    *  and goes on from it. Only the kernel's 401 lands on sign-in; still not reached after the
    *  tries → `unreachable`, which offers {@link retryBoot}. */
   const bootFromMe = useCallback(async (): Promise<void> => {
+    if (await finishedPendingSignOut()) return;
     const myAttempt = attempt.current;
     let me: MeResult;
     try {
@@ -446,12 +474,13 @@ export function useSessionMachine({ syncRoute }: SessionMachineOptions): Session
       return;
     }
     if (attempt.current !== myAttempt) return;
+    if (await finishedPendingSignOut()) return;
     try {
       await proceedAfterCookieAuth(me.user, me.memberships);
     } catch {
       await bootUnauthenticated();
     }
-  }, [proceedAfterCookieAuth, bootUnauthenticated]);
+  }, [proceedAfterCookieAuth, bootUnauthenticated, finishedPendingSignOut]);
 
   // `bootAttempted` guards React 18 StrictMode's dev-only double effect invocation from firing
   // GET /api/auth/me (and, transitively, opening a second WS) twice — same pattern S1.8's own
@@ -460,29 +489,56 @@ export function useSessionMachine({ syncRoute }: SessionMachineOptions): Session
   useEffect(() => {
     if (bootAttempted.current) return;
     bootAttempted.current = true;
-    void (async () => {
-      // R-15: this browser signed out but the kernel never confirmed it — retry the revoke, and
-      // never resume the cookie it may still hold, whether or not the retry gets through.
-      if (isSignOutPending()) {
-        try {
-          await apiLogout();
-          clearSignOutPending();
-        } catch {
-          // Still pending: the next load retries again.
-        }
-        await bootUnauthenticated();
-        return;
-      }
-      await bootFromMe();
-    })();
-  }, [bootFromMe, bootUnauthenticated]);
+    void bootFromMe();
+  }, [bootFromMe]);
 
-  /** Legacy 868: the unreachable page's 「重试」 — the same read and tries as boot. */
+  /** Legacy 868: the unreachable page's 「立即重试」 — the same read and tries as boot. */
   const retryBoot = useCallback(async (): Promise<void> => {
     if (preSessionRef.current.kind !== 'unreachable' || preSessionRef.current.retrying) return;
     setPreSession({ ...preSessionRef.current, retrying: true });
     await bootFromMe();
   }, [bootFromMe]);
+
+  /** Legacy 1249: while the unreachable page is open, `/api/auth/me` is asked once every
+   *  {@link UNREACHABLE_RETRY_MS}. Nothing on the page changes until a session opens, so the reader is
+   *  not interrupted every ten seconds; a 「立即重试」 or 「去登录」 pressed meanwhile wins. */
+  // The WebSocket may take longer than the interval to open: one try at a time, or each would
+  // replace the one before it.
+  const opening = useRef(false);
+  const recheckBoot = useCallback(async (): Promise<void> => {
+    if (opening.current) return;
+    const myAttempt = attempt.current;
+    const waiting = () =>
+      attempt.current === myAttempt &&
+      preSessionRef.current.kind === 'unreachable' &&
+      !preSessionRef.current.retrying;
+    if (await finishedPendingSignOut()) return;
+    let me: MeResult;
+    try {
+      me = await getMe();
+    } catch (err) {
+      if (waiting() && isSignedOutError(err)) await bootUnauthenticated();
+      return;
+    }
+    if (!waiting() || preSessionRef.current.kind !== 'unreachable') return;
+    if (await finishedPendingSignOut()) return;
+    opening.current = true;
+    try {
+      await proceedAfterCookieAuth(me.user, me.memberships);
+    } catch {
+      await bootUnauthenticated();
+    } finally {
+      opening.current = false;
+    }
+  }, [proceedAfterCookieAuth, bootUnauthenticated, finishedPendingSignOut]);
+
+  const waitingForPlatform =
+    session === null && preSession.kind === 'unreachable' && !preSession.retrying;
+  useEffect(() => {
+    if (!waitingForPlatform) return;
+    const timer = setInterval(() => void recheckBoot(), UNREACHABLE_RETRY_MS);
+    return () => clearInterval(timer);
+  }, [waitingForPlatform, recheckBoot]);
 
   /** Legacy 868: the unreachable page's 「去登录」 — sign in anyway (or with the stored API key). */
   const leaveUnreachable = useCallback(async (): Promise<void> => {

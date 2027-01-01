@@ -257,6 +257,22 @@ describe('FactRow — 附人工确认 (leftover 89)', () => {
   });
 });
 
+describe('FactRow — verify refused (legacy 1285)', () => {
+  it('names what the kernel refuses: no Evidence, or a status that just changed', async () => {
+    const http = scriptedHttp({
+      verify_fact: () => {
+        throw new HttpError('capability_error', 'verify_fact: not verifiable', 'conflict');
+      },
+    });
+    const { onFactChanged } = renderRow({ http });
+    fireEvent.click(screen.getByTestId('graph-fact-verify'));
+    const confirm = await screen.findByTestId('graph-fact-verify-confirm');
+    fireEvent.click(within(confirm).getByTestId('confirm-button'));
+    await waitFor(() => expect(confirm.textContent).toContain('还没有证据，或者它的状态刚变过'));
+    expect(onFactChanged).not.toHaveBeenCalled();
+  });
+});
+
 describe('FactRow — 作废 (coverage gap G2)', () => {
   it('lists the Fact and the consequences, requires a reason, then calls invalidate_fact', async () => {
     const http = scriptedHttp({

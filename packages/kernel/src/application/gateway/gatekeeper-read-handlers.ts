@@ -1,4 +1,4 @@
-import { operationAbsentAnswers } from '@nexttime/shared';
+import { operationAbsentAnswers, operationNameProblem } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import {
   GatekeeperClientError,
@@ -16,6 +16,7 @@ import {
   type OperationRecord,
   type OperationViewer,
   countOperationsByGatekeeper,
+  findOpenGateDetachment,
   gateOwnedParamsOfDefinition,
   getGatekeeper,
   listGatekeepers,
@@ -35,6 +36,7 @@ import {
 import type { GatekeeperPlatformPolicy } from '../gates/index.js';
 import {
   findSelfConnection,
+  gateCutOff,
   gatekeepersWithOpenGateAddressChange,
   operationPlatformStatus,
   readGatekeeperPlatformPolicies,
@@ -72,7 +74,7 @@ export { GatekeeperNotFoundError };
 // into either of those files' private module state.
 // -------------------------------------------------------------------------------------------
 
-export type GatekeeperHealth = 'ok' | 'unreachable' | 'unauthorized';
+export type GatekeeperHealth = 'ok' | 'misconfigured' | 'unreachable' | 'unauthorized';
 
 /** Legacy 215: whether a gate says it checks each call against the definition the platform
  *  approved (`operationDigest`, legacy K) — `declared` when its health answer says so
@@ -87,6 +89,9 @@ export interface GatekeeperProbe {
   readonly health: GatekeeperHealth;
   /** `null` when the gate gave no answer to read it from. */
   readonly operationDigestCheck: OperationDigestCheck | null;
+  /** Legacy 1185: the Operations the gate says its own configuration refuses whatever their params
+   *  are. Some exactly when `health` is `misconfigured`. */
+  readonly unusableOperations: readonly string[];
 }
 
 const HEALTH_PROBE_TIMEOUT_MS = 3_000;
@@ -119,14 +124,15 @@ function resolveClient(): GatekeeperClient {
 }
 
 /**
- * `get_gatekeeper`'s live health field — task brief: "call the existing gatekeeper client health
- * with a short timeout; health: 'ok' | 'unreachable' | 'unauthorized', never throw on failure".
- * The gate's own `/gate/health` reports a finer three-way `ok | degraded | down`
- * (`@nexttime/gatekeeper-base`'s `HealthResponseSchema`) — collapsed here to this capability's
- * fixed three-value contract: `degraded`/`down` both read as `unreachable` (the gate answered,
- * but is not confirmed fully healthy; a future revision could surface the finer value once a
- * console actually distinguishes them). A 401 from the gate's own auth layer is `unauthorized`;
- * any other failure (timeout, network error, non-401 gate error) is `unreachable`. Never throws.
+ * `get_gatekeeper`'s live health field — the gate's own `/gate/health`, with a short timeout, never
+ * throwing on failure. The gate reports `ok | degraded | down` (`@nexttime/gatekeeper-base`'s
+ * `HealthResponseSchema`):
+ *   - `ok`: `ok`;
+ *   - `degraded` with `unusableOperations`: `misconfigured` (legacy 1185) — the gate runs, and names
+ *     the Operations its own configuration refuses;
+ *   - any other `degraded`, and `down`: `unreachable` (it answered, but is not confirmed healthy).
+ * A 401 from the gate's own auth layer is `unauthorized`; any other failure (timeout, network
+ * error, non-401 gate error) is `unreachable`.
  */
 /** P-B1 `test_gate_instance`: the gate's live `describe_operations`, through the same client. */
 export async function describeGateOperations(gate: GateTarget) {
@@ -156,17 +162,40 @@ export async function probeGatekeeper(gate: GateTarget): Promise<GatekeeperProbe
     const response: unknown = await resolveClient().health(gate);
     const answer =
       typeof response === 'object' && response !== null
-        ? (response as { readonly status?: unknown; readonly checksOperationDigest?: unknown })
+        ? (response as {
+            readonly status?: unknown;
+            readonly checksOperationDigest?: unknown;
+            readonly unusableOperations?: unknown;
+          })
         : {};
+    const unusableOperations =
+      answer.status === 'degraded' ? reportedOperationNames(answer.unusableOperations) : [];
     return {
-      health: answer.status === 'ok' ? 'ok' : 'unreachable',
+      health:
+        answer.status === 'ok'
+          ? 'ok'
+          : unusableOperations.length > 0
+            ? 'misconfigured'
+            : 'unreachable',
       operationDigestCheck: answer.checksOperationDigest === true ? 'declared' : 'undeclared',
+      unusableOperations,
     };
   } catch (err) {
     const health =
       err instanceof GatekeeperClientError && err.status === 401 ? 'unauthorized' : 'unreachable';
-    return { health, operationDigestCheck: null };
+    return { health, operationDigestCheck: null, unusableOperations: [] };
   }
+}
+
+/** The names in a gate's answer that an Operation can have (`operationNameProblem`): shown to
+ *  people and stored, so anything else the gate sent is left out. At most 500, as an announcement
+ *  carries. */
+function reportedOperationNames(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const names = value.filter(
+    (name): name is string => typeof name === 'string' && operationNameProblem(name) === undefined,
+  );
+  return [...new Set(names)].slice(0, 500);
 }
 
 // -------------------------------------------------------------------------------------------
@@ -355,22 +384,22 @@ export const listGatekeepersHandler: CapabilityHandler = async (
   const operationCounts = await countOperationsByGatekeeper(client, workspaceId, viewer);
   // Legacy 716: an owner's card marks a self-connected gate whose move awaits a platform
   // administrator — the same owner and gates `get_gatekeeper` gives `pendingAddressChange` to.
-  const moves =
+  const openMoves =
     viewer.role === 'owner'
-      ? {
-          policies: await readGatekeeperPlatformPolicies(client, workspaceId),
-          open: await gatekeepersWithOpenGateAddressChange(client, workspaceId),
-        }
+      ? await gatekeepersWithOpenGateAddressChange(client, workspaceId)
       : null;
+  const policies = await readGatekeeperPlatformPolicies(client, workspaceId);
   return {
     result: {
       items: entries
         .filter((entry) => matchesQuery(entry.name, q))
         .map((entry) => ({
           ...toWireGatekeeperSummary(entry, operationCounts.get(entry.gatekeeperId) ?? 0),
-          ...(moves && moves.policies.get(entry.gatekeeperId)?.origin === 'self'
-            ? { addressChangePending: moves.open.has(entry.gatekeeperId) }
+          ...(openMoves && policies.get(entry.gatekeeperId)?.origin === 'self'
+            ? { addressChangePending: openMoves.has(entry.gatekeeperId) }
             : {}),
+          // C-011: every member's card says so — no call of theirs to it gets through.
+          ...(policies.get(entry.gatekeeperId)?.detached ? { detached: true as const } : {}),
         })),
     },
   };
@@ -387,8 +416,11 @@ export const getGatekeeperHandler: CapabilityHandler = async (client, workspaceI
   // The health probe is a network call, so it may overlap the reads; the reads share one client
   // and run one after the other (S5.5 leftover 34). Legacy 872: never for a gate the platform
   // suspended — the kernel does not contact it on the workspace's behalf, and its health is left
-  // out (`platformSuspension` below says why no call gets through).
-  const target = suspended ? null : await resolveGateTarget(client, workspaceId, record);
+  // out (`platformSuspension` below says why no call gets through). C-011: nor for one the
+  // workspace detached (`detachment`).
+  const target = gateCutOff(platformPolicy)
+    ? null
+    : await resolveGateTarget(client, workspaceId, record);
   const healthProbe =
     target === null
       ? null
@@ -402,6 +434,10 @@ export const getGatekeeperHandler: CapabilityHandler = async (client, workspaceI
   // Legacy 674: a suspension is the whole connection's, not a deny list on some Operations — they
   // stay listed under it, so the owner sees what is kept and why none of it runs.
   const suspension = suspended ? await findSelfConnection(client, workspaceId, gatekeeperId) : null;
+  // C-011: a detachment is the whole gate's too, and is undone by an owner who sees what comes back.
+  const detachment = platformPolicy?.detached
+    ? await findOpenGateDetachment(client, workspaceId, gatekeeperId)
+    : null;
   // Legacy 701: a self-connected gate's address, and its open proposal to move, for an owner — the
   // one who may propose a change (`propose_gate_address_change`).
   const ownerOfSelfConnection = platformPolicy?.origin === 'self' && viewer.role === 'owner';
@@ -417,8 +453,13 @@ export const getGatekeeperHandler: CapabilityHandler = async (client, workspaceI
   const operations = allOperations.filter((op) => {
     if (!operationVisibleTo(viewer, op)) return false;
     const platform = operationPlatformStatus(platformPolicy, op.name);
-    return !platform.disabled || platform.reason === 'self_connection_suspended';
+    return !platform.disabled || platform.reason !== 'connector_deny_list';
   });
+
+  // Legacy 1185: named only where this caller sees the Operation itself.
+  const unusableOperations = (probed?.unusableOperations ?? []).filter((name) =>
+    operations.some((op) => op.name === name),
+  );
 
   const summary = toWireGatekeeperSummary(
     {
@@ -436,6 +477,7 @@ export const getGatekeeperHandler: CapabilityHandler = async (client, workspaceI
       ...summary,
       operations: operations.map((op) => toWireOperationSummary(op, revisionChanges.get(op.id))),
       ...(probed !== null ? { health: probed.health } : {}),
+      ...(unusableOperations.length > 0 ? { unusableOperations } : {}),
       ...(probed !== null && probed.operationDigestCheck !== null
         ? { operationDigestCheck: probed.operationDigestCheck }
         : {}),
@@ -449,6 +491,14 @@ export const getGatekeeperHandler: CapabilityHandler = async (client, workspaceI
             platformSuspension: {
               suspendedAt: suspension.suspendedAt.toISOString(),
               ...(suspension.suspensionReason ? { reason: suspension.suspensionReason } : {}),
+            },
+          }
+        : {}),
+      ...(detachment
+        ? {
+            detachment: {
+              detachedAt: detachment.detachedAt.toISOString(),
+              detachedByName: detachment.detachedByName,
             },
           }
         : {}),

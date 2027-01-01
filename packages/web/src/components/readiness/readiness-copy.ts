@@ -99,7 +99,8 @@ type FixCapability =
   | 'install_pack'
   | 'publish_worker_definition'
   | 'publish_operation'
-  | 'set_agent_profile';
+  | 'set_agent_profile'
+  | 'reattach_gatekeeper';
 
 const PLATFORM_FIX: Fix = { kind: 'platform' };
 const MEMBER_SELF_FIX: Fix = { kind: 'member_self' };
@@ -207,6 +208,8 @@ function missingFix(
     // Legacy 675: the gate's own drawer says when, why, and that a platform administrator lifts it.
     case 'suspended_by_platform':
       return EXPLAINED_FIX;
+    case 'detached':
+      return capabilityFix('reattach_gatekeeper');
   }
 }
 
@@ -231,6 +234,8 @@ function gateReasonFix(reason: GateUnreachableReason, about: ReasonSubject): Fix
     case 'definition_mismatch':
     case 'suspended_by_platform':
       return EXPLAINED_FIX;
+    case 'detached':
+      return capabilityFix('reattach_gatekeeper');
   }
 }
 
@@ -332,12 +337,25 @@ export function missingCauseText(
       const name = item.gateId ? gateNames.get(item.gateId) : undefined;
       return name
         ? t(
-            `平台管理员暂停了门「${name}」，对它的每次调用都被拒绝。工作区里解除不了，要请平台管理员恢复。`,
-            `A platform administrator suspended the “${name}” gate, so every call to it is refused. Nothing in this workspace lifts it; ask a platform administrator to resume it.`,
+            `平台管理员暂停了门「${name}」，对它的每次调用都被拒绝。工作区里解除不了，需要平台管理员恢复。`,
+            `A platform administrator suspended the “${name}” gate, so every call to it is refused. Nothing in this workspace lifts it; a platform administrator can resume it.`,
           )
         : t(
-            '平台管理员暂停了一个系统，对它的每次调用都被拒绝。工作区里解除不了，要请平台管理员恢复。',
-            'A platform administrator suspended a system, so every call to it is refused. Nothing in this workspace lifts it; ask a platform administrator to resume it.',
+            '平台管理员暂停了一个系统，对它的每次调用都被拒绝。工作区里解除不了，需要平台管理员恢复。',
+            'A platform administrator suspended a system, so every call to it is refused. Nothing in this workspace lifts it; a platform administrator can resume it.',
+          );
+    }
+    // C-011: a published Worker still declares it.
+    case 'detached': {
+      const name = item.gateId ? gateNames.get(item.gateId) : undefined;
+      return name
+        ? t(
+            `工作区已断开「${name}」，但还有 Worker 在用它，对它的每次调用都被拒绝。`,
+            `This workspace disconnected “${name}”, but a Worker still uses it, so every call to it is refused.`,
+          )
+        : t(
+            '工作区断开了一个系统，但还有 Worker 在用它，对它的每次调用都被拒绝。',
+            'This workspace disconnected a system a Worker still uses, so every call to it is refused.',
           );
     }
     case 'definition_mismatch': {
@@ -414,6 +432,8 @@ function missingDestination(
     case 'definition_mismatch':
     // Legacy 675: the drawer says when the platform suspended it and the reason it gave.
     case 'suspended_by_platform':
+    // C-011: who disconnected it and when, and where an owner reconnects it.
+    case 'detached':
       return item.gateId ? hrefs.gatekeeper(item.gateId) : hrefs.systems();
   }
 }
@@ -446,6 +466,8 @@ export function missingLinkLabel(
       return t('看下一步', 'See what to do');
     case 'suspended_by_platform':
       return t('看暂停原因', 'See why it is suspended');
+    case 'detached':
+      return t('去重新接回', 'Reconnect it');
   }
 }
 
@@ -535,8 +557,13 @@ export function gateReasonText(
     // Legacy 675: the gate's own drawer says when and why (`platformSuspension`).
     case 'suspended_by_platform':
       return t(
-        '门被平台暂停：对它的每次调用都被拒绝，原因写在「系统与授权」里。工作区里解除不了，要请平台管理员恢复。',
-        'The gate is suspended by the platform: every call to it is refused, and its details say why. Nothing in this workspace lifts it; ask a platform administrator to resume it.',
+        '门被平台暂停：对它的每次调用都被拒绝，原因写在「系统与授权」里。工作区里解除不了，需要平台管理员恢复。',
+        'The gate is suspended by the platform: every call to it is refused, and its details say why. Nothing in this workspace lifts it; a platform administrator can resume it.',
+      );
+    case 'detached':
+      return t(
+        '工作区已断开这个系统，对它的每次调用都被拒绝。',
+        'This workspace disconnected the system, so every call to it is refused.',
       );
     case 'definition_mismatch':
       if (refusal === 'dropped') {
@@ -562,7 +589,7 @@ export function gateReasonText(
 
 /** `undefined` for `disabled_by_platform` — see `missingLinkHref`'s own doc comment: 平台 · 集成
  *  refuses anyone who is not a platform admin, so a member or workspace owner reading this has
- *  nowhere useful to click through to. `definition_mismatch` and `suspended_by_platform` link to
+ *  nowhere useful to click through to. `definition_mismatch`, `suspended_by_platform` and `detached` link to
  *  the gate's own details only when `gateId` names it (the readiness strip, which lists every gate
  *  apart from its page); the system's own row and drawer, which already show them, pass none. */
 export function gateReasonHref(
@@ -595,6 +622,7 @@ function gateReasonDestination(
     // 「平台已暂停」 tag and the suspension notice), so only a list of every gate links there.
     case 'definition_mismatch':
     case 'suspended_by_platform':
+    case 'detached':
       return gateId !== undefined ? hrefs.gatekeeper(gateId) : undefined;
   }
 }
@@ -617,6 +645,8 @@ export function gateReasonLink(reason: GateUnreachableReason, t: Translate): str
       return t('看下一步', 'See what to do');
     case 'suspended_by_platform':
       return t('看暂停原因', 'See why it is suspended');
+    case 'detached':
+      return t('去重新接回', 'Reconnect it');
   }
 }
 

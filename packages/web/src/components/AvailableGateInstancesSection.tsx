@@ -211,10 +211,16 @@ export function AvailableGateInstancesSection({
                 'This gate does not run on each member’s own account, so there is no credential for you to enter: it uses one the platform shares, or the gate’s own.',
               )
             : canEnterCredential
-              ? t(
-                  '要录入凭证的那个门不在下面的平台实例里，这里没有它的「录入我的凭证」。请找工作区所有者确认这个门是怎么接入的。',
-                  'The gate to enter a credential for is not among the platform instances below, so there is no “Enter my credential” for it here. Ask a workspace owner how that gate is connected.',
-                )
+              ? // Legacy 1144: only an owner can enable here, and an owner has nobody to ask.
+                canEnable
+                ? t(
+                    '要录入凭证的那个门不在下面的平台实例里，这里没有它的「录入我的凭证」。到「已接入」里打开它，可以看到它是怎么接入的。',
+                    'The gate to enter a credential for is not among the platform instances below, so there is no “Enter my credential” for it here. Open it under “Connected” to see how it is connected.',
+                  )
+                : t(
+                    '要录入凭证的那个门不在下面的平台实例里，这里没有它的「录入我的凭证」。请找工作区所有者确认这个门是怎么接入的。',
+                    'The gate to enter a credential for is not among the platform instances below, so there is no “Enter my credential” for it here. Ask a workspace owner how that gate is connected.',
+                  )
               : t(
                   '你的角色不能在这里录入自己的凭证。',
                   'Your role cannot enter its own credential here.',
@@ -449,7 +455,11 @@ function AvailableGateWorkspaceCell({
         <div className="stack-s">
           {/* Legacy 388: on a card this cell has no 本工作区 header over it, and 平台状态 also
               reads 已启用 — so the link says whose. */}
-          <a href={hrefs.gatekeeper(row.gatekeeperId)}>{t('本工作区已启用', 'Enabled here')}</a>
+          <a href={hrefs.gatekeeper(row.gatekeeperId)}>
+            {row.detached === true
+              ? t('本工作区已断开，去接回', 'Disconnected here: reconnect it')
+              : t('本工作区已启用', 'Enabled here')}
+          </a>
           {/* Legacy 1025: only an instance that runs on each member's own account takes one; the
               kernel refuses the token for any other (`credential_mode_mismatch`). */}
           {canEnterCredential && row.credentialMode === 'connected_account' ? (

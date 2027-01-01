@@ -57,6 +57,7 @@ import { StatusChip } from '../kit/status-chip.js';
 import { StillNeeded } from '../kit/still-needed.js';
 import { Textarea } from '../kit/textarea.js';
 import { announceReadinessChange } from '../readiness/useExecutionReadiness.js';
+import { DisconnectedGateLinks } from './ChangeVerification.js';
 import {
   changeSubjectText,
   contentFieldText,
@@ -275,8 +276,8 @@ function blockerText(
   switch (blocker.reason) {
     case 'name_taken':
       return t(
-        `${subject}：这个名字在本工作区是入口智能体配置的，不能当作 Worker 发布。只能拒绝，或请平台管理员换个名字重新提议。`,
-        `${subject}: here that name is the entry agent configuration’s, so it cannot be published as a Worker. Reject it, or ask a platform administrator to propose it again under another name.`,
+        `${subject}：这个名字在本工作区是入口智能体配置的，不能当作 Worker 发布。只能拒绝；要换个名字，需要平台管理员重新提议。`,
+        `${subject}: here that name is the entry agent configuration’s, so it cannot be published as a Worker. Reject it; a platform administrator can propose it again under another name.`,
       );
     case 'name_ambiguous':
       return t(
@@ -305,16 +306,22 @@ function blockerText(
             );
     case 'operation_not_found':
       return t(
-        `${subject}：本工作区启用的这个系统里没有叫这个名字的 Operation。可能是系统的版本不同；只能拒绝，或请平台管理员核对后重新提议。`,
-        `${subject}: the system this workspace enabled has no Operation by that name — it may run another version. Reject it, or ask a platform administrator to check and propose it again.`,
+        `${subject}：本工作区启用的这个系统里没有叫这个名字的 Operation。可能是系统的版本不同。只能拒绝；要改，需要平台管理员核对后重新提议。`,
+        `${subject}: the system this workspace enabled has no Operation by that name — it may run another version. Reject it; a platform administrator can check and propose it again.`,
       );
     case 'operation_revision_invalid':
       return t(
-        `${subject}：它要改的设置对本工作区里的这个 Operation 不成立（例如系统自己定死的字段）。只能拒绝，或请平台管理员改过后重新提议。`,
-        `${subject}: what it sets does not make a valid revision of this Operation here (such as a field the system itself fixes). Reject it, or ask a platform administrator to revise and propose it again.`,
+        `${subject}：它要改的设置对本工作区里的这个 Operation 不成立（例如系统自己定死的字段）。只能拒绝；要改，需要平台管理员改过后重新提议。`,
+        `${subject}: what it sets does not make a valid revision of this Operation here (such as a field the system itself fixes). Reject it; a platform administrator can revise and propose it again.`,
       );
     case 'worker_system_not_connected': {
       const system = blocker.connector ?? '';
+      if ((blocker.detached ?? []).length > 0 && (blocker.offered ?? []).length === 0) {
+        return t(
+          `${subject}：它要用的系统 ${system} 已从本工作区断开。接回后再来看这份提案。`,
+          `${subject}: this workspace disconnected the system it acts on (${system}). Reconnect it, then come back to this proposal.`,
+        );
+      }
       return blocker.gateAvailability === 'can_enable'
         ? t(
             `${subject}：它要用的系统 ${system} 平台已经提供，本工作区还没启用。可以在下面直接启用，启用后会重新检查。`,
@@ -1091,8 +1098,8 @@ function SegmentReview({
           <span className="stack-s">
             <span>
               {t(
-                '平台部分建好的门宿主实例，之后在平台上被改过，和你要审阅的已经不一样，现在不能应用。可以拒绝它，或请平台管理员改回原样：',
-                'A gate-host instance the platform part created was changed on the platform since, so it is not what you would be reviewing; it cannot be applied now. Reject it, or ask a platform administrator to put it back as it was:',
+                '平台部分建好的门宿主实例，之后在平台上被改过，和你要审阅的已经不一样，现在不能应用。可以拒绝它；要应用的话，需要平台管理员先改回原样：',
+                'A gate-host instance the platform part created was changed on the platform since, so it is not what you would be reviewing; it cannot be applied now. Reject it; a platform administrator can put it back as it was:',
               )}
             </span>
             {data.platformChanges.map((change) => (
@@ -1553,6 +1560,10 @@ function BlockerLine({
           </span>
         ) : null
       ) : null}
+      <DisconnectedGateLinks
+        gates={blocker.detached ?? []}
+        testId={`catalog-proposal-blocker-${blocker.ordinal}-reconnect`}
+      />
       {blocker.reason === 'worker_system_not_connected' &&
       blocker.gateAvailability === 'can_enable' &&
       (blocker.offered ?? []).length > 0 ? (

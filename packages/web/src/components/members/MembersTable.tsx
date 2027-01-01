@@ -213,7 +213,7 @@ export function MembersTable({
       cell: (row) =>
         row.disabledAt ? (
           <span className="tag text-danger" title={formatDateTime(row.disabledAt)}>
-            {t('已停用', 'Disabled')}
+            {row.kind === 'human' ? t('已移出', 'Removed') : t('已停用', 'Disabled')}
           </span>
         ) : row.kind === 'service' && !row.hasApiKey ? (
           t('没有 API key', 'No API key')

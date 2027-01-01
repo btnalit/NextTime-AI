@@ -136,6 +136,7 @@ import {
 import {
   GatekeeperNotFoundError,
   OperationNotFoundError,
+  assertGatekeeperAttached,
   findPublishedOperationVersionByDigest,
   getGatekeeper,
   getPublishedOperation,
@@ -341,6 +342,7 @@ import {
   syncEvalFixtureGateHandler,
   withPublishEvidence,
   withSkillPublishRecord,
+  withSkillPublishVerdicts,
 } from './eval-handlers.js';
 // S8 W1-C (F6) — execution_readiness / resolve_refs, split into their own files (same
 // one-capability(-family)-per-file convention `export-prov-handler.ts`/`operation-manifest-
@@ -359,6 +361,11 @@ import {
   rejectGateAddressChangeHandler,
   withdrawGateAddressChangeHandler,
 } from './gate-address-change-handlers.js';
+import {
+  detachGatekeeperHandler,
+  previewGatekeeperDetachHandler,
+  reattachGatekeeperHandler,
+} from './gate-detachment-handlers.js';
 import {
   enableGateInstanceHandler,
   issueGateCredentialTokenHandler,
@@ -2340,6 +2347,7 @@ const setAutoApprovedActionKindHandler: CapabilityHandler = async (client, works
       published.version,
     );
   }
+  await assertGatekeeperAttached(client, workspaceId, gatekeeperId);
   const result = await setAutoApprovedActionKind(client, workspaceId, {
     gatekeeperId,
     actionKind: actionKindTag,
@@ -2468,6 +2476,7 @@ const setPolicyHandler: CapabilityHandler = async (client, workspaceId, params) 
         operationDigest: operationRecordDigest(published),
         operationVersion: published.version,
       };
+      await assertGatekeeperAttached(client, workspaceId, payload.gatekeeperId);
     }
   } else if (!(await isPublishedOperationName(client, workspaceId, payload.actionKindTag))) {
     throw new SetPolicyValidationError(
@@ -2499,6 +2508,8 @@ const grantCapabilityHandler: CapabilityHandler = async (client, workspaceId, pa
     resourceType: 'gatekeeper';
     resourceId: string;
   };
+  // C-011: a detached gate holds no Grant (`governance/gatekeepers/detachments.ts`).
+  await assertGatekeeperAttached(client, workspaceId, resourceId);
   const grantedBy = await currentPrincipalId(client);
   const { grant, created, expiredGrantIds } = await ensureCapabilityGrant(client, workspaceId, {
     principalId,
@@ -3592,7 +3603,7 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   ['list_skills', listSkillsHandler],
   ['get_skill', withSkillPublishRecord(getSkillHandler)],
   // S11 W1a E2-1 — read-time Skill statistics (application/task/skill-stats.ts).
-  ['get_skill_stats', getSkillStatsHandler],
+  ['get_skill_stats', withSkillPublishVerdicts(getSkillStatsHandler)],
   // S10 E3-3 — the dev verdicts of the caller's own drafts (application/worker/draft-verdicts.ts).
   ['get_skill_draft_verdicts', getSkillDraftVerdictsHandler],
   ['propose_procedure', proposeProcedureHandler],
@@ -3622,6 +3633,9 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   ['observe_operation', observeOperationHandler],
   ['create_connection', createConnectionHandler],
   ['connect_gatekeeper', connectGatekeeperHandler],
+  ['preview_gatekeeper_detach', previewGatekeeperDetachHandler],
+  ['detach_gatekeeper', detachGatekeeperHandler],
+  ['reattach_gatekeeper', reattachGatekeeperHandler],
   ['list_connection_requests', listConnectionRequestsHandler],
   ['cancel_connection_request', cancelConnectionRequestHandler],
   // R-01 (maintainer decision D-01) — a self-connected gate's own secret, connection-handlers.ts.

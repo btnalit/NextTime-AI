@@ -125,10 +125,10 @@ export function MemberAgentPage({ http, principalId }: MemberAgentPageProps) {
         />
       ) : member.disabledAt ? (
         <EmptyState
-          title={t('这位成员已停用', 'This member is disabled')}
+          title={t('这位成员已移出工作区', 'This member was removed')}
           body={t(
-            '停用的成员不能再登录，也不会再用到这个智能体。',
-            'A disabled member cannot sign in, so this agent is not used any more.',
+            '移出的成员进不了这个工作区，也不会再用到这个智能体。',
+            'A removed member cannot enter this workspace, so this agent is not used any more.',
           )}
           testId="member-agent-disabled"
         />

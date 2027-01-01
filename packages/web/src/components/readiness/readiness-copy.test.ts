@@ -39,6 +39,8 @@ const MISSING_FIX: Record<string, string | null> = {
   definition_mismatch: 'get_gatekeeper',
   // Legacy 675: likewise — the drawer says when and why, and that a platform administrator lifts it.
   suspended_by_platform: 'get_gatekeeper',
+  // C-011: an owner reconnects it, in the drawer the link opens.
+  detached: 'reattach_gatekeeper',
 };
 
 const GATE_REASON_FIX: Record<string, string | null> = {
@@ -51,6 +53,7 @@ const GATE_REASON_FIX: Record<string, string | null> = {
   // Said on the system's own row (no link); no one to ask from here.
   definition_mismatch: null,
   suspended_by_platform: null,
+  detached: null,
 };
 
 /** What the kernel would authorize: the role predicate, plus `set_agent_profile`'s own rule — a
@@ -161,7 +164,7 @@ describe('legacy 675: a gate the platform suspended', () => {
     const names = new Map([['g-1', '库存']]);
     const cause = missingCauseText({ code: 'suspended_by_platform', gateId: 'g-1' }, names, t);
     expect(cause).toBe(
-      '平台管理员暂停了门「库存」，对它的每次调用都被拒绝。工作区里解除不了，要请平台管理员恢复。',
+      '平台管理员暂停了门「库存」，对它的每次调用都被拒绝。工作区里解除不了，需要平台管理员恢复。',
     );
     expect(cause).not.toContain('平台 · 集成');
     const reason = gateReasonText('suspended_by_platform', t);
@@ -197,6 +200,30 @@ describe('legacy 675: a gate the platform suspended', () => {
         'g-1',
       ),
     ).toBeUndefined();
+  });
+});
+
+describe('C-011: a gate the workspace disconnected', () => {
+  it('says who cut it off and that a Worker still uses it, and sends the owner to reconnect it', () => {
+    const names = new Map([['g-1', '库存']]);
+    const item = { code: 'detached' as const, gateId: 'g-1' };
+    expect(missingCauseText(item, names, t)).toBe(
+      '工作区已断开「库存」，但还有 Worker 在用它，对它的每次调用都被拒绝。',
+    );
+    expect(missingCauseText({ code: 'detached' }, names, t)).toContain('工作区断开了一个系统');
+    expect(gateReasonText('detached', t)).toContain('工作区已断开这个系统');
+    expect(missingLinkHref(item, { role: 'owner' })).toBe(hrefs.gatekeeper('g-1'));
+    expect(gateReasonHref('detached', { role: 'owner' }, 'me', 'g-1')).toBe(
+      hrefs.gatekeeper('g-1'),
+    );
+    expect(missingLinkLabel(item, t)).toBe('去重新接回');
+    expect(gateReasonLink('detached', t)).toBe('去重新接回');
+    // Only an owner reconnects it: anyone else is told whom to ask, not sent to a button they lack.
+    for (const role of ROLE_VALUES.filter((value) => value !== 'owner')) {
+      const reader: ReadinessReader = { role, memberCanEditProfile: true };
+      expect(missingLinkHref(item, reader), role).toBeUndefined();
+      expect(gateReasonAsk('detached', reader, t), role).toContain('所有者');
+    }
   });
 });
 
