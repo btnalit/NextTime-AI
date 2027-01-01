@@ -31,7 +31,7 @@ import {
  *   4. 「Skill」里有一份构建者提议的草稿：所有者打开它，写上拒绝原因，拒绝（`reject_draft`）。
  *   5. 打开一个已发布的 Skill，弃用它（`deprecate_skill`）。
  *   6. 「Worker」里打开一个已发布的 Worker 定义，弃用它（`deprecate_worker_definition`）。
- *   7. 「Operation」里打开门导入的一个 Operation，编辑描述、保存（`update_operation_description`）。
+ *   7. 「动作」里打开门导入的一个 Operation，编辑描述、保存（`update_operation_description`）。
  * 状态覆盖:
  *   - 空: 第 1 步之前——全新工作区的「流程」说还没有流程。
  *   - 错: 跳过——发布被拒（模板问题、步骤引用未发布、草稿已变）、拒绝被拒（not_proposer）与描述里带

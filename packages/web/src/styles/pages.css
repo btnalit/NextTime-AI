@@ -3145,6 +3145,11 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   overflow: hidden;
 }
 
+/* The card clips at its corners, so a row's focus ring is drawn inside the row. */
+.pack-card li > button:focus-visible {
+  outline-offset: -2px;
+}
+
 /* The names inside 能力目录 and 能力包 are said as they are spelled: 「Worker 定义」, not 「WORKER」. */
 :is(.catalog-page, .packs-page, .catalog-detail) .section-title {
   letter-spacing: normal;
@@ -3188,6 +3193,27 @@ html:has(.md-layout--wide .md-detail-pane .overlay-actions),
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* A pack's name keeps room to be read: its marks go under it before it breaks letter by letter. */
+.packs-page .catalog-row-line {
+  flex-wrap: wrap;
+}
+
+.packs-page .catalog-row-name {
+  flex-basis: 8rem;
+}
+
+/* Narrow, 「看改了什么」 stands under the row it belongs to. */
+@media (max-width: 767px) {
+  .pack-card li:has(> button + span) {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .pack-card li > button + span {
+    padding: 0 0 12px 13px;
+  }
 }
 
 /* Wide, a row's marks and its button stand on one line, against both lines of text. */

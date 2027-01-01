@@ -533,8 +533,8 @@ function OperationDetailView({
             liveVersion.version !== undefined ? (
               <>
                 {t(
-                  '这个版本已弃用，Agent 不能再调用它；弃用不能撤销。这个 Operation 的 ',
-                  "This version is deprecated: agents can no longer call it, and it cannot be undone. This Operation's ",
+                  '这个版本已弃用，Agent 不能再调用它；弃用不能撤销。这个动作的 ',
+                  "This version is deprecated: agents can no longer call it, and it cannot be undone. This action's ",
                 )}
                 <a
                   href={hrefs.catalog('operations', catalogOperationKey(liveVersion))}
@@ -549,14 +549,14 @@ function OperationDetailView({
               </>
             ) : (
               t(
-                '这个版本已弃用，Agent 不能再调用它；弃用不能撤销。这个 Operation 还有未弃用的版本，不受影响。',
-                'This version is deprecated: agents can no longer call it, and it cannot be undone. This Operation has a version that is not deprecated, which is not affected.',
+                '这个版本已弃用，Agent 不能再调用它；弃用不能撤销。这个动作还有未弃用的版本，不受影响。',
+                'This version is deprecated: agents can no longer call it, and it cannot be undone. This action has a version that is not deprecated, which is not affected.',
               )
             )
           ) : (
             t(
-              '这个版本已弃用，Agent 不能再调用它；弃用不能撤销。这个 Operation 的版本都已弃用，同名的提议和导入都会被拒绝，不能再开新版本。',
-              'This version is deprecated: agents can no longer call it, and it cannot be undone. Every version of this Operation is deprecated, and proposing or importing the same name is refused, so no new version can be opened.',
+              '这个版本已弃用，Agent 不能再调用它；弃用不能撤销。这个动作的版本都已弃用，同名的提议和导入都会被拒绝，不能再开新版本。',
+              'This version is deprecated: agents can no longer call it, and it cannot be undone. Every version of this action is deprecated, and proposing or importing the same name is refused, so no new version can be opened.',
             )
           )}
         </Notice>
@@ -682,8 +682,8 @@ function OperationDetailView({
                 : actionKindTagText(row.name)
             }
             description={t(
-              '这份草稿会移出能力目录，不会被调用。它不会被删除：谁提议的、谁丢弃的、为什么，都留在审计里。之后再导入或提议这个 Operation，会作为新版本出现。',
-              'This draft leaves the catalog and is never called. It is not deleted: who proposed it, who discarded it and why stay in the audit log. If this Operation is imported or proposed again, it comes back as a new version.',
+              '这份草稿会移出能力目录，不会被调用。它不会被删除：谁提议的、谁丢弃的、为什么，都留在审计里。之后再导入或提议这个动作，会作为新版本出现。',
+              'This draft leaves the catalog and is never called. It is not deleted: who proposed it, who discarded it and why stay in the audit log. If this action is imported or proposed again, it comes back as a new version.',
             )}
             onConfirm={onDiscard}
             testId={`operation-discard-confirm-${key}`}
@@ -1199,16 +1199,16 @@ export function OperationsTab({
             id={descriptionFieldId}
             label={t('描述', 'Description')}
             hint={t(
-              '说明这个 Operation 做什么——会用于自然语言检索与在目录 / 审批卡片里展示。',
-              "What this Operation does — used for natural-language search and shown wherever it's listed.",
+              '说明这个动作做什么——会用于自然语言检索与在目录 / 审批卡片里展示。',
+              "What this action does — used for natural-language search and shown wherever it's listed.",
             )}
             error={
               descriptionError !== null
                 ? errorToastText(descriptionError, t, {
                     // Legacy 420: said in the field's own terms — every agent reads it.
                     credentials_in_text: t(
-                      '描述里看起来带了凭据（token、key 或密码的值，或 Bearer、Authorization、name=value 这类写法），已拒绝，什么也没保存。描述只写这个 Operation 做什么，每个能用它的 agent 都会读到；凭据交给门保管。',
-                      'The description looks like it carries a credential (a token, key or password value, or a Bearer, Authorization or name=value form), so it was refused and nothing was saved. Say what this Operation does: every agent that can use it reads this. The credential belongs to the gate.',
+                      '描述里看起来带了凭据（token、key 或密码的值，或 Bearer、Authorization、name=value 这类写法），已拒绝，什么也没保存。描述只写这个动作做什么，每个能用它的 agent 都会读到；凭据交给门保管。',
+                      'The description looks like it carries a credential (a token, key or password value, or a Bearer, Authorization or name=value form), so it was refused and nothing was saved. Say what this action does: every agent that can use it reads this. The credential belongs to the gate.',
                     ),
                     redacted_text_submitted: t(
                       '没有保存：描述里还留着 [redacted]。把这一段重新写成不带凭据的说明再保存。',

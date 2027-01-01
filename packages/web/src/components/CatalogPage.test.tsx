@@ -5502,7 +5502,7 @@ describe('legacy 493 and the deprecated Operation’s detail (UX acceptance of #
       return within(detail).getByTestId('operation-deprecated-note');
     };
     const restart = await noteOf('gk-1::docker.restart@v1');
-    expect(restart.textContent).toMatch(/这个 Operation 的 v2（已发布）不受影响/);
+    expect(restart.textContent).toMatch(/这个动作的 v2（已发布）不受影响/);
     expect(restart.textContent).not.toMatch(/版本都已弃用/);
     // Legacy 753: the version named links to its own detail.
     const restartLink = within(restart).getByTestId('operation-deprecated-live-link');
@@ -5511,7 +5511,7 @@ describe('legacy 493 and the deprecated Operation’s detail (UX acceptance of #
       '#/govern/catalog/operations/gk-1%3A%3Adocker.restart',
     );
     const stop = await noteOf('gk-1::docker.stop@v1');
-    expect(stop.textContent).toMatch(/这个 Operation 的 v2（草稿）不受影响/);
+    expect(stop.textContent).toMatch(/这个动作的 v2（草稿）不受影响/);
     expect(within(stop).getByTestId('operation-deprecated-live-link').getAttribute('href')).toBe(
       '#/govern/catalog/operations/gk-1%3A%3Adocker.stop',
     );
@@ -6268,6 +6268,8 @@ describe('CatalogPage 起草方 (legacy 597)', () => {
     const skill = await selectRow(await screen.findByTestId('catalog-row'));
     const origin = within(skill).getByTestId('skill-detail-origin');
     expect(origin.getAttribute('data-origin')).toBe('agent');
+    // In the open, never folded away under 「技术细节」: whoever publishes has to see it.
+    expect(origin.closest('details')).toBeNull();
     expect(origin.querySelector('.chip')?.getAttribute('data-tone')).toBe('warn');
     expect(origin.querySelector('.chip')?.textContent).toBe('智能体');
     expect(within(origin).getByTestId('skill-detail-origin-note').textContent).toBe(

@@ -932,11 +932,11 @@ describe('ChangesTab (能力包 · 安装记录, S11 P1-B)', () => {
     renderTab(http, FIRST);
 
     expect((await screen.findByTestId('catalog-change-item-1-replaced')).textContent).toBe(
-      '之后在安装记录之外被改过（例如在「Operation」页改了说明，或直接发布了新版本），这里没有它的记录。',
+      '之后在安装记录之外被改过（例如在「动作」页改了说明，或直接发布了新版本），这里没有它的记录。',
     );
     fireEvent.click(screen.getByTestId('catalog-change-rollback-trigger'));
     expect((await screen.findByTestId('catalog-change-preview-1')).textContent).toContain(
-      '后来的改动不在任何安装记录里（例如在「Operation」页改了说明），这里撤销不了。',
+      '后来的改动不在任何安装记录里（例如在「动作」页改了说明），这里撤销不了。',
     );
   });
 

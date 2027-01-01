@@ -136,8 +136,8 @@ export function CatalogPage({ http, tab, onTabChange, itemId, onSelectItem }: Ca
           'The actions, Workers, Skills and Procedures agents can use, plus your own drafts.',
         )}
         more={t(
-          '工作区里已发布的 Operation、Worker、Skill 与流程定义，以及你自己的草稿。',
-          'Published Operations, Worker definitions, Skills and Procedures across the workspace, plus your own drafts.',
+          '动作是对一个系统的一次读取或改动，由管着这个系统的门声明。Worker 是智能体派活的对象，写明它的指令和能用哪些系统。Skill 是写给智能体看的做法。流程把几件事排成有先后的步骤。智能体只能用已发布的版本，草稿要有人审阅、发布以后才生效。',
+          'An action is one read or one change on a system, declared by the gate that guards it. A Worker is what an agent hands work to: its instructions, and the systems it can use. A Skill is a how-to written for agents. A Procedure puts several things in order, step by step. Agents can only use published versions; a draft takes effect once someone has reviewed and published it.',
         )}
       />
       <div className="page-toolbar">

@@ -818,7 +818,7 @@ function ChangeItemView({
               {`${operationFieldLabel(change.field, t)}${t('：', ': ')}${operationValueText(change.field, change.before, t)} → ${operationValueText(change.field, change.after, t)}`}
             </span>
           ))}
-          {/* Legacy 420: a description reads masked, as on the Operations tab; the line says what
+          {/* Legacy 420: a description reads masked, as on the Actions tab; the line says what
               `[redacted]` is. */}
           <RedactedNote
             value={item.fields.map((change) => [change.before, change.after])}
@@ -867,8 +867,8 @@ function ChangeItemView({
             </>
           ) : item.kind === 'operation_version' ? (
             t(
-              '之后在安装记录之外被改过（例如在「Operation」页改了说明，或直接发布了新版本），这里没有它的记录。',
-              'Changed again since outside an install record (such as its description edited on the Operations tab, or a version published directly); there is no record of it here.',
+              '之后在安装记录之外被改过（例如在「动作」页改了说明，或直接发布了新版本），这里没有它的记录。',
+              'Changed again since outside an install record (such as its description edited on the Actions tab, or a version published directly); there is no record of it here.',
             )
           ) : (
             t(
@@ -942,8 +942,8 @@ const BLOCKER_TEXT: Readonly<
     en: 'A type name in the version to return to is now taken by another ontology; going back would give it two owners.',
   },
   revision_pending: {
-    zh: '这个 Operation 有一份待审的修订草稿，撤销会越过它，所以不撤销。先在「Operation」页发布或丢弃那份草稿。',
-    en: 'This Operation has a revision draft under review; rolling back would go past it, so it is not rolled back. Publish or discard that draft on the Operations tab first.',
+    zh: '这个动作有一份待审的修订草稿，撤销会越过它，所以不撤销。先在「动作」页发布或丢弃那份草稿。',
+    en: 'This action has a revision draft under review; rolling back would go past it, so it is not rolled back. Publish or discard that draft on the Actions tab first.',
   },
   // Legacy 303: afterwards a link type would start or end at an object type no ontology declares.
   link_endpoint_undeclared: {
@@ -1204,8 +1204,8 @@ function RollBackSegment({
                         </>
                       ) : item.kind === 'operation_version' ? (
                         t(
-                          '后来的改动不在任何安装记录里（例如在「Operation」页改了说明），这里撤销不了。',
-                          ' The later change is in no install record (such as its description edited on the Operations tab), so it cannot be rolled back here.',
+                          '后来的改动不在任何安装记录里（例如在「动作」页改了说明），这里撤销不了。',
+                          ' The later change is in no install record (such as its description edited on the Actions tab), so it cannot be rolled back here.',
                         )
                       ) : (
                         t(
