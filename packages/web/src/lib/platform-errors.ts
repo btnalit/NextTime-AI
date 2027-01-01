@@ -48,7 +48,7 @@ const PLATFORM_ERROR_MESSAGES: Readonly<
     en: 'That account already has a password — it cannot be merged',
   },
   last_admin: {
-    zh: '不能停用或降级最后一个活跃管理员',
+    zh: '平台至少要留一位启用的平台管理员，不能停用或降级最后一位',
     en: 'The last active administrator cannot be disabled or demoted',
   },
   // C10 (console-completion-plan §2b): the kernel split "you cannot disable yourself" out of
@@ -97,7 +97,7 @@ const PLATFORM_ERROR_MESSAGES: Readonly<
   // verbatim.
   workspace_active: {
     zh: '该工作区仍在启用中，先停用（停用满 7 天后可清除）或等临时工作区到期',
-    en: 'The workspace is still active — disable it first (purgeable 7 days later), or wait for an ephemeral one to expire',
+    en: 'The workspace is still active — disable it first (purgeable 7 days later), or wait for a temporary one to expire',
   },
   retention_not_elapsed: {
     zh: '停用未满 7 天，还不能清除',

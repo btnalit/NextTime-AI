@@ -94,8 +94,14 @@
   `brief` 和队列的其余字段一样由合并线程填，路径写在 PR 的交接一节。合并线程填 `mergedIn` 时，在同一个记录 PR 里删掉这份文件和 `brief` 字段：
   它只对接手的作者有用，合入后内容已在代码和 PR 里，留着会和代码对不上，要看就查 git 历史。
 - **方案**（队列项的 `design`）：这一项照哪份方案文档做，仓库里的文件路径；方案合入时填。`task-brief` 打印它，和里面讲这一项的表格行（以 id 开头）或标题（「第 N 批」）。
+- **等真实模型跑一次**（队列项的 `awaitsReal`）：效果要真实模型跑过才看得出的，写 `{ "since": "<开始等的日期>", "round": "<等哪一轮>" }`，
+  合入了也照写：合并线程填 `mergedIn` 时，那个 PR 的交接一节说还要真实模型跑一次的，同时加上它；不在队列里的遗留，在关掉之前加一项队列任务来记。
+  跑过了，在记下结果的那个 PR 里删掉这个字段。等到 `cadence.awaitsRealDays` 天（14）巡检报「该处理」，换一轮等不改 `since`，
+  换阶段重写队列时还带着它的项要带过去
+  （2026-12-24：遗留 1191 要关的时候，它的真实模型验证没有写在任何地方，那一轮没跑也不会有人知道）。
 - **谁写**：派活、重排、改范围都是改这个文件的 PR，协调线程定、合并线程写；任务合入后合并线程在成批记录里填 `mergedIn`。
-  作者不改它。一个 PR 认领了任务却没做完它、自己又没写明的，由合并线程在那个 PR 的「认领：」行补「（未完）」，或把接着做的 PR 号填进那一项的 `pr`。
+  作者不改它，例外只有一种：协调线程指定一个 PR 自己改，用在账本的改动和这个 PR 分不开的时候（重排计划的方案 PR、给账本加字段的 PR）。
+  那个 PR 在正文写明「协调线程 <日期> 指定」和改了哪几项，合并线程照样按门合，不另写一遍。一个 PR 认领了任务却没做完它、自己又没写明的，由合并线程在那个 PR 的「认领：」行补「（未完）」，或把接着做的 PR 号填进那一项的 `pr`。
 
 ### 2.3 用户旅程在四层验证里各到了哪（2026-12-23）
 
@@ -313,6 +319,7 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | 一天合入的记录 PR 不超过 `cadence.recordBatchesPerDayMax` 个，除非带理由放行（§6） | 同上 | 同上 |
 | 席位通过之后并进来的 main 改了 PR 也改的 R3 文件时，这个文件的席位对新 head 再给过一次（§3 第 3 条） | `scripts/pr-gate.mjs merge` | 合并线程，每次合并前 |
 | 席位通过之后的普通提交改到归它的文件时，它对新 head 再给过一次；没改到的沿用原来的通过，输出里写明（§3 第 3 条） | `scripts/pr-gate.mjs merge` | 合并前，以及 `review-gate` 状态 |
+| PR 上哪些检查可以不跑：一个作业只在它读的文件都没改时跳过，检出里只有它列出的文件；main 与发版跑全套（`docs/testing.md` §4b） | `scripts/ci-plan.mjs`、`.github/ci-inputs.json`，两个工作流的写法由 `scripts/ci-plan.test.mjs` 查 | `ci.yml`、`e2e.yml` 的 `changes` 作业、CI `quality` |
 | 开工前有没有开放 PR 认领了同一个遗留号或 C-号 | `scripts/claims.mjs` | 作者开工前 |
 | 队列项的一页交接（`brief`）是仓库里的文件、不超过 6,000 字；合入的项不再带它，去掉字段的 PR 也删掉了文件（§2.2） | `scripts/guards/stage-ledger.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
 | PR 每次推送、转 ready、改标题正文或标签，和每条裁定之后，席位的裁定、热文档、交接一节、标题正文里的内网地址四项算成 head 上的状态 `review-gate`；release PR 算的是手写说明、发版阻塞遗留、发版前提冻结和说明里的内网地址（§3） | `scripts/pr-gate.mjs merge --only reviews,steward-only,handoff,public-text --status review-gate`（release PR 用 `RELEASE_STATUS`） | GitHub Actions `.github/workflows/review-gate.yml`，跑 main 上的脚本；还不是必过检查 |
@@ -331,6 +338,7 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | 编号不小于 `legacy.foundRequiredFromId` 的遗留写明发现于哪一层、哪天，词在固定词表里，日期不晚于今天（§4 第 2 条） | `scripts/guards/loop-ledger.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
 | 效率、质量、完成度三个数，和评审轮数这个读数（§7） | `scripts/loop-health.mjs --github` | 协调线程的定时巡检 |
 | 每条出口的任务走到哪了；有任务可做的车道没有开放 PR；合入的 PR 做完的任务 `stage.json` 还没记；开着的功能与修复 PR 什么都没认领 | `scripts/loop-health.mjs --github` | 协调线程的定时巡检 |
+| 等真实模型跑一次的任务写明从哪天起、等哪一轮；等到 `cadence.awaitsRealDays` 天的报出来（没写 `awaitsReal` 的查不出，靠合并线程和评审） | `scripts/guards/stage-ledger.mjs`；`scripts/loop-health.mjs` | CI `guards`；协调线程的定时巡检 |
 | 同一条「该处理」连续报到 `cadence.actStreakDays` 天 | `scripts/loop-health.mjs --patrol-state` | 同上 |
 | 主机落后、遗留净流入、挂起满期与没写日期的挂起行、一天的记录提交超过 `cadence.recordBatchesPerDayMax` 次、文档体积、沉寂的 PR、该归档的稿子 | `scripts/loop-health.mjs` | 协调线程的定时巡检 |
 | 认领了工作的 draft PR、非维护者账户的无裁定 PR、巡检状态里的等待项，超过 `cadence.unattendedHours` | `scripts/loop-health.mjs --github --patrol-state` | 同上 |
@@ -355,8 +363,8 @@ hook 只从启动目录的 `.claude/settings.json` 读，仓库里放一份不�
 ## 6. 记录与归档的节奏
 
 - **记录按批写。** 合并线程不为每个合入的 PR 单开一个记录 PR：一串连续合入之后记一次，发版前记一次，
-  一天（UTC）不超过 `cadence.recordBatchesPerDayMax` 次（2），满了 `pr-gate merge` 就拒绝下一个记录 PR：攒到明天这批，
-  不是换个标题再合。发版前必须先记的阻塞项加 `--over-record-cap "<理由>"` 放行，理由留在门的输出里。
+  一天（UTC）不超过 `cadence.recordBatchesPerDayMax` 次，满了 `pr-gate merge` 就拒绝下一个记录 PR：攒到明天这批，
+  不是换个标题再合。发版前必须先记的阻塞项加 `--over-record-cap "<理由>"` 放行，门输出里写着 `let through` 的那一行贴到记录 PR 的评论里。
   每次记录把上次记录以后合入的 PR 都过一遍，按各自正文的交接一节记。`loop-health` 用同一个数法数今天和昨天的
   `docs(status)` 提交，超过就报「该处理」；近 7 天的占比只作读数，不设线。
 - **时间线一个波次或一次发版一行**，已关闭的遗留每次发版后移到 `status-history.md`（`STATUS.md` §5）；
@@ -410,6 +418,7 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 | 有任务可做的车道没有开放 PR 在做（`stage-lane`） | 协调线程 | 把队首派给作者线程；确实在等别的，在 `stage.json` 写上 `needs` 或 `needsTag` |
 | 开着的功能或修复 PR 没有认领任何遗留或队列里的任务（`stage-scope`） | 协调线程 | 没写的让作者在标题或「认领：」一行写上；写了而队列里没有的，定它进不进 `stage.json`（PR 自己加进队列的，合入后就认得） |
 | 合入的 PR 做完的任务 `stage.json` 还没记（`stage-record`） | 合并线程 | 下一批记录里填 `mergedIn`；没做完的在那个 PR 的「认领：」行补「（未完）」 |
+| 一项任务等真实模型跑一次，等到了 `cadence.awaitsRealDays` 天（`awaits-real`） | 协调线程 | 核过余额后派它写的那一轮，或定下不跑了；合并线程删掉那一项的 `awaitsReal`，结果或理由写在同一个 PR 里（§2.2） |
 | 任务合入了，它要补的缺口还在旅程表里（`journey-gap`） | 那条车道的作者 | 补上了就在 `journeys.json` 里把那一处改成 `covered`；没补上就改写成还差什么、由哪项任务做（§2.3） |
 | 一条出口看来已经做到（`stage-exit`，「留意」） | 协调线程 | 照它的 `verify` 核对，成立就让合并线程改 `state` 并写 `evidence` |
 | 同一条「该处理」连续报到第 3 天（`act-streak`） | 协调线程 | 换处置、写成规则或删掉这条检查（见上） |
@@ -442,8 +451,8 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 停着的期间只改标题和时长、不发评论，所以只提醒一次；main 上有记录以外的提交，或者已经没有在等的 PR，下一次检查留一句说明是哪一种并关掉它。最常见的原因是会话的
 每周使用额度用完，维护者说这种暂停以后还会有（2026-12-13），所以它是告知，不要求处理；额度没用完却停着，才去查会话卡在哪。
 
-**每周维护**（2026-12-24）。巡检看红没红，不看慢和「重试后才绿」。每周日由每周维护线程从 CI 数据里找这两样，从根因修，不减覆盖、不放松门；
-每月第一个周日加查死代码，契约、迁移、读旧数据的兼容代码不算，存疑的只列出。一轮最多一个 PR，没有值得改的就不开、也不发消息。
+**每周维护**（2026-12-24）。巡检看红没红，不看慢和「重试后才绿」。每周日（美西）定时任务叫起每周维护线程，
+从 CI 数据里找这两样，从根因修，不减覆盖、不放松门；每月第一个周日加查死代码，契约、迁移、读旧数据的兼容代码不算，存疑的只列出。一轮最多一个 PR，没有值得改的就不开、也不发消息。
 
 **两周没发版时跑一次真实模型旅程**（协调线程 2026-12-25 定）。旅程平时随发版和改提示词跑，不开定时。巡检时看最新的发布标签和
 最近一次带旅程的真实模型运行（`real_scope` 为 `journeys` 或 `both`）：两个都超过 14 天，协调线程核过余额后手动派一轮

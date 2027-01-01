@@ -237,7 +237,7 @@ test.describe('P-A2 acceptance: a second workspace, delegated to its own owner',
 
     const row = workspaceRow(page, workspaceName);
     await expect(row).toHaveCount(1);
-    await expect(row.getByTestId('workspace-owner-chip')).toHaveText(ownerLogin);
+    await expect(row.getByTestId('workspace-owner-login')).toHaveText(ownerLogin);
     // S6-A0 / C17: the status cell is the shared StatusChip — bilingual text, raw value on
     // `data-status`.
     await expect(row.getByTestId('workspace-status')).toHaveAttribute('data-status', 'active');
@@ -337,11 +337,20 @@ test.describe('P-A2 acceptance: a second workspace, delegated to its own owner',
     await expect(row.getByTestId('workspace-status')).toHaveAttribute('data-status', 'disabled', {
       timeout: 15_000,
     });
-    await expect(row.getByTestId('workspace-disabled-at')).toContainText('天后可清除');
-    // Just disabled: inside the 7-day retention, no purge entry anywhere (S6-A A1).
-    // Its row keeps the one text button: the 「⋯」 menu that holds the purge is not there either.
-    await expect(row.getByTestId('workspace-actions')).toHaveCount(0);
+    await expect(row.getByTestId('workspace-status')).toHaveText('今天停用');
+    await expect(row.getByTestId('workspace-purge-when')).toHaveText('再过 7 天才能清除');
     await expect(drawer.getByTestId('workspace-purge-retention')).toBeVisible();
+
+    // Just disabled: inside the 7-day retention, 「清除…」 in the row's menu does nothing and says
+    // how long is left (S6-A A1).
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+    await row.getByRole('button', { name: /的操作$/ }).click();
+    const purgeItem = page.getByRole('menuitem', { name: /^清除…/ });
+    await expect(purgeItem).toHaveAttribute('aria-disabled', 'true');
+    await expect(purgeItem).toContainText('停用满 7 天才能清除，还差 7 天');
+    await page.getByRole('menuitem', { name: '配置' }).click();
+    await expect(drawer.getByTestId('workspace-detail')).toBeVisible({ timeout: 15_000 });
 
     // Back to `active` before this test ends — the same toggle, now labelled 启用 Enable. A CI
     // retry of this group creates its own workspace, but re-enabling keeps the one this attempt
@@ -450,18 +459,23 @@ test.describe('P-A2 acceptance: a second workspace, delegated to its own owner',
     // Purge is offered only on rows the kernel flags `purgeable` (disabled ≥ 7 days, or an
     // expired ephemeral workspace) and never on the default workspace — a CI stack that has just
     // created W2 has none, so the flow is exercised only when such a row exists.
-    // Those rows, and only those, have a 「⋯」 menu.
-    const rowMenus = page.getByTestId('workspace-actions');
-    if ((await rowMenus.count()) === 0) {
-      await expect(page.getByTestId('platform-workspaces-empty')).toBeVisible();
+    // Those rows say 「可以清除了」 under their status; one disabled too recently says how long.
+    await expect(
+      page
+        .getByTestId('platform-workspaces-empty')
+        .or(page.getByTestId('platform-workspaces-table')),
+    ).toBeVisible({ timeout: 15_000 });
+    const purgeable = page.getByTestId('workspace-purge-when').filter({ hasText: '可以清除了' });
+    if ((await purgeable.count()) === 0) {
       await signOut(page);
       return;
     }
     const target = page
       .getByTestId('platform-workspaces-table')
       .locator('tbody tr')
-      .filter({ has: rowMenus.first() });
-    const targetName = ((await target.locator('td').first().textContent()) ?? '').trim();
+      .filter({ has: page.getByText('可以清除了') })
+      .first();
+    const targetName = ((await target.getByTestId('workspace-name').textContent()) ?? '').trim();
     expect(targetName.length).toBeGreaterThan(0);
 
     await target.getByRole('button', { name: /的操作$|^Actions for / }).click();

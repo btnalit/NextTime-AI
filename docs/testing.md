@@ -27,7 +27,7 @@
 | ⑤ 端到端 | 三个主机验收脚本 `scripts/accept_s{1,2,3}.sh`；两个 S3.10 运维演练脚本 `scripts/drill-restore.sh`/`scripts/drill-add-gatekeeper.sh`（见 §4）；`packages/web` 的 Playwright（`pnpm --filter @nexttime/web e2e`） | 见 §4 | 验收脚本与演练**不在** CI（需要真实主机，staging 预演覆盖验收脚本）；Playwright 在 `e2e.yml` 的 `web-e2e`（必需检查） | 不能跑——都需要真实容器（入口容器、Worker 容器、门服务、真实 Postgres） |
 
 `pnpm -r test`（`make test`；CI 的 `test` 检查跑同样的测试，分在 `test-kernel`（内核，两片，各有
-自己的 Postgres）与 `test-packages`（其余各包）里，全部成功才算过）一次性跑①②③层里每个包各自的 `vitest run`——②层的 DB 套件是否真的执行
+自己的 Postgres）、`test-web`（控制台）与 `test-packages`（其余各包，另有一个 Postgres 跑重启目标的测试）里，这次改动需要的都成功才算过，见 §4b）一次性跑①②③层里每个包各自的 `vitest run`——②层的 DB 套件是否真的执行
 取决于 `DATABASE_URL` 是否设置（见 §2、§5），不是这条命令本身区分层。
 
 ## 2. 前置条件
@@ -106,7 +106,7 @@ pnpm ci:guards        # kernel purity + pi 版本一致性 + membership-capabili
 - `packages/web` 的 Playwright（`pnpm --filter @nexttime/web e2e`）：已在 CI，`.github/workflows/e2e.yml`
   在 runner 里起一次性的 `AGENT_RUNTIME=fake` compose 栈跑全部 spec（分两半同时跑，各有一套栈），两半都过
   `web-e2e` 才过，它是合并的必需检查
-  （docs-only 改动经 `changes` job 跳过）。本地跑法与基线更新见 `docs/runbooks/web-console.md`
+  （没有改到它读的文件时经 `changes` job 跳过，见 §4b）。本地跑法与基线更新见 `docs/runbooks/web-console.md`
   "CI（Playwright）"与"UX 门槛基线"。`e2e/resilience/` 是最后跑的单独项目：在打开的页面底下重启内核
   （CI 给的 `E2E_RESTART_KERNEL_CMD`，本地不设就跳过），断言页面自行恢复或明说断开
   （`docs/test-coverage-gaps-2026-11-06.md` §5.4）。
@@ -141,6 +141,19 @@ spec 时不要跑这一步。重新生成可用 `--bootstrap --e2e-observed <目
 分支之后的变化影响。确有理由上升（经审查的 `kernel_test: missing` 豁免）时，由审查者给 PR 加
 `ratchet-raise` 标签并在 PR 里写明理由，再重跑 `quality`：标签在运行时从 API 读，重跑看得到事后加的
 标签；上升会打印在日志里。
+
+## 4b. PR 只跑用得到的检查
+
+一个作业在 PR 上跑不跑，看这次改动碰没碰它读的文件。每个作业读什么写在 `.github/ci-inputs.json`，`scripts/ci-plan.mjs` 照它算，
+结果和理由在 `changes` 作业的运行摘要里。`guards` 每次都跑；`quality` 只要改了文档以外的文件就跑；`test-kernel`、`test-web`、`test-packages`、
+`redaction` 和浏览器测试按清单跑，必过检查 `test`、`web-e2e` 汇总它们。
+
+- **跳过为什么安全**：在 PR 上，按清单跑的作业检出的仓库里只有清单列出的文件（`quality`、`guards` 检出整个仓库），别的文件它根本看不到，所以没改到清单里的文件，它的结果就和 main 上一样。
+- **测试开始读一个新文件时**，CI 上会报找不到那个文件（ENOENT 或模块解析失败），把它加进清单里那个作业的 `reads`。改清单的 PR 会把全部作业跑一遍，风险级算 R3，要主机/CI 席位看。
+- **目录遍历要自己留意**：遍历目录的测试少看到文件时不会报错。在包外面遍历目录的检查写成 `scripts/guards/` 的守卫，不写成包里的测试。
+- **什么时候跑全套**：release PR、推到 main 和对着别的分支开的 PR（这两种只改文档时除外）、改了锁文件或根 `package.json`，以及脚本自己判断不了的时候。
+  推到 main 和 release PR 检出整个仓库。main 上「只改文档」是和上一次跑绿的提交比，不是和前一个提交比：前一个提交的运行可能正好被这次推送取消了。
+- **推送前想知道会跑什么**：`node scripts/ci-plan.mjs --diff origin/main`。
 
 ## 5. 常见问题
 

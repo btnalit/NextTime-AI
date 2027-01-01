@@ -6,6 +6,7 @@ import { NoWorkspacePage } from './components/NoWorkspacePage.js';
 import { ToastProvider } from './components/ui/Toast.js';
 import { ChatUpdatesProvider } from './hooks/useChatUpdates.js';
 import { PermissionsProvider } from './hooks/usePermissions.js';
+import { RenderedPathContext } from './hooks/useRenderedPath.js';
 import { hrefs, navigate } from './lib/router.js';
 import { Routed, useHashRoute } from './routes.js';
 import { useSessionMachine } from './session/useSessionMachine.js';
@@ -19,7 +20,7 @@ import { useSessionMachine } from './session/useSessionMachine.js';
  * selection and switching, logout — lives in `session/useSessionMachine.ts`.
  */
 export function App() {
-  const { route, syncRoute } = useHashRoute();
+  const { route, renderedPath, syncRoute } = useHashRoute();
   const machine = useSessionMachine({ syncRoute });
   const { session, preSession } = machine;
 
@@ -28,24 +29,26 @@ export function App() {
       <PermissionsProvider key={session.generation}>
         <ToastProvider>
           <ChatUpdatesProvider>
-            <Routed
-              session={session}
-              route={route}
-              onLogout={
-                session.authMode === 'cookie'
-                  ? () => void machine.cookieLogout()
-                  : machine.forgetKey
-              }
-              onSwitchWorkspace={(workspaceId, destination) =>
-                void machine.switchWorkspace(workspaceId, destination)
-              }
-              switchingWorkspace={machine.switchingWorkspace}
-              workspaceSwitchFailure={machine.workspaceSwitchFailure}
-              onMembershipsChanged={() => void machine.refreshMemberships()}
-              onUserChanged={machine.userChanged}
-              onKeyBound={machine.keyBound}
-              onClaimed={machine.claimed}
-            />
+            <RenderedPathContext.Provider value={renderedPath}>
+              <Routed
+                session={session}
+                route={route}
+                onLogout={
+                  session.authMode === 'cookie'
+                    ? () => void machine.cookieLogout()
+                    : machine.forgetKey
+                }
+                onSwitchWorkspace={(workspaceId, destination) =>
+                  void machine.switchWorkspace(workspaceId, destination)
+                }
+                switchingWorkspace={machine.switchingWorkspace}
+                workspaceSwitchFailure={machine.workspaceSwitchFailure}
+                onMembershipsChanged={() => void machine.refreshMemberships()}
+                onUserChanged={machine.userChanged}
+                onKeyBound={machine.keyBound}
+                onClaimed={machine.claimed}
+              />
+            </RenderedPathContext.Provider>
           </ChatUpdatesProvider>
         </ToastProvider>
       </PermissionsProvider>

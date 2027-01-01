@@ -132,6 +132,14 @@ describe('format', () => {
     expect(formatAuditActor({ actorLogin: null, actorUserId: null }, zhT)).toBe(
       '主机操作员（未署名）',
     );
+    // Legacy 1248: the platform's own act (an account's lock) is not a host operator's.
+    expect(
+      formatAuditActor({ actorLogin: null, actorUserId: null, actingThrough: 'system' }, zhT),
+    ).toBe('平台（自动）');
+    // Who answers for a row stays the actor it names, whatever it came through.
+    expect(
+      formatAuditActor({ actorLogin: 'alice', actorUserId: 'u-1', actingThrough: 'system' }, zhT),
+    ).toBe('alice');
   });
 
   it('excerpt truncates and redactSensitive masks credential-like keys deeply', () => {

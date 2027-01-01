@@ -1,6 +1,7 @@
 import type { PlatformWorkspaceWire, PurgeWorkspaceResultWire } from '@nexttime/shared';
 import { useEffect, useState } from 'react';
 import type { CapabilityCaller } from '../../lib/clients.js';
+import { shortId } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
 import { purgeCountLabel, purgeWorkspaceReasonLabel } from '../../lib/platform-workspaces.js';
 import { Confirm } from '../kit/confirm.js';
@@ -15,6 +16,8 @@ import { PlatformError } from './PlatformError.js';
 export interface PurgeWorkspaceDrawerProps {
   readonly http: CapabilityCaller;
   readonly workspace: PlatformWorkspaceWire;
+  /** Another workspace carries the same name: the short id is part of what is retyped. */
+  readonly sameName?: boolean;
   /** Cancel, Escape, overlay click — before anything was deleted. */
   readonly onClose: () => void;
   /** `purge_workspace{confirm: true}` answered `executed: true` — the row is gone. */
@@ -46,11 +49,13 @@ type Preview =
 export function PurgeWorkspaceDrawer({
   http,
   workspace,
+  sameName = false,
   onClose,
   onPurged,
 }: PurgeWorkspaceDrawerProps) {
   const t = useT();
   const [preview, setPreview] = useState<Preview>({ status: 'loading' });
+  const id = shortId(workspace.id);
   const [step, setStep] = useState<'preview' | 'confirm'>('preview');
 
   useEffect(() => {
@@ -113,10 +118,10 @@ export function PurgeWorkspaceDrawer({
         }}
         title={t('清除工作区', 'Purge workspace')}
         description={t(
-          '行与级联数据删除，平台审计行保留（谁、何时、清了什么）。',
-          'Rows and cascaded data are deleted; the platform audit row is kept.',
+          `工作区（ID ${id}）和里面的数据全部删除，不能恢复，平台审计里的记录保留。`,
+          `The workspace (ID ${id}) and everything in it are deleted for good; the platform audit keeps its record.`,
         )}
-        target={workspace.name}
+        target={sameName ? `${workspace.name} ${id}` : workspace.name}
         impact={impact}
         confirmLabel={t('确认清除', 'Purge')}
         onConfirm={execute}
@@ -130,7 +135,14 @@ export function PurgeWorkspaceDrawer({
       open
       onClose={onClose}
       title={t('清除工作区', 'Purge workspace')}
-      subtitle={<span className="mono">{workspace.name}</span>}
+      subtitle={
+        <>
+          {workspace.name}{' '}
+          <span className="mono" data-volatile="" data-testid="purge-workspace-id">
+            {id}
+          </span>
+        </>
+      }
       testId="purge-workspace-drawer"
       footer={
         <>

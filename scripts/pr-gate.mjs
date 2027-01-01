@@ -56,7 +56,8 @@ import { STAGE_STATE, queueItems } from './guards/stage-ledger.mjs';
 import { REVIEW_MAP, pathsOf, prLabels, pullChanges, repoSlug, route } from './review-route.mjs';
 
 // `redaction`: the redaction acceptance against the last release (ci.yml, redaction-boundary
-// design §7), same `changes` condition as `test`, so a docs-only change skips both.
+// design §7). Like `quality` and `test` it reports `skipped` when the change touches nothing it
+// reads (.github/ci-inputs.json).
 const REQUIRED_CHECKS = ['guards', 'quality', 'test', 'redaction'];
 const NOTES = ['升级须知', '这一版是什么', '已知问题', '回滚'];
 const HANDOFF = /合入后.*写入的状态/;

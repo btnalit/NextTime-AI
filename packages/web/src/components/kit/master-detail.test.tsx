@@ -3,6 +3,7 @@ import * as PopoverPrimitive from '@radix-ui/react-popover';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { type ReactNode, useLayoutEffect, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RenderedPathContext } from '../../hooks/useRenderedPath.js';
 import { Dialog, DialogContent, DialogTitle } from './dialog.js';
 import { MasterDetail } from './master-detail.js';
 
@@ -530,6 +531,28 @@ describe('kit/MasterDetail: the first row opens by itself on a desktop', () => {
     }
     render(<Shown />);
     expect(opened).toBe(1);
+  });
+
+  it('leaves the address alone once the reader has gone elsewhere, until the page follows', () => {
+    mockMatchMedia(false);
+    const onSelect = vi.fn();
+    const at = (rendered: string, rows: readonly string[]) => (
+      <RenderedPathContext.Provider value={rendered}>
+        <Page rows={rows} onSelect={onSelect} />
+      </RenderedPathContext.Provider>
+    );
+    window.history.replaceState(null, '', '#/work/tasks?status=open');
+    const { rerender } = render(at('#/work/tasks', []));
+    // A link was clicked: the address has moved, the page is still the old one, and only now does
+    // its list arrive.
+    window.history.replaceState(null, '', '#/work/today');
+    rerender(at('#/work/tasks', ['a', 'b']));
+    expect(onSelect).not.toHaveBeenCalled();
+    // They came back before the page left: it is theirs to fill again.
+    window.history.replaceState(null, '', '#/work/tasks/');
+    rerender(at('#/work/tasks/', ['a', 'b']));
+    expect(onSelect.mock.calls).toEqual([['a', { replace: true }]]);
+    window.history.replaceState(null, '', '#');
   });
 
   it('keeps the row the address names', () => {

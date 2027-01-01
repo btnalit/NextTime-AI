@@ -83,18 +83,22 @@ sh scripts/accept_s2.sh --keep
 跑完后切回来。用法、每个场景判定什么、怎么读 `RUN`/`REAL` 输出，见专门的
 `docs/runbooks/host-accept-real-model.md`。
 
-fake 路径在第 9 步之后还跑目标场景 S1、S2、S4–S17 和 RS3（S11 GO7a，`scripts/lib/accept-s2-goals.sh`；S13 是 GO9a/GO9b
+fake 路径在第 9 步之后还跑目标场景 S1、S2、S4–S18 和 RS3（S11 GO7a，`scripts/lib/accept-s2-goals.sh`；S13 是 GO9a/GO9b
 的目标规划器，遗留 549；S14 是 GO14 的步骤间文件交接；S15 是 GO18 的独立评审：一个质量类目标由评审判定，再从 `get_goal`
 读回逐条得分、加权得分对通过线和结论，另有一个评审没过线、目标暂停等请求人决定的变体；S16 是 A3 的
 交付物声明：指到没声明的字段会被拒，目标达成后 `get_goal` 能按声明读到那一步写的文字；S17 是 GO19a 的
 检查点：目标停下来等人，请求人自己答不了（403），所有者不同意并写原因、目标暂停，请求人重试这一步再问一次，所有者同意后下一步才建 Task；
 再开一个问请求人自己的目标，取消它、问题随之撤回，步骤名是 `s17-asked`、`s17-disagreed`、`s17-asked-again`、`s17-agreed`、`s17-waiting`
-（预演设 `ACCEPT_LEAVE_CHECKPOINT=1`，最后那个目标不取消，留着等，给升级和回滚演练看；主机上不设）；RS3 是事后反证：
+（预演设 `ACCEPT_LEAVE_CHECKPOINT=1`，最后那个目标不取消，留着等，给升级和回滚演练看；主机上不设）；S18 是 RS2 的
+开工前那一眼：步骤会动手、检查全是要求保持的计划被拒（400，点名那一步），换成只汇报就能达成；期望变化的检查开工前已经成立，
+目标停在第一步之前，不建 Task，不能手动结束为达成（409），取消后不进先例；要求保持的那一条不成立也停，把它补上、点继续后只重看
+那一条，写入经批准后执行，目标达成，步骤名是 `s18-refused`、`s18-held`、`s18-restored`（预演另有 `s18-left`：再留一个停在
+第一步之前的目标，给回滚演练看）；RS3 是事后反证：
 从自己的流程做一个达成的目标，请求人标为没达成、撤回、再标，每次都核对原结论没变、先例极性、流程的达成数和 `find_procedures` 的提示，
 没达成的目标拒绝标（409），审计恰好一条，步骤名是 `rs3-achieved`、`rs3-only-achieved`、`rs3-refuted`、`rs3-audited`、`rs3-withdrawn`、
-`rs3-refuted-again`），比以前多 20 到 25 分钟：
+`rs3-refuted-again`），比以前多 25 到 30 分钟：
 S6 的验收检查和 S4 反向的核对检查故意不成立，平台按各自的重试上限（默认 5 次、约 7.5 分钟）重试完才暂停，
-S1、S11、S13、S14、S15、S16、S17、S5、S4、S7、S9、S10、S12、S8 在这段时间里依次跑完，S6 和 S4 反向收尾后跑 RS3；S2 最后单独跑。
+S1、S11、S13、S14、S15、S16、S17、S18、S5、S4、S7、S9、S10、S12、S8 在这段时间里依次跑完，S6 和 S4 反向收尾后跑 RS3；S2 最后单独跑。
 
 每个目标的平台检查在动手前先看一次（RS2，`docs/pre-work-baseline-design-2026-12-23.md`），所以场景里的检查分两种写法：
 `stock-visible`（`stock.get` 的 `symbol` 等于 `NXT`）开工前就成立，标 `intent: hold`；步骤能动手的目标另加一条
