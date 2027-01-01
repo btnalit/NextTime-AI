@@ -245,7 +245,8 @@ const WorkerSpecRefSchema = z.string().trim().min(1).max(200);
  * gates the step's Task may observe (S11 GO11, `tasks.observe_scope`); `tokenBudget` is each
  * attempt's budget in place of the definition's or the workspace default — legacy 967 stage 4:
  * it may be more than the default, never more than the workspace's `task.max_token_budget` nor
- * what is left of the goal's.
+ * what is left of the goal's. `capabilities` without `assert_fact` declares a step that writes no
+ * Facts, whatever its base says (legacy 1186): the kernel refuses each one its report asserts.
  *
  * A WorkerSpec is never published and never reused: GO16 proposes a combination that kept working
  * as a WorkerDefinition. Whether a step with one may start is the kernel's admission
