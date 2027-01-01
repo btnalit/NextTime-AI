@@ -15256,6 +15256,76 @@
   },
   {
     "channel": "human",
+    "group": "connection",
+    "minRole": "owner",
+    "mode": "write",
+    "name": "detach_gatekeeper",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "confirmName": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "gatekeeperId": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "previewDigest": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "gatekeeperId",
+        "confirmName",
+        "previewDigest"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "addressChangeWithdrawn": {
+          "type": "boolean"
+        },
+        "autoApprovalsTurnedOff": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "detachedAt": {
+          "type": "string"
+        },
+        "gatekeeperId": {
+          "type": "string"
+        },
+        "rejectedActionRequestCount": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "revokedGrantCount": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "gatekeeperId",
+        "detachedAt",
+        "revokedGrantCount",
+        "autoApprovalsTurnedOff",
+        "rejectedActionRequestCount",
+        "addressChangeWithdrawn"
+      ],
+      "type": "object"
+    },
+    "sideEffects": true
+  },
+  {
+    "channel": "human",
     "group": "members",
     "minRole": "owner",
     "mode": "write",
@@ -17045,6 +17115,7 @@
               },
               "reason": {
                 "enum": [
+                  "detached",
                   "suspended_by_platform",
                   "no_published_operation",
                   "disabled_by_platform",
@@ -17104,7 +17175,8 @@
                   "excluded_by_policy",
                   "disabled_by_platform",
                   "definition_mismatch",
-                  "suspended_by_platform"
+                  "suspended_by_platform",
+                  "detached"
                 ],
                 "type": "string"
               },
@@ -17168,7 +17240,8 @@
                         "excluded_by_policy",
                         "disabled_by_platform",
                         "definition_mismatch",
-                        "suspended_by_platform"
+                        "suspended_by_platform",
+                        "detached"
                       ],
                       "type": "string"
                     },
@@ -20747,6 +20820,7 @@
                 "properties": {
                   "reason": {
                     "enum": [
+                      "detached",
                       "suspended_by_platform",
                       "no_published_operation",
                       "disabled_by_platform",
@@ -30480,6 +30554,22 @@
       "properties": {
         "createdAt": {
           "type": "string"
+        },
+        "detachment": {
+          "additionalProperties": false,
+          "properties": {
+            "detachedAt": {
+              "type": "string"
+            },
+            "detachedByName": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "detachedAt",
+            "detachedByName"
+          ],
+          "type": "object"
         },
         "endpoint": {
           "type": "string"
@@ -51029,6 +51119,10 @@
                   }
                 ]
               },
+              "detached": {
+                "const": true,
+                "type": "boolean"
+              },
               "displayName": {
                 "type": "string"
               },
@@ -55239,6 +55333,10 @@
               },
               "createdAt": {
                 "type": "string"
+              },
+              "detached": {
+                "const": true,
+                "type": "boolean"
               },
               "id": {
                 "type": "string"
@@ -72660,6 +72758,270 @@
     "group": "connection",
     "minRole": "owner",
     "mode": "observe",
+    "name": "preview_gatekeeper_detach",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "gatekeeperId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "gatekeeperId"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "actionRequests": {
+          "additionalProperties": false,
+          "properties": {
+            "approvedCount": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "executingCount": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pending": {
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "operationName": {
+                    "type": "string"
+                  },
+                  "requestedAt": {
+                    "type": "string"
+                  },
+                  "requestedByName": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "operationName",
+                  "requestedByName",
+                  "requestedAt"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "pendingCount": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "pendingCount",
+            "pending",
+            "approvedCount",
+            "executingCount"
+          ],
+          "type": "object"
+        },
+        "addressChangePending": {
+          "type": "boolean"
+        },
+        "autoApprovedOperations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "gatekeeperId": {
+          "type": "string"
+        },
+        "goals": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "statement": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "statement"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "grants": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "principalId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "principalId",
+              "name"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "operations": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "previewDigest": {
+          "type": "string"
+        },
+        "procedures": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "version",
+              "name"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "scheduledTasks": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "status": {
+                "enum": [
+                  "active",
+                  "paused"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "status"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "skills": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "relation": {
+                "enum": [
+                  "worker",
+                  "text"
+                ],
+                "type": "string"
+              },
+              "version": {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "version",
+              "name",
+              "relation"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "workers": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "id",
+              "version",
+              "name"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "gatekeeperId",
+        "name",
+        "operations",
+        "grants",
+        "autoApprovedOperations",
+        "workers",
+        "skills",
+        "procedures",
+        "scheduledTasks",
+        "goals",
+        "actionRequests",
+        "addressChangePending",
+        "previewDigest"
+      ],
+      "type": "object"
+    },
+    "sideEffects": false
+  },
+  {
+    "channel": "human",
+    "group": "connection",
+    "minRole": "owner",
+    "mode": "observe",
     "name": "preview_gatekeeper_resync",
     "params": {
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -84102,6 +84464,45 @@
         "locator",
         "text",
         "next"
+      ],
+      "type": "object"
+    },
+    "sideEffects": true
+  },
+  {
+    "channel": "human",
+    "group": "connection",
+    "minRole": "owner",
+    "mode": "write",
+    "name": "reattach_gatekeeper",
+    "params": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "gatekeeperId": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "gatekeeperId"
+      ],
+      "type": "object"
+    },
+    "result": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "gatekeeperId": {
+          "type": "string"
+        },
+        "reattachedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "gatekeeperId",
+        "reattachedAt"
       ],
       "type": "object"
     },

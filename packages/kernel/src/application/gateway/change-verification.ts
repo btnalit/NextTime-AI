@@ -138,7 +138,9 @@ function gateUsable(policy: GatekeeperPlatformPolicy | undefined): boolean {
  *  name), in system order. A system is `connected` while every one of its listed gates can be acted
  *  through, each probed; one cut off by the platform (its instance disabled, its connection
  *  suspended) or no longer there makes the system `needs_platform` — only a platform
- *  administrator brings it back — and is not probed, so the requirement is not met. */
+ *  administrator brings it back — and is not probed, so the requirement is not met. One the
+ *  workspace's owner detached (C-011) is the workspace's to bring back: `can_enable`, not met
+ *  either. */
 async function gateRequirements(
   client: PoolClient,
   workspaceId: string,
@@ -146,15 +148,16 @@ async function gateRequirements(
 ): Promise<PlannedRequirement[]> {
   if (segmentGates.length === 0) return [];
   const policies = await readGatekeeperPlatformPolicies(client, workspaceId);
-  const systems = new Map<string, { usable: string[]; cutOff: boolean }>();
+  const systems = new Map<string, { usable: string[]; cutOff: boolean; detached: boolean }>();
   for (const gate of segmentGates) {
     const gatekeeper = await getGatekeeper(client, workspaceId, gate.id);
     const policy = policies.get(gate.id);
     const connector = policy?.connector ?? gatekeeper?.name ?? gate.name;
-    const system = systems.get(connector) ?? { usable: [], cutOff: false };
+    const system = systems.get(connector) ?? { usable: [], cutOff: false, detached: false };
     systems.set(connector, system);
-    if (gatekeeper !== null && gateUsable(policy)) system.usable.push(gate.id);
-    else system.cutOff = true;
+    if (gatekeeper === null || !gateUsable(policy)) system.cutOff = true;
+    else if (policy?.detached) system.detached = true;
+    else system.usable.push(gate.id);
   }
   const requirements: PlannedRequirement[] = [];
   for (const connector of [...systems.keys()].sort()) {
@@ -162,7 +165,7 @@ async function gateRequirements(
     if (!system) continue;
     requirements.push({
       connector,
-      state: system.cutOff ? 'needs_platform' : 'connected',
+      state: system.cutOff ? 'needs_platform' : system.detached ? 'can_enable' : 'connected',
       gates: await planGates(client, workspaceId, system.usable),
     });
   }

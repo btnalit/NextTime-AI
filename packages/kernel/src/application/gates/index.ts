@@ -14,6 +14,7 @@ export type {
   HostedGateDefinition,
   HostedGateInstanceOutcome,
   HostedGateInstanceRefusal,
+  OperationCutoff,
   OperationPlatformStatus,
   SelfConnectionPolicy,
 } from './store.js';
@@ -28,6 +29,7 @@ export {
   displayedGateInstance,
   findGateLinkByGate,
   findGateLinkByGatekeeper,
+  gateCutOff,
   hostedDefinitionOf,
   getConnector,
   getGateInstance,

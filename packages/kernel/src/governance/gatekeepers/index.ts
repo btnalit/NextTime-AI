@@ -5,9 +5,9 @@
  * `request_connection` flow will call into this module's service interface, the same way
  * `governance/approval` calls into `governance/policy`/`governance/capability`).
  *
- * This module owns no relational table of its own — a Gatekeeper and its Operations are graph
- * Objects (`substrate/ontology`'s meta-object projections); it exposes only this service
- * interface — it must not be reached into from another module's internal files, and other modules
+ * A Gatekeeper and its Operations are graph Objects (`substrate/ontology`'s meta-object
+ * projections); the one relational table this module owns is `workspace_gate_detachments`
+ * (`detachments.ts`, C-011). It exposes only this service interface — it must not be reached into from another module's internal files, and other modules
  * must not write these Object types directly (I16, `application/gateway/meta-ontology-guard.ts`).
  */
 
@@ -35,6 +35,14 @@ export type {
   GatekeeperByEndpointEntry,
 } from './registry.js';
 export { lockSelfConnectionState } from './self-connection-lock.js';
+export {
+  GatekeeperDetachedError,
+  assertGatekeeperAttached,
+  closeGateDetachment,
+  findOpenGateDetachment,
+  openGateDetachment,
+} from './detachments.js';
+export type { GateDetachmentRow } from './detachments.js';
 
 export {
   importManifest,

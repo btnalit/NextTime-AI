@@ -116,6 +116,8 @@ import {
   FactNotActiveError,
   FactNotFoundError,
   ForbiddenError,
+  GateDetachmentError,
+  GatekeeperDetachedError,
   GatekeeperLandingRefusedError,
   GatekeeperNotFoundError,
   InvalidCapabilityParamsError,
@@ -1137,6 +1139,24 @@ function mapCapabilityErrorByClass(err: unknown, capability: string): ErrorMappi
   // Legacy 701 (gate-address-change-handlers.ts): each refusal carries its own status and code.
   if (err instanceof GateAddressChangeError) {
     return { status: err.status, code: err.code, message: err.message };
+  }
+  // C-011: the workspace's owner has the gate detached (409 `gatekeeper_detached`, from every write
+  // that needs it attached), and what detaching or reattaching refuses in its own words.
+  if (err instanceof GatekeeperDetachedError) {
+    return {
+      status: 409,
+      code: err.code,
+      message: err.message,
+      details: { gatekeeperId: err.gatekeeperId },
+    };
+  }
+  if (err instanceof GateDetachmentError) {
+    return {
+      status: err.status,
+      code: err.code,
+      message: err.message,
+      details: { gatekeeperId: err.gatekeeperId },
+    };
   }
   // Legacy 168 (handles-handlers.ts): `revoke_handle`'s refusals carry their own status and code.
   if (err instanceof HandleRevokeError) {

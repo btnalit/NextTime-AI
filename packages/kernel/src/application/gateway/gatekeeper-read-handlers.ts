@@ -16,6 +16,7 @@ import {
   type OperationRecord,
   type OperationViewer,
   countOperationsByGatekeeper,
+  findOpenGateDetachment,
   gateOwnedParamsOfDefinition,
   getGatekeeper,
   listGatekeepers,
@@ -35,6 +36,7 @@ import {
 import type { GatekeeperPlatformPolicy } from '../gates/index.js';
 import {
   findSelfConnection,
+  gateCutOff,
   gatekeepersWithOpenGateAddressChange,
   operationPlatformStatus,
   readGatekeeperPlatformPolicies,
@@ -355,22 +357,22 @@ export const listGatekeepersHandler: CapabilityHandler = async (
   const operationCounts = await countOperationsByGatekeeper(client, workspaceId, viewer);
   // Legacy 716: an owner's card marks a self-connected gate whose move awaits a platform
   // administrator — the same owner and gates `get_gatekeeper` gives `pendingAddressChange` to.
-  const moves =
+  const openMoves =
     viewer.role === 'owner'
-      ? {
-          policies: await readGatekeeperPlatformPolicies(client, workspaceId),
-          open: await gatekeepersWithOpenGateAddressChange(client, workspaceId),
-        }
+      ? await gatekeepersWithOpenGateAddressChange(client, workspaceId)
       : null;
+  const policies = await readGatekeeperPlatformPolicies(client, workspaceId);
   return {
     result: {
       items: entries
         .filter((entry) => matchesQuery(entry.name, q))
         .map((entry) => ({
           ...toWireGatekeeperSummary(entry, operationCounts.get(entry.gatekeeperId) ?? 0),
-          ...(moves && moves.policies.get(entry.gatekeeperId)?.origin === 'self'
-            ? { addressChangePending: moves.open.has(entry.gatekeeperId) }
+          ...(openMoves && policies.get(entry.gatekeeperId)?.origin === 'self'
+            ? { addressChangePending: openMoves.has(entry.gatekeeperId) }
             : {}),
+          // C-011: every member's card says so — no call of theirs to it gets through.
+          ...(policies.get(entry.gatekeeperId)?.detached ? { detached: true as const } : {}),
         })),
     },
   };
@@ -387,8 +389,11 @@ export const getGatekeeperHandler: CapabilityHandler = async (client, workspaceI
   // The health probe is a network call, so it may overlap the reads; the reads share one client
   // and run one after the other (S5.5 leftover 34). Legacy 872: never for a gate the platform
   // suspended — the kernel does not contact it on the workspace's behalf, and its health is left
-  // out (`platformSuspension` below says why no call gets through).
-  const target = suspended ? null : await resolveGateTarget(client, workspaceId, record);
+  // out (`platformSuspension` below says why no call gets through). C-011: nor for one the
+  // workspace detached (`detachment`).
+  const target = gateCutOff(platformPolicy)
+    ? null
+    : await resolveGateTarget(client, workspaceId, record);
   const healthProbe =
     target === null
       ? null
@@ -402,6 +407,10 @@ export const getGatekeeperHandler: CapabilityHandler = async (client, workspaceI
   // Legacy 674: a suspension is the whole connection's, not a deny list on some Operations — they
   // stay listed under it, so the owner sees what is kept and why none of it runs.
   const suspension = suspended ? await findSelfConnection(client, workspaceId, gatekeeperId) : null;
+  // C-011: a detachment is the whole gate's too, and is undone by an owner who sees what comes back.
+  const detachment = platformPolicy?.detached
+    ? await findOpenGateDetachment(client, workspaceId, gatekeeperId)
+    : null;
   // Legacy 701: a self-connected gate's address, and its open proposal to move, for an owner — the
   // one who may propose a change (`propose_gate_address_change`).
   const ownerOfSelfConnection = platformPolicy?.origin === 'self' && viewer.role === 'owner';
@@ -417,7 +426,7 @@ export const getGatekeeperHandler: CapabilityHandler = async (client, workspaceI
   const operations = allOperations.filter((op) => {
     if (!operationVisibleTo(viewer, op)) return false;
     const platform = operationPlatformStatus(platformPolicy, op.name);
-    return !platform.disabled || platform.reason === 'self_connection_suspended';
+    return !platform.disabled || platform.reason !== 'connector_deny_list';
   });
 
   const summary = toWireGatekeeperSummary(
@@ -449,6 +458,14 @@ export const getGatekeeperHandler: CapabilityHandler = async (client, workspaceI
             platformSuspension: {
               suspendedAt: suspension.suspendedAt.toISOString(),
               ...(suspension.suspensionReason ? { reason: suspension.suspensionReason } : {}),
+            },
+          }
+        : {}),
+      ...(detachment
+        ? {
+            detachment: {
+              detachedAt: detachment.detachedAt.toISOString(),
+              detachedByName: detachment.detachedByName,
             },
           }
         : {}),

@@ -221,6 +221,42 @@ export async function listPolicies(
   return result.rows.map(mapPolicyRow);
 }
 
+/**
+ * C-011: turns off every auto-approval rule of one gate, for `detach_gatekeeper`, and returns the
+ * Operation names it was on for. The rows stay, as rules that require approval (the definition each
+ * allowed is cleared, as `setPolicy` clears it), and so does what each says about the requester
+ * approving their own request.
+ */
+export async function turnOffGateAutoApprovals(
+  client: PoolClient,
+  workspaceId: string,
+  input: { readonly gatekeeperId: string; readonly setBy: string },
+): Promise<readonly string[]> {
+  const result = await client.query<{ action_kind: string }>(
+    `update gatekeeper_policies
+        set auto_approve = false, operation_digest = null, operation_version = null,
+            set_by = $3, updated_at = now()
+      where workspace_id = $1 and gatekeeper_id = $2 and auto_approve
+      returning action_kind`,
+    [workspaceId, input.gatekeeperId, input.setBy],
+  );
+  return result.rows.map((row) => row.action_kind).sort();
+}
+
+/** C-011: the Operations of one gate approved automatically, by name. */
+export async function listGateAutoApprovals(
+  client: PoolClient,
+  workspaceId: string,
+  gatekeeperId: string,
+): Promise<readonly string[]> {
+  const result = await client.query<{ action_kind: string }>(
+    `select action_kind from gatekeeper_policies
+      where workspace_id = $1 and gatekeeper_id = $2 and auto_approve`,
+    [workspaceId, gatekeeperId],
+  );
+  return result.rows.map((row) => row.action_kind).sort();
+}
+
 // -------------------------------------------------------------------------------------------
 // set_policy — packages/shared/src/capabilities.ts governance group, `paramsSchema: {policy:
 // jsonRecord}`. The wire payload's shape (validated here, not in the shared registry, since it is

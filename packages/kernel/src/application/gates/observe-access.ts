@@ -4,6 +4,7 @@ import { readAgentPolicy, readAgentProfile } from '../../governance/agent-profil
 import { listPublishedOperationsForGatekeepers } from '../../governance/gatekeepers/index.js';
 import {
   type GatekeeperPlatformPolicy,
+  type OperationCutoff,
   operationPlatformStatus,
   readGatekeeperPlatformPolicies,
 } from './store.js';
@@ -174,8 +175,10 @@ export type ObserveRefusal =
   | {
       readonly reason: 'disabled_by_platform';
       readonly connector: string;
-      readonly cutoff: 'connector_deny_list' | 'self_connection_suspended';
+      readonly cutoff: Exclude<OperationCutoff, 'gatekeeper_detached'>;
     }
+  /** C-011: the workspace's owner detached the gate. */
+  | { readonly reason: 'gatekeeper_detached' }
   | { readonly reason: 'no_published_operation' }
   | { readonly reason: 'not_observe_class'; readonly mode: string }
   | ObserveGateRefusal;
@@ -188,6 +191,7 @@ export function observeRefusal(
 ): ObserveRefusal | undefined {
   if (!target.gateEnabled) return { reason: 'gate_not_enabled' };
   const platform = operationPlatformStatus(target.platformPolicy, target.operationName);
+  if (platform.reason === 'gatekeeper_detached') return { reason: platform.reason };
   if (platform.disabled) {
     return {
       reason: 'disabled_by_platform',

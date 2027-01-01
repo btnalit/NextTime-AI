@@ -19,9 +19,10 @@ import {
  *   connected      — a Gatekeeper of the workspace runs on the connector and the platform has not
  *                    cut it off: a catalog instance it is linked to is `enabled`, or its own
  *                    connection is not suspended (`gatekeepers` lists them — the gates a Worker of
- *                    that system may be bound to);
- *   can_enable     — the platform offers an `enabled` instance of it the workspace has not linked
- *                    (`offered` lists them, for the owner to enable where they are);
+ *                    that system may be bound to) — and the workspace's owner has not detached it;
+ *   can_enable     — the platform offers an `enabled` instance of it the workspace has not linked,
+ *                    or has detached (C-011) (`offered` lists them, for the owner to enable — or
+ *                    reattach — where they are);
  *   needs_platform — neither (no such connector, it is not offered to workspaces, or every instance
  *                    is off).
  *
@@ -87,7 +88,10 @@ export async function readConnectorStandings(
   const standings: ConnectorStanding[] = [];
   for (const connector of connectors) {
     const gatekeeperIds = [...policies]
-      .filter(([, policy]) => policy.connector === connector && gateConnectedByPlatform(policy))
+      .filter(
+        ([, policy]) =>
+          policy.connector === connector && gateConnectedByPlatform(policy) && !policy.detached,
+      )
       .map(([gatekeeperId]) => gatekeeperId)
       .sort();
     if (gatekeeperIds.length > 0) {
@@ -103,7 +107,8 @@ export async function readConnectorStandings(
         (instance) =>
           instance.connector === connector &&
           instance.status === 'enabled' &&
-          instance.gatekeeperId === null,
+          (instance.gatekeeperId === null ||
+            policies.get(instance.gatekeeperId)?.detached === true),
       )
       .map((instance) => ({ gateId: instance.gateId, displayName: instance.displayName }));
     standings.push({

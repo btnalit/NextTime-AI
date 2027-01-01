@@ -254,6 +254,45 @@ export async function revokeCapabilityGrant(
   return mapped;
 }
 
+/**
+ * C-011: the grants of one gate that are in force, oldest first — what `detach_gatekeeper` revokes
+ * and its preview lists. A grant of every gate (`resource_id` null, historical) is not this gate's.
+ */
+export async function listGatekeeperGrants(
+  client: PoolClient,
+  workspaceId: string,
+  gatekeeperId: string,
+): Promise<readonly CapabilityGrantRow[]> {
+  const result = await client.query<CapabilityGrantDbRow>(
+    `select ${GRANT_COLUMNS} from capability_grants where ${GATEKEEPER_GRANTS_IN_FORCE}
+      order by created_at, id`,
+    [workspaceId, GATEKEEPER_GRANT_CAPABILITY, gatekeeperId],
+  );
+  return result.rows.map(mapGrantRow);
+}
+
+/**
+ * C-011: revokes every grant of one gate at once (active → revoked), for `detach_gatekeeper`, and
+ * returns them. The caller issues the holders new Handles (`revokeWorkspaceEntrySessionHandles`
+ * with them as `adminAgentsOf`), as {@link revokeCapabilityGrant} does for one.
+ */
+export async function revokeGatekeeperGrants(
+  client: PoolClient,
+  workspaceId: string,
+  gatekeeperId: string,
+): Promise<readonly CapabilityGrantRow[]> {
+  const result = await client.query<CapabilityGrantDbRow>(
+    `update capability_grants set status = 'revoked', revoked_at = now()
+      where ${GATEKEEPER_GRANTS_IN_FORCE}
+      returning ${GRANT_COLUMNS}`,
+    [workspaceId, GATEKEEPER_GRANT_CAPABILITY, gatekeeperId],
+  );
+  return result.rows.map(mapGrantRow);
+}
+
+const GATEKEEPER_GRANTS_IN_FORCE = `workspace_id = $1 and resource_type = $2 and resource_id = $3
+        and status = 'active' and (expires_at is null or expires_at > now())`;
+
 export async function getGrant(
   client: PoolClient,
   workspaceId: string,

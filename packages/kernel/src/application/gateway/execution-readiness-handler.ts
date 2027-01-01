@@ -89,7 +89,9 @@ interface ExecutionReadinessMissing {
     | 'definition_mismatch'
     /** Legacy 675: the platform suspended this gate the workspace connected itself — nothing in
      *  the workspace lifts it. */
-    | 'suspended_by_platform';
+    | 'suspended_by_platform'
+    /** C-011: a published Worker needs this gate and the workspace's owner detached it. */
+    | 'detached';
   readonly gateId?: string;
   readonly workerDefinitionId?: string;
 }
@@ -146,6 +148,7 @@ export const executionReadinessHandler: CapabilityHandler = async (
     ...(gate.reason !== undefined ? { reason: gate.reason } : {}),
   }));
   for (const gate of reach.gates) {
+    if (gate.detached) continue;
     if (gate.excludedByProfile) addMissing({ code: 'excluded_by_profile', gateId: gate.gateId });
     if (gate.reason === 'disabled_by_platform') {
       addMissing({ code: 'disabled_by_platform', gateId: gate.gateId });
@@ -166,6 +169,8 @@ export const executionReadinessHandler: CapabilityHandler = async (
   // workspace policy cap / the member's own AgentProfile — three different fixes.
   const gateGap = (gateId: string): ExecutionReadinessMissing['code'] => {
     const gate = gateById.get(gateId);
+    // C-011: no Grant helps while it is detached (and detaching revoked them).
+    if (gate?.detached) return 'detached';
     if (!gate?.granted) return 'no_grant';
     return gate.excludedByPolicy ? 'excluded_by_policy' : 'excluded_by_profile';
   };
@@ -207,14 +212,17 @@ export const executionReadinessHandler: CapabilityHandler = async (
     };
   });
 
-  if (gates.length === 0) addMissing({ code: 'no_enabled_gate' });
+  // C-011: a gate the owner detached is their decision, not a gap — it is named above only where a
+  // published Worker needs it — and it is not a system this workspace has.
+  const attachedGates = reach.gates.filter((gate) => !gate.detached);
+  if (attachedGates.length === 0) addMissing({ code: 'no_enabled_gate' });
   // Gates exist but this principal holds a grant for none of them: a workspace-wide gap of its own.
   // The per-Worker loop above only reports `no_grant` for gates some published Worker declares, so
   // with no Worker (or none that declares a gate) "nothing is granted" would otherwise go unsaid
   // while `gates[].granted` is false everywhere. Skipped when a `no_grant` item is already present.
   if (
-    gates.length > 0 &&
-    !gates.some((gate) => gate.granted) &&
+    attachedGates.length > 0 &&
+    !attachedGates.some((gate) => gate.granted) &&
     ![...missingByKey.values()].some((item) => item.code === 'no_grant')
   ) {
     addMissing({ code: 'no_grant' });

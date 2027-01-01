@@ -57,8 +57,9 @@ import { resolveAvailableResources } from './agent-profile-handlers.js';
  *     `find_workers` / `invoke_worker` use.
  *
  * A gate's own `status` is `direct` when at least one of its observe-class Operations is; otherwise
- * `reason` names the first unmet condition, in the order a person fixes them, after a platform
- * suspension of the whole gate (legacy 675 — nothing below helps while it lasts): nothing published →
+ * `reason` names the first unmet condition, in the order a person fixes them, after the two that cut
+ * the whole gate off (nothing below helps while they last), in the order a call is refused in — the
+ * platform suspended it (legacy 675), the workspace's owner detached it (C-011): nothing published →
  * disabled by the platform's connector deny list → the gate runs another definition than every
  * remaining one (legacy K) → (only for a gate with nothing left to observe) not granted → excluded by the workspace AgentPolicy cap → excluded by the member's own
  * AgentProfile → no Worker covers it. `not_granted` is therefore an execute-path reason only: a
@@ -82,6 +83,7 @@ import { resolveAvailableResources } from './agent-profile-handlers.js';
 export type ReachabilityStatus = 'direct' | 'via_worker' | 'unreachable';
 
 export type UnreachableReason =
+  | 'detached'
   | 'suspended_by_platform'
   | 'no_published_operation'
   | 'disabled_by_platform'
@@ -111,6 +113,10 @@ export interface GateReachability {
    *  `self_connection_suspended`, so all of them are in `disabledOperations` too). Ranked ahead of
    *  every other reason. */
   readonly platformSuspended: boolean;
+  /** C-011: the workspace's owner detached this gate (`detach_gatekeeper`) — every Operation of it
+   *  is refused, whoever asks (so all of them are in `disabledOperations` too). Ranked after a
+   *  suspension, ahead of every other reason. */
+  readonly detached: boolean;
   /** Total published Operations on this gate, whatever the platform's connector deny list says —
    *  `disabledOperations` below names the platform-disabled subset; a consumer that wants a
    *  "callable" count subtracts it. Kept as the plain published total (not narrowed) so
@@ -348,6 +354,7 @@ export async function computeCapabilityReachability(
       excludedByProfile: exclusion === 'excluded_by_profile',
       inEntryScope: inEntry.has(gateId),
       platformSuspended: selfConnectionSuspended(platformPolicy),
+      detached: platformPolicy?.detached === true,
       observeOperationCount: published.length - executeCount,
       executeOperationCount: executeCount,
       disabledOperations,
@@ -382,6 +389,7 @@ export async function computeCapabilityReachability(
  *  (the ranking, review of #1510). */
 export function firstGap(
   gate: {
+    readonly detached: boolean;
     readonly platformSuspended: boolean;
     readonly granted: boolean;
     readonly excludedByPolicy: boolean;
@@ -397,6 +405,7 @@ export function firstGap(
   // brings no call through until a platform administrator resumes it, so it is said first (before
   // this, it read `disabled_by_platform`, whose copy sends the reader to the connector deny list).
   if (gate.platformSuspended) return 'suspended_by_platform';
+  if (gate.detached) return 'detached';
   const publishedCount = gate.observeOperationCount + gate.executeOperationCount;
   if (publishedCount === 0) return 'no_published_operation';
   // Every published Operation this gate has is platform-disabled — `disabledOperations` is always a
@@ -425,7 +434,8 @@ export function firstGap(
  *     granted, policy cap, profile exclusion) or `no_worker`.
  *
  * A gate the platform suspended (legacy 675) answers `suspended_by_platform` for every Operation on
- * it, before anything else — the same reason the gate itself reads.
+ * it, before anything else — the same reason the gate itself reads; so does one the workspace's
+ * owner detached (`detached`, C-011).
  *
  * `operationName` is then checked against the gate's own `disabledOperations` — a platform-disabled
  * Operation is `unreachable`/`disabled_by_platform` even when the gate itself still reads `direct`/
@@ -443,6 +453,7 @@ export function operationReachability(
   const gate = reachability.gates.find((entry) => entry.gateId === gatekeeperId);
   if (!gate) return { status: 'unreachable', reason: 'not_granted' };
   if (gate.platformSuspended) return { status: 'unreachable', reason: 'suspended_by_platform' };
+  if (gate.detached) return { status: 'unreachable', reason: 'detached' };
   if (gate.disabledOperations.includes(operationName)) {
     return { status: 'unreachable', reason: 'disabled_by_platform' };
   }

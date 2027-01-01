@@ -1152,6 +1152,10 @@ export async function findGateLinkByGatekeeper(
  *     always `byo`; `suspended` is the platform administrator's cut-off (STATUS leftover 118
  *     remainder ①, `suspend_self_connection`): every Operation of the gate is refused while set.
  *
+ * Both carry `detached` (C-011): the workspace's owner detached this gate
+ * (`workspace_gate_detachments`, core 0075) — the workspace's own word beside the platform's, read
+ * here because every call path asks here.
+ *
  * `null` from the readers below: a Gatekeeper with no origin row at all — none is left after core
  * 0045's backfill, and the landing is the only writer of Gatekeepers, so this is "no platform rule
  * recorded", treated as before (no deny list, `byo`).
@@ -1165,12 +1169,14 @@ export interface CatalogGatePolicy {
   readonly trust: GateTrust;
   readonly instanceStatus: GateInstanceStatus;
   readonly disabledOperations: string[];
+  readonly detached: boolean;
 }
 
 export interface SelfConnectionPolicy {
   readonly origin: 'self';
   readonly connector: string;
   readonly suspended: boolean;
+  readonly detached: boolean;
 }
 
 interface PlatformPolicyDbRow {
@@ -1182,21 +1188,29 @@ interface PlatformPolicyDbRow {
   status: GateInstanceStatus | null;
   disabled_operations: unknown;
   suspended: boolean | null;
+  detached: boolean;
 }
+
+/** C-011: whether the workspace has the Gatekeeper of row `alias` detached now. */
+const detachedNow = (alias: string) => `exists (
+           select 1 from workspace_gate_detachments d
+            where d.workspace_id = ${alias}.workspace_id
+              and d.gatekeeper_object_id = ${alias}.gatekeeper_object_id
+              and d.reattached_at is null)`;
 
 /** Both origins in one statement — a Gatekeeper has at most one row across the two (the landing
  *  deletes the self row when it links an existing Gatekeeper, and rolls back when it cannot);
  *  were both ever present, `pickPlatformPolicy` decides, not the row order. */
 const PLATFORM_POLICY_SELECT = `
   select l.gatekeeper_object_id, 'catalog' as origin, l.gate_id, g.connector, g.trust, g.status,
-         c.disabled_operations, null::boolean as suspended
+         c.disabled_operations, null::boolean as suspended, ${detachedNow('l')} as detached
     from workspace_gate_links l
     join gate_instances g on g.gate_id = l.gate_id
     join connectors c on c.name = g.connector
    where l.workspace_id = $1 and ($2::uuid is null or l.gatekeeper_object_id = $2::uuid)
   union all
   select s.gatekeeper_object_id, 'self' as origin, null, s.connector, null, null, null,
-         s.suspended_at is not null
+         s.suspended_at is not null, ${detachedNow('s')}
     from workspace_self_connections s
    where s.workspace_id = $1 and ($2::uuid is null or s.gatekeeper_object_id = $2::uuid)`;
 
@@ -1214,7 +1228,12 @@ function pickPlatformPolicy(rows: readonly PlatformPolicyDbRow[]): GatekeeperPla
 
 function mapPlatformPolicy(row: PlatformPolicyDbRow): GatekeeperPlatformPolicy {
   if (row.origin === 'self') {
-    return { origin: 'self', connector: row.connector, suspended: row.suspended === true };
+    return {
+      origin: 'self',
+      connector: row.connector,
+      suspended: row.suspended === true,
+      detached: row.detached,
+    };
   }
   return {
     origin: 'catalog',
@@ -1223,6 +1242,7 @@ function mapPlatformPolicy(row: PlatformPolicyDbRow): GatekeeperPlatformPolicy {
     trust: row.trust ?? 'byo',
     instanceStatus: row.status ?? 'discovered',
     disabledOperations: stringList(row.disabled_operations),
+    detached: row.detached,
   };
 }
 
@@ -1300,15 +1320,23 @@ export function platformTrustOf(policy: GatekeeperPlatformPolicy | null | undefi
  *
  *  Two platform cut-offs, by origin: a catalog gate's connector deny list (`isOperationDisabled`'s
  *  exact-name match, governance/gatekeepers/trust.ts), and a self-connected gate's suspension (P0b,
- *  leftover 118 remainder ①) — every Operation of a suspended connection. No policy at all
+ *  leftover 118 remainder ①) — every Operation of a suspended connection. After them, the
+ *  workspace's own (C-011): every Operation of a gate its owner detached. No policy at all
  *  (`null` / `undefined`) disables nothing. */
 export interface OperationPlatformStatus {
   readonly disabled: boolean;
   /** Present only when `disabled` is `true` — the connector whose rule disabled it. */
   readonly connector?: string;
   /** Present only when `disabled` is `true` — which cut-off applies. */
-  readonly reason?: 'connector_deny_list' | 'self_connection_suspended';
+  readonly reason?: OperationCutoff;
 }
+
+/** `connector_deny_list` and `self_connection_suspended` are the platform's, `gatekeeper_detached`
+ *  the workspace owner's (C-011). */
+export type OperationCutoff =
+  | 'connector_deny_list'
+  | 'self_connection_suspended'
+  | 'gatekeeper_detached';
 
 /** Legacy 675 / 872: the platform suspended this gate the workspace connected itself
  *  (`suspend_self_connection`) — every call to it is refused (`operationPlatformStatus`), and no
@@ -1320,18 +1348,27 @@ export function selfConnectionSuspended(
   return policy?.origin === 'self' && policy.suspended;
 }
 
+/** The whole gate is cut off — suspended by the platform, or (C-011) detached by the workspace's
+ *  owner: no call gets through, and no read contacts it on the workspace's behalf. */
+export function gateCutOff(policy: GatekeeperPlatformPolicy | null | undefined): boolean {
+  return selfConnectionSuspended(policy) || policy?.detached === true;
+}
+
 export function operationPlatformStatus(
   policy: GatekeeperPlatformPolicy | null | undefined,
   operationName: string,
 ): OperationPlatformStatus {
   if (!policy) return { disabled: false };
-  if (policy.origin === 'self') {
-    return policy.suspended
-      ? { disabled: true, connector: policy.connector, reason: 'self_connection_suspended' }
-      : { disabled: false };
-  }
-  if (!isOperationDisabled(policy.disabledOperations, operationName)) return { disabled: false };
-  return { disabled: true, connector: policy.connector, reason: 'connector_deny_list' };
+  const reason: OperationCutoff | null = selfConnectionSuspended(policy)
+    ? 'self_connection_suspended'
+    : policy.origin === 'catalog' && isOperationDisabled(policy.disabledOperations, operationName)
+      ? 'connector_deny_list'
+      : policy.detached
+        ? 'gatekeeper_detached'
+        : null;
+  return reason === null
+    ? { disabled: false }
+    : { disabled: true, connector: policy.connector, reason };
 }
 
 /** Workspace side: enabled platform instances of `platform_preset` connectors, plus this
@@ -1341,12 +1378,17 @@ export async function listAvailableGateInstances(
   workspaceId: string,
 ): Promise<AvailableGateInstanceWire[]> {
   const result = await client.query<
-    GateInstanceDbRow & { gatekeeper_object_id: string | null; connector_mode: ConnectorMode }
+    GateInstanceDbRow & {
+      gatekeeper_object_id: string | null;
+      connector_mode: ConnectorMode;
+      detached: boolean;
+    }
   >(
     `select g.gate_id, g.connector, g.display_name, g.transport_kind, g.target, g.endpoint,
             g.health_endpoint, g.operations, g.status, g.trust, g.health, g.last_seen_at,
             g.last_checked_at, g.created_at, g.updated_at, 0 as enabled_workspace_count,
-            g.hosted, g.definition, l.gatekeeper_object_id, c.mode as connector_mode
+            g.hosted, g.definition, l.gatekeeper_object_id, c.mode as connector_mode,
+            ${detachedNow('l')} as detached
        from gate_instances g
        join connectors c on c.name = g.connector
        left join workspace_gate_links l on l.gate_id = g.gate_id and l.workspace_id = $1
@@ -1366,6 +1408,7 @@ export async function listAvailableGateInstances(
     health: row.health,
     operationCount: operationsOf(row.operations).length,
     gatekeeperId: row.gatekeeper_object_id,
+    ...(row.detached ? { detached: true as const } : {}),
     // Legacy 1025: the same test `issue_gate_credential_token` makes before minting a token.
     credentialMode: row.hosted
       ? (hostedDefinitionOf(row.definition)?.credentialMode ?? null)

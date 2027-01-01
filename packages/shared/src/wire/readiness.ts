@@ -40,6 +40,9 @@ export const ExecutionReadinessMissingCodeSchema = z.enum([
    *  and nothing in the workspace lifts it. `get_gatekeeper`'s `platformSuspension` says when and
    *  why. */
   'suspended_by_platform',
+  /** C-011: a published Worker declares this gate and the workspace's owner detached it
+   *  (`detach_gatekeeper`) — every call to it is refused until an owner reattaches it. */
+  'detached',
 ]);
 export type ExecutionReadinessMissingCode = z.infer<typeof ExecutionReadinessMissingCodeSchema>;
 
@@ -47,10 +50,12 @@ export type ExecutionReadinessMissingCode = z.infer<typeof ExecutionReadinessMis
 export const GateReachabilityStatusSchema = z.enum(['direct', 'via_worker', 'unreachable']);
 export type GateReachabilityStatus = z.infer<typeof GateReachabilityStatusSchema>;
 
-/** The first unmet condition, in the order a person fixes them — except `suspended_by_platform`,
- *  which comes first: while the platform suspends the gate nothing else on the list brings a call
- *  through. */
+/** The first unmet condition, in the order a person fixes them — except the two that cut the whole
+ *  gate off, `detached` and then `suspended_by_platform`, which come first: nothing else on the
+ *  list brings a call through while one of them holds. */
 export const GateUnreachableReasonSchema = z.enum([
+  /** C-011: the workspace's owner detached the gate (`detach_gatekeeper`). */
+  'detached',
   /** Legacy 675: see `ExecutionReadinessMissingCodeSchema`'s own identical value above. */
   'suspended_by_platform',
   'no_published_operation',

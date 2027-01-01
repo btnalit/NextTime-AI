@@ -153,6 +153,7 @@ export {
   approveActionRequest,
   assertMayApprove,
   rejectActionRequest,
+  rejectPendingActionRequestsOfGate,
 } from './decide.js';
 
 export {

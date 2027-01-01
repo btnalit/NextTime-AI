@@ -996,17 +996,17 @@ async function askGateToSimulate(
       `this request names no definition of ${quotedName(request.operationName)} (it is not published and has no draft) — nothing to simulate against`,
     );
   }
-  const { gate, disabled } = await createAdminWithTransaction(pool)(
+  const { gate, cutOff } = await createAdminWithTransaction(pool)(
     workspaceId,
     request.onBehalfOf,
     async (client) => {
       const record = await getGatekeeper(client, workspaceId, request.gatekeeperId);
-      if (!record) return { gate: null, disabled: false };
+      if (!record) return { gate: null, cutOff: null };
       const policy = await readGatekeeperPlatformPolicy(client, workspaceId, record.gatekeeperId);
       return {
         // R-01 / D-01: which credential this gate gets (gate-target.ts).
         gate: await resolveGateTarget(client, workspaceId, record),
-        disabled: operationPlatformStatus(policy, request.operationName).disabled,
+        cutOff: operationPlatformStatus(policy, request.operationName),
       };
     },
   );
@@ -1023,9 +1023,9 @@ async function askGateToSimulate(
       `gate_address_changed: gatekeeper "${request.gatekeeperId}" moved to another address after this request was made — the request runs only where it was made for, so the gate was not asked to simulate it`,
     );
   }
-  if (disabled) {
+  if (cutOff?.disabled) {
     return unavailableSimulation(
-      `operation_disabled: ${quotedName(request.operationName)} was disabled by the platform after this request was made — the gate was not asked to simulate it`,
+      `operation_disabled: ${quotedName(request.operationName)} ${cutOff.reason === 'gatekeeper_detached' ? 'cannot run: a workspace owner detached this system' : 'was disabled by the platform'} after this request was made — the gate was not asked to simulate it`,
     );
   }
   return requireDeps().gatekeeperClient.simulate(gate, {
@@ -1854,6 +1854,8 @@ function observeRefusalError(
   switch (refusal.reason) {
     case 'gate_not_enabled':
       return new GatekeeperNotFoundError(gatekeeperId);
+    case 'gatekeeper_detached':
+      return operationDisabledError(gatekeeperId, operationName, undefined, refusal.reason);
     case 'disabled_by_platform':
       return operationDisabledError(gatekeeperId, operationName, refusal.connector, refusal.cutoff);
     case 'no_published_operation':
@@ -1879,8 +1881,8 @@ function observeRefusalError(
   }
 }
 
-/** Same `operation_disabled:` prefix for both platform cut-offs (callers and the console key on it);
- *  the text says which one applies, since only the suspension is lifted per connection. Legacy 220:
+/** Same `operation_disabled:` prefix for every cut-off (callers and the console key on it); the text
+ *  says which one applies, since each is lifted by someone else. Legacy 220:
  *  an `OperationDisabledError`, which the dispatcher audits as a refused gate call. */
 function operationDisabledError(
   gatekeeperId: string,
@@ -1896,6 +1898,14 @@ function operationDisabledError(
       cutoff,
     );
   }
+  if (cutoff === 'gatekeeper_detached') {
+    return new OperationDisabledError(
+      `operation_disabled: ${quotedName(operationName)} on gatekeeper ${gatekeeperId} cannot be called: a workspace owner detached this system from the workspace`,
+      gatekeeperId,
+      operationName,
+      cutoff,
+    );
+  }
   return new OperationDisabledError(
     `operation_disabled: ${quotedName(operationName)} on gatekeeper ${gatekeeperId} is disabled by the platform for connector "${connector}"`,
     gatekeeperId,
@@ -1905,7 +1915,8 @@ function operationDisabledError(
 }
 
 /** P-B1: the per-call half of "按 Operation 开关" — no policy = disables nothing; a catalog gate's
- *  connector deny list and a self-connected gate's suspension (P0b) are the two platform cut-offs.
+ *  connector deny list and a self-connected gate's suspension (P0b) are the two platform cut-offs,
+ *  a gate its workspace's owner detached (C-011) the workspace's own.
  *  Routes through `operationPlatformStatus`
  *  (application/gates/store.ts), the one shared predicate `disabledOperationsFor`
  *  (gatekeeper-read-handlers.ts) and `computeCapabilityReachability` (capability-reachability.ts)
