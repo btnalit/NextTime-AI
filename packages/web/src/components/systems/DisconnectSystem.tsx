@@ -139,7 +139,8 @@ function DisconnectSystemBody({
   const preview = state.data;
   // A read that is not of now is not what gets confirmed: it is being read again, or that failed.
   const current = !state.refreshing && state.refreshError === null;
-  const named = typed.trim() === preview.name;
+  // As `detach_gatekeeper` compares them: a name may begin or end in spaces nobody sees.
+  const named = typed.trim() === preview.name.trim();
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
@@ -321,7 +322,10 @@ function DisconnectImpact({ preview }: { readonly preview: GatekeeperDetachPrevi
         key: row.id,
         text:
           row.relation === 'text'
-            ? t(`${row.name}（文字里提到它的动作）`, `${row.name} (its text names an action)`)
+            ? t(
+                `${row.name}（文字里提到同名动作，可能在用）`,
+                `${row.name} (its text names an action of that name; it may use it)`,
+              )
             : row.name,
         href: hrefs.catalog('skills', row.id),
       })),
@@ -359,7 +363,9 @@ function DisconnectImpact({ preview }: { readonly preview: GatekeeperDetachPrevi
   return (
     <div className="system-disconnect-impact" data-testid="disconnect-impact">
       <section>
-        <h3>{t('马上结束，接回后要重新给', 'Ends now, and has to be given again')}</h3>
+        <h3>
+          {t('马上结束，接回后也不会恢复', 'Ends now, and reconnecting does not bring it back')}
+        </h3>
         {ends.length > 0 ? (
           ends
         ) : (
@@ -435,14 +441,16 @@ function ImpactGroup({
 }) {
   const t = useT();
   const [all, setAll] = useState(false);
+  // The button goes once the rest is shown: focus goes to the first of what it brought.
+  const firstMore = useFocusWhenLost<HTMLLIElement>(all ? 'all' : null);
   const shown = all ? items : items.slice(0, SHOWN);
   const rest = more > 0 ? t(`还有 ${more} 个`, `and ${more} more`) : null;
   return (
     <div data-testid={testId}>
       <h4>{title}</h4>
       <ul>
-        {shown.map((item) => (
-          <li key={item.key}>
+        {shown.map((item, index) => (
+          <li key={item.key} {...(all && index === SHOWN ? { ref: firstMore, tabIndex: -1 } : {})}>
             {item.href !== undefined ? (
               <RouteLink href={item.href}>{item.text}</RouteLink>
             ) : (

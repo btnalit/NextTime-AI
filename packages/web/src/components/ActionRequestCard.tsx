@@ -1,4 +1,3 @@
-import { visibleLines } from '@nexttime/shared';
 import { type Ref, useEffect, useRef, useState } from 'react';
 import { useCanOpen } from '../hooks/useCanOpen.js';
 import {
@@ -14,6 +13,7 @@ import {
   requestDefinitionText,
 } from '../lib/always-allow.js';
 import { credentialReviewCount } from '../lib/credential-review.js';
+import { decisionReasonText } from '../lib/decision-reason.js';
 import { actionKindRaw, actionKindTagText, formatDateTime } from '../lib/format.js';
 import { useT } from '../lib/i18n.js';
 import { actorRuntimeLabel, policyDecisionLabel } from '../lib/labels.js';
@@ -385,7 +385,7 @@ export function ActionRequestCard({
                 key: 'reason',
                 label: t('理由', 'Reason'),
                 value: decision.reason ? (
-                  <span className="pre-wrap">{visibleLines(decision.reason)}</span>
+                  <span className="pre-wrap">{decisionReasonText(decision.reason, t).text}</span>
                 ) : (
                   <span className="text-3">{t('（无）', '(none)')}</span>
                 ),

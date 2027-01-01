@@ -104,8 +104,8 @@ export function ownerCredentialConfirmCopy(t: Translate): {
     ),
     impact: [
       t(
-        '管理成员与凭证（添加、停用、改角色，签发 API key 与 Handle）',
-        'Manage members and credentials: add, disable, change roles, issue API keys and Handles',
+        '管理成员与凭证（添加、移出、改角色，签发 API key 与 Handle）',
+        'Manage members and credentials: add, remove, change roles, issue API keys and Handles',
       ),
       t('批准或驳回动作请求', 'Approve or reject action requests'),
       t('修改授权、策略、配额与系统接入', 'Change grants, policies, quotas and system connections'),

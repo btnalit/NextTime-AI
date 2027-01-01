@@ -148,6 +148,10 @@ export function MembersPage({
   /** The member the drawer opened on, and whether they were active then. */
   const openedAs = useRef<{ readonly id: string; readonly active: boolean } | null>(null);
   const disabledRef = useRef<HTMLElement>(null);
+  /** The membership of someone just added back, until the list read again shows it. */
+  const [addedBackId, setAddedBackId] = useState<string | null>(null);
+  /** Their drawer is closing: where focus goes is the effect below's to say. */
+  const addedBackRef = useRef(false);
 
   const canManage = can('create_principal') !== false;
 
@@ -194,6 +198,20 @@ export function MembersPage({
     principals.state.status === 'ready' ? disabledRows.map((row) => row.id).join() : null,
     () => disabledRef.current,
   );
+  // Someone was added back: the button that did it went with its drawer, so once the list is read
+  // again focus goes to the row they have now — or, a list of several pages not read that far, to
+  // the folded group the drawer was opened from.
+  const listRead = principals.state.status === 'ready' && !principals.state.refreshing;
+  useEffect(() => {
+    if (addedBackId === null || !listRead) return;
+    setAddedBackId(null);
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && !active.closest('[role="dialog"]')) return;
+    const row = [
+      ...(activeRef.current?.querySelectorAll<HTMLElement>('[data-principal-id]') ?? []),
+    ].find((candidate) => candidate.dataset.principalId === addedBackId);
+    (row?.querySelector<HTMLElement>('.members-open') ?? disabledRef.current)?.focus();
+  }, [addedBackId, listRead]);
   const same = sameNameIds(
     rows,
     (row) => row.id,
@@ -658,6 +676,11 @@ export function MembersPage({
         <SheetContent
           data-testid="principal-drawer"
           onCloseAutoFocus={(event) => {
+            if (addedBackRef.current) {
+              addedBackRef.current = false;
+              event.preventDefault();
+              return;
+            }
             // Disabled in the drawer: the row that opened it moved into the folded group, so focus
             // goes to that group's line.
             const opened = openedAs.current;
@@ -718,6 +741,8 @@ export function MembersPage({
               onCompareRoles={() => setRolesOpen(true)}
               askDisable={askDisableId === detailPrincipal.id}
               onAddedBack={(added) => {
+                addedBackRef.current = true;
+                setAddedBackId(added.id);
                 closeDetail();
                 toast.push({
                   tone: 'ok',

@@ -1,5 +1,5 @@
-import { visibleLines } from '@nexttime/shared';
 import type { ReactNode, Ref } from 'react';
+import { decisionReasonText } from '../../lib/decision-reason.js';
 import { actionKindLabel, actionKindRaw, formatDateTime, formatTime } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
 import { Button } from '../kit/button.js';
@@ -57,7 +57,9 @@ export function DecidedLine({
   const t = useT();
   const what = `${actionKindLabel(actionKindTag)}${scope ? ` ${scope}` : ''}`;
   const name = decision?.name ?? null;
-  const reason = decision?.reason ? visibleLines(decision.reason).replace(/\s+/g, ' ') : null;
+  const reason = decision?.reason
+    ? decisionReasonText(decision.reason, t).text.replace(/\s+/g, ' ')
+    : null;
   const answer = decided(status);
   return (
     <div className="decided-line" data-testid="action-card-decided">

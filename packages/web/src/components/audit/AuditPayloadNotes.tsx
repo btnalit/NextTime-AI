@@ -476,12 +476,12 @@ function MergeDetached({ detached }: { readonly detached: readonly DetachedMembe
   const named = namedDetached(detached);
   return named !== undefined
     ? t(
-        `；${detached.length} 条已停用的成员资格因为另一个账户在同一工作区也有成员资格，不再属于任何账户：${named.zh}。`,
-        `; ${detached.length} disabled membership(s) no longer belong to any account, as the other account holds one in the same workspace: ${named.en}.`,
+        `；${detached.length} 条已移出的成员资格因为另一个账户在同一工作区也有成员资格，不再属于任何账户：${named.zh}。`,
+        `; ${detached.length} removed membership(s) no longer belong to any account, as the other account holds one in the same workspace: ${named.en}.`,
       )
     : t(
-        `；${detached.length} 条已停用的成员资格因为另一个账户在同一工作区也有成员资格，不再属于任何账户（原来属于谁见负载）。`,
-        `; ${detached.length} disabled membership(s) no longer belong to any account, as the other account holds one in the same workspace (whose they were is in the payload).`,
+        `；${detached.length} 条已移出的成员资格因为另一个账户在同一工作区也有成员资格，不再属于任何账户（原来属于谁见负载）。`,
+        `; ${detached.length} removed membership(s) no longer belong to any account, as the other account holds one in the same workspace (whose they were is in the payload).`,
       );
 }
 

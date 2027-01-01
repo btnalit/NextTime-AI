@@ -1,8 +1,4 @@
-import {
-  ACTION_REQUEST_FAILURE_KIND_VALUES,
-  ACTION_REQUEST_STATUS_VALUES,
-  visibleLines,
-} from '@nexttime/shared';
+import { ACTION_REQUEST_FAILURE_KIND_VALUES, ACTION_REQUEST_STATUS_VALUES } from '@nexttime/shared';
 import type { ActionRequestFailureKind, ActionRequestStatus } from '@nexttime/shared';
 import { useEffect, useMemo, useState } from 'react';
 import { useAdminProposalCountValue } from '../hooks/useAdminProposalCount.js';
@@ -41,6 +37,7 @@ import { ActionFailureLine } from './approvals/ActionFailure.js';
 import { ActionWaitingLine } from './approvals/ActionWaiting.js';
 import { ApprovalDetail } from './approvals/ApprovalDetail.js';
 import { ConnectionRequestsTab } from './approvals/ConnectionRequestsTab.js';
+import { DecisionReasonCut } from './approvals/DecisionReason.js';
 import { useApprovalQueue } from './approvals/useApprovalQueue.js';
 import {
   nameOf,
@@ -1016,13 +1013,10 @@ function ApprovalHistoryTab({
                         </time>
                       ) : null}
                       {row.decisionReason ? (
-                        <span
-                          className="truncate"
-                          title={visibleLines(row.decisionReason)}
-                          data-testid="approval-history-reason"
-                        >
-                          “{visibleLines(row.decisionReason)}”
-                        </span>
+                        <DecisionReasonCut
+                          reason={row.decisionReason}
+                          testId="approval-history-reason"
+                        />
                       ) : null}
                     </span>
                   ) : null}

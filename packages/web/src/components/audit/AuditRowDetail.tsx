@@ -1,4 +1,4 @@
-import { type ExportProvResult, visibleLines } from '@nexttime/shared';
+import type { ExportProvResult } from '@nexttime/shared';
 import { useState } from 'react';
 import { useCapability } from '../../hooks/useCapability.js';
 import {
@@ -11,6 +11,7 @@ import {
   resourceHref,
 } from '../../lib/audit.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
+import { decisionReasonText } from '../../lib/decision-reason.js';
 import { decisionNotFoundText } from '../../lib/decision-visibility.js';
 import {
   actionKindTagText,
@@ -252,7 +253,7 @@ function RequestFacts({
         <>
           <dt>{t('理由', 'Reason')}</dt>
           <dd>
-            <span className="pre-wrap">{visibleLines(request.decisionReason)}</span>
+            <span className="pre-wrap">{decisionReasonText(request.decisionReason, t).text}</span>
             <RedactedNote value={request.decisionReason} testId="audit-request-reason-redacted" />
           </dd>
         </>

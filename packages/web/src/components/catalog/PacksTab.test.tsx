@@ -755,6 +755,51 @@ describe('PacksTab (能力包 · 可安装, S11 P1-C)', () => {
     );
   });
 
+  it('C-011: a system the workspace disconnected is reconnected on its own page, not enabled again', async () => {
+    const http = scriptedHttp({
+      get_workspace: () => OWNER_WORKSPACE,
+      list_packs: () => ({
+        items: [
+          pack({
+            requirements: [
+              {
+                connector: 'docker',
+                state: 'can_enable',
+                gatekeepers: [],
+                offered: [],
+                detached: [{ id: 'gk-7', name: '容器主机甲' }],
+                platformPreset: false,
+              },
+              {
+                connector: 'ragflow',
+                state: 'can_enable',
+                gatekeepers: [],
+                offered: [{ gateId: 'ragflow-b', displayName: '知识库乙' }],
+                detached: [{ id: 'gk-8', name: '知识库甲' }],
+                platformPreset: false,
+              },
+            ],
+          }),
+        ],
+      }),
+    });
+    renderTab(http, 'ops-assets');
+
+    const docker = await screen.findByTestId('catalog-pack-requirements-docker');
+    expect(docker.textContent).toBe(
+      'docker已断开工作区已断开它，接回后就能用。容器主机甲去重新接回',
+    );
+    expect(within(docker).queryByRole('button')).toBeNull();
+    expect(within(docker).getByRole('link').getAttribute('href')).toBe('#/govern/systems/gk-7');
+    // One gate of the system disconnected, another instance offered: both ways are there.
+    const ragflow = screen.getByTestId('catalog-pack-requirements-ragflow');
+    expect(ragflow.textContent).toContain('平台已经提供，工作区还没启用。');
+    expect(within(ragflow).getByRole('link').getAttribute('href')).toBe('#/govern/systems/gk-8');
+    expect(
+      within(ragflow).getByTestId('catalog-pack-requirements-ragflow-enable-ragflow-b'),
+    ).toBeTruthy();
+  });
+
   it('a pack that builds on another: the review waits for it, and it is installed right on the pack’s page (P1-F)', async () => {
     let assetsInstalled = false;
     let knowledgeInstalled = false;

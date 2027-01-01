@@ -1002,6 +1002,27 @@ describe('MembersPage', () => {
           within(screen.getByTestId('members-list')).getAllByTestId('member-row'),
         ).toHaveLength(2),
       );
+      // The button that did it is gone: focus is on the row they have now.
+      await waitFor(() =>
+        expect(document.activeElement?.closest('[data-principal-id]')).toBe(
+          screen.getByTestId('members-list').querySelector('[data-principal-id="p-9"]'),
+        ),
+      );
+    });
+
+    it('added back past the page the list has read: focus goes to the folded group they were opened from', async () => {
+      const http = scriptedHttp({
+        list_principals: () => ({ items: [me, removed], nextCursor: 'next' }),
+        add_member: () => principal({ id: 'p-9', role: 'operator', displayName: 'Bob' }),
+      });
+      const drawer = await openRemoved(http);
+      fireEvent.click(within(drawer).getByRole('button', { name: '重新加入工作区' }));
+      await waitFor(() => expect(screen.queryByTestId('principal-detail')).toBeNull());
+      await waitFor(() =>
+        expect(document.activeElement).toBe(
+          screen.getByTestId('members-disabled').querySelector('summary'),
+        ),
+      );
     });
 
     it('a former owner is offered back as a member, not as an owner', async () => {

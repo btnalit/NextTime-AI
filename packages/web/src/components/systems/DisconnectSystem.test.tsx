@@ -248,7 +248,7 @@ describe('disconnecting a system (C-011)', () => {
 
     expect(text('disconnect-impact-workers')).toBe('Worker · 1整理员');
     expect(text('disconnect-impact-skills')).toBe(
-      'Skill · 2整理笔记归档说明（文字里提到它的动作）',
+      'Skill · 2整理笔记归档说明（文字里提到同名动作，可能在用）',
     );
     expect(text('disconnect-impact-scheduled-tasks')).toBe('定时任务 · 1周一整理（已暂停）');
     expect(text('disconnect-impact-goals')).toBe('进行中的目标 · 1把旧笔记归档');
@@ -279,8 +279,21 @@ describe('disconnecting a system (C-011)', () => {
     render(<Page k={kernel({ previews: [() => preview({ grants })] })} />);
     const group = within(await openSheet()).getByTestId('disconnect-impact-grants');
     expect(within(group).getAllByRole('listitem')).toHaveLength(6);
-    fireEvent.click(within(group).getByRole('button', { name: '显示全部 9 个' }));
-    expect(within(group).getAllByRole('listitem')).toHaveLength(9);
+    const showAll = within(group).getByRole('button', { name: '显示全部 9 个' });
+    showAll.focus();
+    fireEvent.click(showAll);
+    const items = within(group).getAllByRole('listitem');
+    expect(items).toHaveLength(9);
+    // The button is gone: focus is on the first name it brought.
+    expect(document.activeElement).toBe(items[6]);
+  });
+
+  it('a name with spaces around it can be typed: they are not seen, and the kernel compares without them', async () => {
+    const k = kernel({ previews: [() => preview({ name: ' 笔记 ' })] });
+    render(<Page k={k} />);
+    await openSheet();
+    typeName('笔记');
+    expect(confirmButton().disabled).toBe(false);
   });
 
   it('waits for the name, sends what was shown, and says what ended once the page has it', async () => {
