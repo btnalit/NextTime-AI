@@ -23,7 +23,7 @@
     {
       "id": "LC-003",
       "what": "流程改动记进账本，到期由巡检按读数下结论（这套回路自己也是一项流程改动）",
-      "pr": null,
+      "pr": 2033,
       "tier": "T2",
       "approvedBy": "维护者 2026-12-31（决定卡：分步开工，先量两周）",
       "expects": [{ "reading": "loop-changes", "field": "concluded", "baseline": 0, "direction": "up" }],
@@ -34,7 +34,7 @@
       ],
       "baselineWindow": ["2026-12-24", "2026-12-31"],
       "evaluateAfter": { "date": "2027-01-28", "minSamples": 2 },
-      "revert": "revert 加账本的 PR，账本文件留作记录，回到阶段关闭时回看",
+      "revert": "revert #2033，账本文件留作记录，回到阶段关闭时回看",
       "state": "active"
     },
     {
