@@ -8,6 +8,7 @@ import {
   stepAdmissionReasons,
   stepAdmissionText,
   stepAdmissionView,
+  stepWritesFacts,
   workerSpecBaseOf,
 } from './worker-spec-detail.js';
 
@@ -65,6 +66,27 @@ describe('a WorkerSpec against its definition (S11 GO15a)', () => {
     const budgeted = workerSpecBaseOf({ systemPrompt: 'x', tokenBudget: 600_000 });
     expect(inheritedBaseFields({ skills: ['renew'] }, budgeted)).toEqual(['tokenBudget']);
     expect(inheritedBaseFields({ tokenBudget: 5000 }, budgeted)).toEqual([]);
+  });
+
+  it('whether a step writes facts: its own list, else the definition’s, else the default (legacy 1186)', () => {
+    const silent = workerSpecBaseOf({ capabilities: ['get_object'] });
+    const writing = workerSpecBaseOf({ capabilities: ['get_object', 'assert_fact'] });
+    const unlisted = workerSpecBaseOf({ systemPrompt: 'x' });
+    // The step's own list decides, an empty one too, whatever the definition has or cannot say.
+    for (const base of [silent, writing, unlisted, null, undefined]) {
+      expect(stepWritesFacts(['assert_fact'], base)).toBe(true);
+      expect(stepWritesFacts(['get_object'], base)).toBe(false);
+      expect(stepWritesFacts([], base)).toBe(false);
+    }
+    for (const own of [undefined, null]) {
+      expect(stepWritesFacts(own, silent)).toBe(false);
+      expect(stepWritesFacts(own, workerSpecBaseOf({ capabilities: [] }))).toBe(false);
+      expect(stepWritesFacts(own, writing)).toBe(true);
+      expect(stepWritesFacts(own, unlisted)).toBe(true);
+      // Not read, or not yet: never taken for a step that writes them.
+      expect(stepWritesFacts(own, null)).toBeNull();
+      expect(stepWritesFacts(own, undefined)).toBeUndefined();
+    }
   });
 });
 
