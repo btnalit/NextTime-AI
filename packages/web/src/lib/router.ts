@@ -114,9 +114,10 @@ export const APPROVALS_TAB_VALUES = [
 ] as const;
 export type ApprovalsTab = (typeof APPROVALS_TAB_VALUES)[number];
 
-/** 评测 Evaluation's tabs: 用例集 (S10 E3-1a; a suite's cases and 试跑 are in its detail) and
- *  草稿评测 (E3-2b). The item route is a suite's id, or a draft evaluation's. */
-export const EVALUATION_TAB_VALUES = ['suites', 'drafts'] as const;
+/** 评测 Evaluation's tabs: 用例集 (S10 E3-1a; a suite's cases and 试跑 are in its detail),
+ *  草稿评测 (E3-2b) and 暂停中的封存 (`holds`, batch 14d: for who may read the evaluation seal's
+ *  pauses). The item route is a suite's id, or a draft evaluation's. */
+export const EVALUATION_TAB_VALUES = ['suites', 'drafts', 'holds'] as const;
 export type EvaluationTab = (typeof EVALUATION_TAB_VALUES)[number];
 
 /** 集成 Integrations' tabs. Legacy 380: the one shown is in the URL (`?tab=`), so a reload or a
