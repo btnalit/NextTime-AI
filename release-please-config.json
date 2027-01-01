@@ -4,6 +4,7 @@
   "packages": {
     ".": {
       "release-type": "node",
+      "bump-minor-pre-major": true,
       "package-name": "nexttime-ai",
       "changelog-path": "CHANGELOG.md"
     }

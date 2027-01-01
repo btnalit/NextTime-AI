@@ -1,7 +1,10 @@
 name: review-gate
 
-# Whether every review seat a pull request needs has passed its head, as a commit status named
-# `review-gate` (docs/runbooks/dev-loop.md §3). The verdicts were only checked by the
+# Whether a pull request may merge as far as its reviews and its own text go, as a commit status named
+# `review-gate` (docs/runbooks/dev-loop.md §3): every review seat it needs has passed its head, the hot
+# documents are untouched, its body says what to record, and its title and body hold no internal
+# address (scripts/guards/red-line.mjs). For release-please's own pull request it is whether
+# the release may go out: the hand-written notes, no open blocker, the freeze (pr-gate.mjs RELEASE_STATUS). The verdicts were only checked by the
 # `pr-gate.mjs merge` that whoever merges must remember to run, and the patrol looked afterwards
 # only at other accounts' pull requests — 5 of the last 100. The status is computed again when the pull
 # request changes and on every comment that carries a verdict line; loop-health lists what was merged without
@@ -64,7 +67,7 @@ jobs:
         # the head would keep what an earlier run said.
         run: |
           for wait in 10 30 0; do
-            node scripts/pr-gate.mjs merge "$PR" --only reviews,steward-only --status review-gate && exit 0
+            node scripts/pr-gate.mjs merge "$PR" --only reviews,steward-only,handoff,public-text --status review-gate && exit 0
             sleep "$wait"
           done
           exit 1
