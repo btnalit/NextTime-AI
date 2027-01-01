@@ -3,10 +3,14 @@ import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type {
+  CapabilityGrantWire,
   GateAddressChangeWire,
   GateInstanceWire,
+  OperationSummaryWire,
   PlatformGateAddressChangeWire,
+  PrincipalWire,
   SelfConnectionWire,
+  WorkerDefinitionWire,
 } from '@nexttime/shared';
 import { loginWithPassword, reachLoginForm } from '../auth-helpers.js';
 import { ADMIN_INITIAL_PASSWORD, ADMIN_LOGIN, loginAsAdmin } from '../lib/auth.js';
@@ -21,8 +25,8 @@ import {
 } from './helpers.js';
 
 /**
- * Journey ⑬: 接入自己运行的门，换连接密钥；平台暂停与恢复它；平台采用门的新清单；把门换到新地址
- * （遗留 671、657、701）
+ * Journey ⑬: 接入自己运行的门，换连接密钥；平台暂停与恢复它；平台采用门的新清单；把门换到新地址；
+ * 不再需要它时断开，再接回（遗留 671、657、701，C-011）
  *
  * 步骤:
  *   1. 工作区所有者在「系统与授权」直接注册一个自己运行的门：表单打开时签出一把连接密钥，所有者把它放进
@@ -40,6 +44,9 @@ import {
  *      （`preview_` / `propose_gate_address_change`）。第一次在「地址」里撤回
  *      （`withdraw_`）；第二次平台管理员在「集成 → 自己接入的门」驳回并写原因（`reject_`）；第三次
  *      批准（`approve_`），门还是同一个 id，从此在新地址健康，Operation 原样保留。
+ *   7. 所有者断开它（C-011）：「断开…」先列出会撤销的授权和还在用它的 Worker，键入系统的名称才能断开
+ *      （`preview_gatekeeper_detach` / `detach_gatekeeper`）；断开后它标着「已断开」，授权没了，动作还在。
+ *      再重新接回（`reattach_gatekeeper`）：又健康了，授权不会自己回来。
  * 状态覆盖:
  *   - 空: 跳过——全新工作区本来就没有系统，`createFreshWorkspace` 之后第 1 步从空开始。
  *   - 错: 第 2 步就是一个：密钥换了、门还拿着旧的，「测试连接」说凭据被拒，不说健康。表单的字段级
@@ -53,7 +60,7 @@ import {
  *   - 每个写操作都由真实内核答复，并从页面外读内核状态：所有者的 `get_gatekeeper`（健康、
  *     Operation、地址、待审批的换地址申请），平台的 `list_self_connections`（暂停的时间、人和原因，
  *     门的地址）、`get_gate_instance`（待采用的清单）与 `list_gate_address_changes`（驳回的原因、
- *     批准人）。
+ *     批准人）；断开和接回读 `get_gatekeeper`、`list_grants` 和审计。
  *
  * 门是 CI 栈自己的 `ci-self-gate`（deploy/ci/self-gate/server.mjs）：它不持平台的门凭证，只认这个
  * 连接的密钥，并且每次请求都重新读密钥文件。把密钥放进门这一步是所有者在门那边做的事，不是控制台
@@ -78,6 +85,8 @@ const GATE_ID = `ci-journey13-${RUN}`;
 const GATE_DISPLAY_NAME = `旅程⑬ 公告门 ${RUN}`;
 const MOVED = 'http://ci-self-gate-moved:8090';
 const REJECTION_REASON = `旅程⑬：先别换（${RUN}）`;
+const GRANTEE = `旅程⑬ 服务账号 ${RUN}`;
+const WORKER = `旅程⑬ 整理员 ${RUN}`;
 
 let workspaceName = '';
 let ownerLogin = '';
@@ -104,6 +113,7 @@ interface GatekeeperDetail {
   readonly platformSuspension?: { readonly suspendedAt: string; readonly reason?: string };
   readonly endpoint?: string;
   readonly pendingAddressChange?: GateAddressChangeWire;
+  readonly detachment?: { readonly detachedAt: string; readonly detachedByName: string };
 }
 
 /** A capability called from Node as whoever is signed in — setup and reads only. */
@@ -165,6 +175,12 @@ async function signInAsOwner(page: Page): Promise<void> {
 
 async function ownerGatekeeper(page: Page): Promise<GatekeeperDetail> {
   return callCap<GatekeeperDetail>(page, 'get_gatekeeper', { gatekeeperId });
+}
+
+/** Who the journey's gate is granted to now, from the kernel. */
+async function grantsOfGate(page: Page): Promise<CapabilityGrantWire[]> {
+  const { items } = await callCap<{ items: CapabilityGrantWire[] }>(page, 'list_grants', {});
+  return items.filter((grant) => grant.resourceId === gatekeeperId && grant.status === 'active');
 }
 
 async function selfConnection(page: Page): Promise<SelfConnectionWire> {
@@ -391,7 +407,7 @@ test.describe('Journey ⑬: 接入自己运行的门，换密钥，平台暂停�
     // administrator gave and who lifts it, above the Operations it keeps.
     await expect(detail).toContainText('平台暂停了这个门');
     await expect(detail).toContainText(`原因：${SUSPENSION_REASON}`);
-    await expect(detail).toContainText('请找平台管理员恢复它');
+    await expect(detail).toContainText('请平台管理员恢复它');
     await expect(detail).not.toContainText('这个门没有 Operation');
     for (const name of IMPORTED) await expect(detail).toContainText(name);
     const gate = await ownerGatekeeper(page);
@@ -613,5 +629,105 @@ test.describe('Journey ⑬: 接入自己运行的门，换密钥，平台暂停�
     expect(gate.endpoint).toBe(MOVED);
     expect(gate.pendingAddressChange).toBeUndefined();
     expect(gate.operations.map((op) => op.name).sort()).toEqual(IMPORTED);
+  });
+
+  test('12. the owner disconnects it, having seen what that ends and what still uses it', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    expect(gatekeeperId, 'test 1 connected the gate').not.toBe('');
+    await signInAsOwner(page);
+
+    // --- 准备（页面外）：发布它的动作，授权一个服务账号，发布一个用它的 Worker ------------------
+    const { items: drafts } = await callCap<{ items: OperationSummaryWire[] }>(
+      page,
+      'list_operations',
+      { gatekeeperId },
+    );
+    await callCap(page, 'publish_manifest', {
+      gatekeeperId,
+      drafts: drafts.map(({ name, draftDigest }) => ({ name, draftDigest })),
+    });
+    const { principal } = await callCap<{ principal: PrincipalWire }>(page, 'create_principal', {
+      role: 'operator',
+      displayName: GRANTEE,
+    });
+    await callCap(page, 'grant_capability', {
+      principalId: principal.id,
+      resourceType: 'gatekeeper',
+      resourceId: gatekeeperId,
+    });
+    const worker = await callCap<WorkerDefinitionWire>(page, 'propose_worker_definition', {
+      kind: 'worker',
+      definition: {
+        name: WORKER,
+        description: '旅程⑬：用这个门的 Worker',
+        systemPrompt: '你只整理笔记，并说明做了什么。',
+        gates: [gatekeeperId],
+      },
+    });
+    await callCap(page, 'publish_worker_definition', {
+      definitionId: worker.id,
+      version: worker.version,
+    });
+
+    await goToByLabel(page, '系统与授权');
+    const detail = await openGate(page, '健康');
+    await detail.getByRole('button', { name: '断开…', exact: true }).click();
+    const sheet = page.getByRole('dialog', { name: `断开「${TARGET}」` });
+    await expect(sheet.getByTestId('disconnect-impact-grants')).toContainText(GRANTEE, {
+      timeout: 15_000,
+    });
+    await expect(sheet.getByTestId('disconnect-impact-workers')).toContainText(WORKER);
+    // Another system's name, or part of this one's, is not enough.
+    const disconnect = sheet.getByRole('button', { name: '断开', exact: true });
+    await sheet.getByLabel(`键入「${TARGET}」以确认`).fill(TARGET.slice(0, -1));
+    await expect(disconnect).toBeDisabled();
+    await sheet.getByLabel(`键入「${TARGET}」以确认`).fill(TARGET);
+    await disconnect.click();
+    await expect(sheet).toHaveCount(0, { timeout: 15_000 });
+
+    await expect(detail).toContainText('工作区已断开这个系统');
+    await expect(detail).toContainText('撤销了 1 个授权');
+    await expect(detail.getByTestId('gatekeeper-health-not-checked')).toHaveText('断开期间不检查');
+    for (const name of IMPORTED) await expect(detail).toContainText(name);
+    const card = page.getByTestId('gatekeeper-card').filter({ hasText: TARGET });
+    await expect(card.getByTestId('gatekeeper-detached-tag')).toHaveText('已断开');
+
+    const gate = await ownerGatekeeper(page);
+    expect(gate.detachment?.detachedByName).toBeTruthy();
+    // Not probed while it is disconnected, and its published Operations kept.
+    expect(gate).not.toHaveProperty('health');
+    expect(gate.operations.every((op) => op.status === 'published')).toBe(true);
+    expect(await grantsOfGate(page)).toEqual([]);
+    const { items: audited } = await callCap<{
+      items: { payload: { detached?: { revokedGrants?: unknown[] } } }[];
+    }>(page, 'audit_query', { filter: { action: 'detach_gatekeeper' }, limit: 5 });
+    expect(audited).toHaveLength(1);
+    expect(audited[0]?.payload.detached?.revokedGrants).toHaveLength(1);
+  });
+
+  test('13. the owner reconnects it; it answers again and the grant does not come back', async ({
+    page,
+  }) => {
+    expect(gatekeeperId, 'test 1 connected the gate').not.toBe('');
+    await signInAsOwner(page);
+    await goToByLabel(page, '系统与授权');
+    const detail = await openSystem(page, TARGET, '动作');
+    await detail.getByRole('button', { name: '重新接回…', exact: true }).click();
+    const confirm = page.getByRole('dialog', { name: '重新接回' });
+    await expect(confirm).toContainText('授权和自动批准不会恢复');
+    await confirm.getByRole('button', { name: '接回', exact: true }).click();
+    await expect(confirm).toHaveCount(0, { timeout: 15_000 });
+    await expect(detail.getByTestId('gatekeeper-health')).toHaveText('健康', { timeout: 15_000 });
+    await expect(detail).not.toContainText('工作区已断开这个系统');
+    const card = page.getByTestId('gatekeeper-card').filter({ hasText: TARGET });
+    await expect(card.getByTestId('gatekeeper-detached-tag')).toHaveCount(0);
+
+    const gate = await ownerGatekeeper(page);
+    expect(gate.detachment).toBeUndefined();
+    expect(gate.health).toBe('ok');
+    expect(gate.operations.every((op) => op.status === 'published')).toBe(true);
+    expect(await grantsOfGate(page)).toEqual([]);
   });
 });

@@ -11,7 +11,7 @@ import {
   transition,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
-import { lockSelfConnectionState, normalizeGateEndpoint } from '../gatekeepers/index.js';
+import { assertGatekeeperAttached, normalizeGateEndpoint } from '../gatekeepers/index.js';
 import {
   evaluate,
   hasGatekeeperScope,
@@ -362,13 +362,17 @@ async function assertNoContinuationActionInDoubt(
  * Object's own endpoint in the same spelling (I-GA1: the key is that endpoint, normalized), so only
  * requests made before governance 0044 stay unbound. A catalog gate (no self connection): its
  * address is the platform instance's and never moves here — `null`.
+ *
+ * C-011: refused when the workspace has the gate detached. The call's own check said it was attached
+ * (`operationPlatformStatus`); this one holds until the request commits, so a detach either sees the
+ * request and rejects it, or is seen here.
  */
 async function gateEndpointBinding(
   client: PoolClient,
   workspaceId: string,
   gatekeeperId: string,
 ): Promise<string | null> {
-  await lockSelfConnectionState(client, workspaceId, gatekeeperId, 'check');
+  await assertGatekeeperAttached(client, workspaceId, gatekeeperId);
   const result = await client.query<{ endpoint_key: string | null; endpoint: string | null }>(
     `select s.endpoint_key, o.properties ->> 'endpoint' as endpoint
        from workspace_self_connections s

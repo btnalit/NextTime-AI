@@ -1,6 +1,6 @@
-diff --git a/packages/kernel/src/substrate/redaction/secret-values.ts b/packages/kernel/src/substrate/redaction/secret-values.ts
---- a/packages/kernel/src/substrate/redaction/secret-values.ts
-+++ b/packages/kernel/src/substrate/redaction/secret-values.ts
+diff --git a/packages/shared/src/redaction/secret-values.ts b/packages/shared/src/redaction/secret-values.ts
+--- a/packages/shared/src/redaction/secret-values.ts
++++ b/packages/shared/src/redaction/secret-values.ts
 @@ -2425,7 +2425,7 @@
      if (!closed && stop < length) {
        const atBreak = text.charAt(stop) === '\n' || text.charAt(stop) === '\r';

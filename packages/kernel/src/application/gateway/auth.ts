@@ -127,7 +127,7 @@ const API_KEY_BYTES = 32;
  * once and storing only `hashApiKey(...)` of it.
  *
  * `ntk_` and 32 random bytes in base64url, 47 characters (legacy 906): the prefix is what every
- * redaction recognises it by (substrate/redaction `PREFIXED_PLATFORM_KEY`), so a key pasted
+ * redaction recognises it by (shared/redaction `MINTED_PLATFORM_KEY`), so a key pasted
  * anywhere is hidden without hiding the digests and public keys that share its 43-character tail.
  * Only a key of this shape authenticates ({@link isPlatformApiKeyShape}): one minted before the
  * prefix — the bare 43 characters, which no redaction hides any more — resolves to no Principal.

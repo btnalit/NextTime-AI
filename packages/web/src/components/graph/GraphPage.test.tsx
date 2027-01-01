@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import { HttpError } from '../../lib/http-client.js';
 import { pickRowAction } from '../kit/row-menu.test-helpers.js';
+import { ToastProvider } from '../kit/toast.js';
 import { GraphPage } from './GraphPage.js';
 import { CONFLICT, EXPLAIN_F1, FACTS, HOST, WEB, scriptedHttp } from './test-fixtures.js';
 
@@ -347,6 +348,60 @@ describe('GraphPage', () => {
     fireEvent.click(within(error).getByRole('button', { name: '重试' }));
     await waitFor(() =>
       expect(screen.getByTestId('graph-tab-conflicts').textContent).toBe('冲突1'),
+    );
+  });
+
+  it('says so where the person is looking when the read after a write fails', async () => {
+    let verified = false;
+    const http = scriptedHttp({
+      verify_fact: () => {
+        verified = true;
+        return { ...FACTS[0], epistemicStatus: 'verified' };
+      },
+      state_at: () => {
+        if (verified) throw new HttpError('capability_error', 'boom', 'internal_error');
+        return { object: HOST, facts: FACTS };
+      },
+    });
+    window.location.hash = '#/work/graph?type=Host';
+    render(
+      <PermissionsProvider>
+        <ToastProvider>
+          <GraphPage http={http} />
+        </ToastProvider>
+      </PermissionsProvider>,
+    );
+    fireEvent.click((await screen.findAllByTestId('graph-result-row'))[0] as HTMLElement);
+    await screen.findByTestId('graph-object-card');
+    const row = document.querySelector('[data-fact-id="f-1"]') as HTMLElement;
+    fireEvent.click(within(row).getByTestId('graph-fact-verify'));
+    const confirm = await screen.findByTestId('graph-fact-verify-confirm');
+    fireEvent.click(within(confirm).getByTestId('confirm-button'));
+    expect(await screen.findByTestId('graph-refresh-error')).toBeTruthy();
+    expect(await screen.findAllByText('改动已保存，但页面没有刷新成功')).not.toHaveLength(0);
+  });
+
+  it('never shows the last Object’s Facts under the next one while that one is being read', async () => {
+    let release: () => void = () => undefined;
+    const http = scriptedHttp({
+      state_at: async (params) => {
+        if ((params as { objectId: string }).objectId === 'h-1')
+          return { object: HOST, facts: FACTS };
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return { object: WEB, facts: [] };
+      },
+    });
+    await openHost(http);
+    const row = document.querySelector('[data-fact-id="f-1"]') as HTMLElement;
+    fireEvent.click(within(row).getByTestId('graph-fact-neighbour'));
+    await waitFor(() => expect(http.callsTo('state_at')).toHaveLength(2));
+    expect(await screen.findByTestId('graph-object-loading')).toBeTruthy();
+    expect(screen.queryAllByTestId('graph-fact-row')).toHaveLength(0);
+    await act(async () => release());
+    await waitFor(() =>
+      expect(screen.getByTestId('graph-object-card').getAttribute('data-object-id')).toBe('c-1'),
     );
   });
 

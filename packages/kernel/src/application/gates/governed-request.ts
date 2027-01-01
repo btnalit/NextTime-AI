@@ -46,6 +46,7 @@ import {
 } from './execute-access.js';
 import {
   type GatekeeperPlatformPolicy,
+  type OperationCutoff,
   operationPlatformStatus,
   platformTrustOf,
   readGatekeeperPlatformPolicy,
@@ -154,8 +155,10 @@ export type GovernedRequestRefusal =
   | {
       readonly reason: 'disabled_by_platform';
       readonly connector: string;
-      readonly cutoff: 'connector_deny_list' | 'self_connection_suspended';
+      readonly cutoff: Exclude<OperationCutoff, 'gatekeeper_detached'>;
     }
+  /** C-011: the workspace's owner detached the gate. */
+  | { readonly reason: 'gatekeeper_detached' }
   | { readonly reason: 'unknown_operation'; readonly operationStatus: 'none' | 'deprecated' }
   /** An observe-class Operation is read, never requested. */
   | { readonly reason: 'not_execute_class' }
@@ -240,6 +243,7 @@ export async function raiseGovernedRequest(
   // catalog view the caller holds; the platform link also carries the MCP trust read below.
   const platformPolicy = await readGatekeeperPlatformPolicy(client, workspaceId, gatekeeperId);
   const platform = operationPlatformStatus(platformPolicy, operationName);
+  if (platform.reason === 'gatekeeper_detached') return refused({ reason: platform.reason });
   if (platform.disabled) {
     return refused({
       reason: 'disabled_by_platform',

@@ -38,6 +38,7 @@
       "paths": [
         "packages/kernel/src/**/redaction/**",
         "packages/kernel/test/redaction-fuzz/**",
+        "packages/shared/src/redaction/**",
         "packages/kernel/src/governance/**",
         "packages/kernel/src/application/gateway/**",
         "packages/kernel/src/application/gates/**",
@@ -204,7 +205,9 @@
         "packages/worker-supervisor/**",
         "packages/attachment-parser/**",
         "deploy/worker-runtime/**",
-        "deploy/caddy/**"
+        "deploy/caddy/**",
+        "deploy/docker-proxy-*/**",
+        "scripts/check-docker-prox*"
       ]
     },
     {

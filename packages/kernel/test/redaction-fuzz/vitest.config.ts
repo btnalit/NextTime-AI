@@ -6,19 +6,25 @@ import { type Plugin, defineConfig } from 'vitest/config';
  * 1a): not part of the kernel's `vitest run` — it needs a release's sources, which `run.mjs` puts
  * under `.baseline/<tag>/` — and run by `run.mjs` (CI's `test` job, and the seats for the full set).
  *
- * A release's kernel modules import `@nexttime/shared`: they get that release's, from its sources
- * beside them, not this checkout's.
+ * A release's kernel modules import `@nexttime/shared` and its `/redaction`: they get that
+ * release's, from its sources beside them, not this checkout's.
  */
 const BASELINE = `${join(import.meta.dirname, '.baseline')}/`;
+
+const SHARED: Readonly<Record<string, string>> = {
+  '@nexttime/shared': 'packages/shared/src/index.ts',
+  '@nexttime/shared/redaction': 'packages/shared/src/redaction/index.ts',
+};
 
 const releasedShared: Plugin = {
   name: 'redaction-fuzz:released-shared',
   enforce: 'pre',
   resolveId(source, importer) {
-    if (source !== '@nexttime/shared' || importer === undefined) return null;
+    const path = SHARED[source];
+    if (path === undefined || importer === undefined) return null;
     if (!importer.startsWith(BASELINE)) return null;
     const tag = importer.slice(BASELINE.length).split('/')[0] as string;
-    return join(BASELINE, tag, 'packages/shared/src/index.ts');
+    return join(BASELINE, tag, path);
   },
 };
 

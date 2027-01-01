@@ -7,6 +7,7 @@ import type {
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { RouteAccessProvider } from '../../hooks/useCanOpen.js';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { HttpError } from '../../lib/http-client.js';
@@ -109,6 +110,9 @@ function Harness({
         retry: () => undefined,
       }}
       canManage
+      canDisconnect
+      canReconnect
+      onConnectionChanged={async () => undefined}
       onGrant={() => undefined}
       onRevoke={async () => undefined}
       selfPrincipalId="p-owner"
@@ -121,10 +125,13 @@ function Harness({
 function renderDetail(
   http: CapabilityCaller,
   options: Omit<Parameters<typeof Harness>[0], 'http'> = {},
+  platformAdmin = false,
 ) {
   return render(
     <PermissionsProvider>
-      <Harness http={http} {...options} />
+      <RouteAccessProvider http={http} platformAdmin={platformAdmin}>
+        <Harness http={http} {...options} />
+      </RouteAccessProvider>
     </PermissionsProvider>,
   );
 }
@@ -355,7 +362,8 @@ describe('SystemAccessDetail', () => {
     const notice = await screen.findByTestId('gatekeeper-platform-suspension');
     expect(notice.textContent).toContain('平台暂停了这个门');
     expect(notice.textContent).toContain('原因：安全审查中');
-    expect(notice.textContent).toContain('请找平台管理员恢复它');
+    expect(notice.textContent).toContain('请平台管理员恢复它');
+    expect(screen.queryByText('去「平台 · 集成」恢复它')).toBeNull();
     expect(screen.getByTestId('gatekeeper-health-not-checked').textContent).toBe(
       '平台暂停期间不检查',
     );
@@ -902,7 +910,17 @@ describe('SystemAccessDetail', () => {
       expect(notice.textContent).toContain('平台停用了这个门上已发布的 2 个');
       expect(notice.textContent).toContain('stock.get、stock.sell。它们不在下面列出');
       expect(notice.textContent).toContain('上面的已发布数包括它们');
-      expect(notice.textContent).toContain('请找平台管理员');
+      expect(notice.textContent).toContain('请平台管理员重新启用');
+    });
+
+    it('legacy 1144: a platform administrator is sent to where it is undone, not told to ask one', async () => {
+      const detail = gate([{ name: 'stock.list', status: 'published', mode: 'observe' }]);
+      renderDetail(detail, { counts: card(1, 1, ['stock.sell']) }, true);
+      const link = await screen.findByTestId('gatekeeper-platform-disabled-enable');
+      expect(link.getAttribute('href')).toBe('#/platform/integrations');
+      expect(screen.getByTestId('gatekeeper-platform-disabled').textContent).not.toContain(
+        '请平台管理员',
+      );
     });
 
     it('says 「它」 for one, and the list is disabled rather than 「这个门没有 Operation」 when every published one is', async () => {
@@ -914,7 +932,7 @@ describe('SystemAccessDetail', () => {
       const notice = screen.getByTestId('gatekeeper-platform-disabled').textContent ?? '';
       expect(notice).toContain('平台停用了这个门上已发布的 1 个');
       expect(notice).toContain('stock.list。它不在下面列出');
-      expect(notice).toContain('已发布数包括它。要再用它，');
+      expect(notice).toContain('已发布数包括它。');
       expect(notice).not.toContain('它们');
       expect(screen.getByText('没有可列出的 Operation：已发布的都被平台停用了')).toBeTruthy();
       expect(screen.queryByText('这个门没有 Operation')).toBeNull();

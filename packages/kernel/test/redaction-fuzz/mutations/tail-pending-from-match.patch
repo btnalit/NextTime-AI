@@ -1,6 +1,6 @@
-diff --git a/packages/kernel/src/substrate/redaction/tail-check.ts b/packages/kernel/src/substrate/redaction/tail-check.ts
---- a/packages/kernel/src/substrate/redaction/tail-check.ts
-+++ b/packages/kernel/src/substrate/redaction/tail-check.ts
+diff --git a/packages/shared/src/redaction/tail-check.ts b/packages/shared/src/redaction/tail-check.ts
+--- a/packages/shared/src/redaction/tail-check.ts
++++ b/packages/shared/src/redaction/tail-check.ts
 @@ -572,10 +572,7 @@ export function readLine(line: string, from: number, state: TailState, ended: bo
      // #493 on #1650). Read on from where the end of the text is read from (below), or from the
      // match where it starts before that: a longer one starts no further back.

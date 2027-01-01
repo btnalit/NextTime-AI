@@ -547,7 +547,7 @@ token 的两处闸要跳过不花 token 的步骤：`startSteps` 在 token 用�
   - 别人不同意或到期时，请求人仍收到两条通知（检查点的结果、目标暂停），没有并成一条：前一条说谁答了什么，后一条说目标现在停着，点进去是同一页。
   - 等待加起来超过墙钟预算时，确认框和计划编辑器都写明最长要等多久、会超出上限；编辑器里一键把用时上限加够。算法和内核的提示是同一个函数（`longestApprovalWait`，在 `packages/shared`）。
 - **GO19b-1 实际做成的样子**（2027-01-01，与上面有出入的以这里为准；只有共用函数，还没有东西以平台的来源调它，`request_action` 的行为不变）：
-  - 函数是 `raiseGovernedRequest`（`packages/kernel/src/application/gates/governed-request.ts`）。返回建了的或回放的请求，或一种不建请求的结论：角色不够、门没授权、门没登记、平台停用、Operation 没有已发布的定义、是观察类、定义变了、参数带遮蔽标记。
+  - 函数是 `raiseGovernedRequest`（`packages/kernel/src/application/gates/governed-request.ts`）。返回建了的或回放的请求，或一种不建请求的结论：角色不够、门没授权、门没登记、平台停用、工作区断开了这个门、Operation 没有已发布的定义、是观察类、定义变了、参数带遮蔽标记。
     Worker 或人要的门不在他的范围里时照旧记一行 `denied`（I7），不算拒绝；操作步同样情形是「门没授权」，不写行。
   - 9.2 第 0 步的两种写法选了「核对只对 `handle` 与 `platform`」，人工通道不动。核对函数 `assertIssuingAuthorityHeld` 在 `lockIssuingAuthority` 旁边，查请求人的工作区、用户、主体三把锁；锁的编号登记在 `advisory-lock-namespaces.ts`，治理层不能引用适配层，所以照数字写，由登记表的测试盯着。
   - **参数里有遮蔽标记 `[redacted]` 就不建请求**，只对平台来源：键名、文字中间、任意深度都算，结论里给个数和位置，不给值。Worker 的调用照旧。

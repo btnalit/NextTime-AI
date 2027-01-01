@@ -72,13 +72,18 @@ const IN_PROGRESS: ReadonlySet<GoalRunStatus> = new Set([
   'cancelling',
 ]);
 
+/** `get_procedure_stats` but for the checks, which `application/goal` counts. */
+export type ProcedureUseStats = Omit<ProcedureStatsWire, 'versions'> & {
+  readonly versions: Omit<ProcedureVersionStatsWire, 'checks'>[];
+};
+
 /** Procedure family `procedureId`'s statistics, or `null` when the workspace has no such
  *  Procedure. */
 export async function readProcedureStats(
   client: PoolClient,
   workspaceId: string,
   procedureId: string,
-): Promise<ProcedureStatsWire | null> {
+): Promise<ProcedureUseStats | null> {
   const versions = await client.query<{ version: number; status: PublishableStatus; name: string }>(
     `select version, status, name from procedures
       where workspace_id = $1 and id = $2
@@ -96,7 +101,7 @@ export async function readProcedureStats(
   );
   const claims = await readClaims(client, workspaceId, procedureId);
 
-  const versionStats: ProcedureVersionStatsWire[] = versions.rows.map((row) => {
+  const versionStats = versions.rows.map((row) => {
     const versionGoals = goals.filter((goal) => goal.version === row.version);
     const bySegment = new Map<string, { digests: string[] | null; goals: GoalRow[] }>();
     for (const goal of versionGoals) {

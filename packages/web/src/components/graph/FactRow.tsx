@@ -244,8 +244,8 @@ export function FactRow({
             }}
             errorOverrides={{
               conflict: t(
-                '还不能验证：这条事实没有证据，或刚被取代、作废。没有证据时，先附人工确认再验证。',
-                'Not verifiable yet: the Fact has no Evidence, or was just superseded or invalidated. Without Evidence, add a human attestation first.',
+                '没有验证：这条事实还没有证据，或者它的状态刚变过（例如别人已经验证，或它有了矛盾）。没有证据时，先附人工确认再验证；有证据就刷新后再看。',
+                'Not verified: the Fact has no Evidence yet, or its status just changed (someone else verified it, or it is now contradicted). Without Evidence, add a human attestation first; otherwise refresh and look again.',
               ),
             }}
             testId="graph-fact-verify-confirm"

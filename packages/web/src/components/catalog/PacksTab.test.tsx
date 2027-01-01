@@ -651,7 +651,7 @@ describe('PacksTab (能力包, S11 P1-C)', () => {
     // UX acceptance of #1141 (legacy 668): the cause, then 「所以」, then what to do — both
     // remedies are needed here, so no 「都」.
     expect(banner.textContent).toContain(
-      '所以现在装不上，什么也没有改。先装好提供这些类型的能力包，再在「安装记录」里撤销装上那个本体的记录或改动那个本体；做不到时请平台管理员处理。',
+      '所以现在装不上，什么也没有改。先装好提供这些类型的能力包，再在「安装记录」里撤销装上那个本体的记录或改动那个本体；做不到时需要平台管理员处理。',
     );
     expect(banner.textContent).not.toContain('都做不到');
     expect((screen.getByRole('button', { name: '安装' }) as HTMLButtonElement).disabled).toBe(true);
@@ -690,7 +690,7 @@ describe('PacksTab (能力包, S11 P1-C)', () => {
     fireEvent.click(await screen.findByTestId('catalog-pack-install-trigger'));
     let banner = await screen.findByTestId('catalog-pack-preview-error');
     expect(banner.textContent).toContain(
-      '多半是它依赖的能力包还没装。所以现在装不上，什么也没有改。先装好提供这些类型的能力包；做不到时请平台管理员处理。',
+      '多半是它依赖的能力包还没装。所以现在装不上，什么也没有改。先装好提供这些类型的能力包；做不到时需要平台管理员处理。',
     );
     expect(banner.textContent).not.toContain('都做不到');
     cleanup();
@@ -699,7 +699,7 @@ describe('PacksTab (能力包, S11 P1-C)', () => {
     fireEvent.click(await screen.findByTestId('catalog-pack-install-trigger'));
     banner = await screen.findByTestId('catalog-pack-preview-error');
     expect(banner.textContent).toContain(
-      '所以现在装不上，什么也没有改。先在「安装记录」里撤销装上那个本体的记录，或改动那个本体；都做不到时请平台管理员处理。',
+      '所以现在装不上，什么也没有改。先在「安装记录」里撤销装上那个本体的记录，或改动那个本体；都做不到时需要平台管理员处理。',
     );
   });
 
@@ -738,7 +738,7 @@ describe('PacksTab (能力包, S11 P1-C)', () => {
       '这个能力包的关系类型连到了它没有声明依赖的本体里的对象类型：关系类型 ticket_on_host 的 range 是 Host，由能力包 ops-hosts-pack 的本体 ops-hosts 声明。',
     );
     expect(banner.textContent).toContain(
-      '在工作区里改不了（要让它依赖 ops-hosts-pack）；请平台管理员处理',
+      '在工作区里改不了（要让它依赖 ops-hosts-pack）；需要平台管理员处理',
     );
     expect(banner.textContent).toContain('ontology_link_endpoint_outside_requires');
     expect((screen.getByRole('button', { name: '安装' }) as HTMLButtonElement).disabled).toBe(true);
@@ -870,6 +870,51 @@ describe('PacksTab (能力包, S11 P1-C)', () => {
     expect((await screen.findByTestId('catalog-pack-installed-verification')).textContent).toBe(
       '装完已核验：没有通过，原因见安装记录。',
     );
+  });
+
+  it('C-011: a system the workspace disconnected is reconnected on its own page, not enabled again', async () => {
+    const http = scriptedHttp({
+      get_workspace: () => OWNER_WORKSPACE,
+      list_packs: () => ({
+        items: [
+          pack({
+            requirements: [
+              {
+                connector: 'docker',
+                state: 'can_enable',
+                gatekeepers: [],
+                offered: [],
+                detached: [{ id: 'gk-7', name: '容器主机甲' }],
+                platformPreset: false,
+              },
+              {
+                connector: 'ragflow',
+                state: 'can_enable',
+                gatekeepers: [],
+                offered: [{ gateId: 'ragflow-b', displayName: '知识库乙' }],
+                detached: [{ id: 'gk-8', name: '知识库甲' }],
+                platformPreset: false,
+              },
+            ],
+          }),
+        ],
+      }),
+    });
+    renderTab(http, 'ops-assets');
+
+    const docker = await screen.findByTestId('catalog-pack-requirements-docker');
+    expect(docker.textContent).toBe(
+      'docker已断开工作区已断开它，接回后就能用。容器主机甲去重新接回',
+    );
+    expect(within(docker).queryByRole('button')).toBeNull();
+    expect(within(docker).getByRole('link').getAttribute('href')).toBe('#/govern/systems/gk-7');
+    // One gate of the system disconnected, another instance offered: both ways are there.
+    const ragflow = screen.getByTestId('catalog-pack-requirements-ragflow');
+    expect(ragflow.textContent).toContain('平台已经提供，工作区还没启用。');
+    expect(within(ragflow).getByRole('link').getAttribute('href')).toBe('#/govern/systems/gk-8');
+    expect(
+      within(ragflow).getByTestId('catalog-pack-requirements-ragflow-enable-ragflow-b'),
+    ).toBeTruthy();
   });
 
   it('a pack that builds on another: the review waits for it, and it is installed right on the pack’s page (P1-F)', async () => {

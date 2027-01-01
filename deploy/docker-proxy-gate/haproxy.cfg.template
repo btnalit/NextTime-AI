@@ -1,0 +1,70 @@
+# What docker-socket-proxy-gate (docker-compose.yml), the proxy between the docker gate and the
+# Docker Engine, lets through: the seven requests the gate's own client sends
+# (gatekeepers/docker/src/docker-client.ts), by method and whole path. Anything else is a 403 and
+# never reaches the Engine (legacy 1164, docs/docker-gate-proxy-design-2027-01-01.md).
+#
+# Mounted over the image's own template; its entrypoint writes it to /tmp/haproxy.cfg with the
+# address the proxy listens on filled in. `bind` must keep that variable, or a host whose kernel has
+# no IPv6 cannot start the proxy (legacy 1219). `global`, `defaults` and `backend dockerbackend` are
+# the image's own; compare them with the new image's when its digest changes. The image's switches
+# (CONTAINERS, POST, ALLOW_*, ...) do nothing here.
+#
+#   - The path is matched as it was sent, from end to end: not decoded, not normalised, upper and
+#     lower case apart. The query string is not looked at.
+#   - No /vX.Y prefix: the gate sends none, and a sender does not get to choose its API version. If
+#     the gate's client is ever given one, change the client, not these rules.
+#   - Which container a request names is not known here. Which ones may be changed is decided in the
+#     gate (gatekeepers/docker/src/change-scope.ts, legacy 1153).
+#
+# requests.txt, beside this file, lists what must pass and what must not. Checked by
+# scripts/validate-compose.mjs (these very lines), gatekeepers/docker/src/proxy-rules.test.ts (the
+# gate's client against them) and scripts/check-docker-proxy-rules.mjs (the image itself).
+
+global
+    log stdout format raw daemon "${LOG_LEVEL}"
+
+    pidfile /run/haproxy.pid
+    maxconn 4000
+
+    # Turn on stats unix socket
+    server-state-file /var/lib/haproxy/server-state
+
+defaults
+    mode http
+    log global
+    option httplog
+    option dontlognull
+    option http-server-close
+    option redispatch
+    retries 3
+    timeout http-request 10s
+    timeout queue 1m
+    timeout connect 10s
+    timeout client 10m
+    timeout server 10m
+    timeout http-keep-alive 10s
+    timeout check 10s
+    maxconn 3000
+
+    # Allow seamless reloads
+    load-server-state-from-file global
+
+    # Use provided example error pages
+    errorfile 400 /usr/local/etc/haproxy/errors/400.http
+    errorfile 403 /usr/local/etc/haproxy/errors/403.http
+    errorfile 408 /usr/local/etc/haproxy/errors/408.http
+    errorfile 500 /usr/local/etc/haproxy/errors/500.http
+    errorfile 502 /usr/local/etc/haproxy/errors/502.http
+    errorfile 503 /usr/local/etc/haproxy/errors/503.http
+    errorfile 504 /usr/local/etc/haproxy/errors/504.http
+
+backend dockerbackend
+    server dockersocket $SOCKET_PATH
+
+frontend dockerfrontend
+    bind ${BIND_CONFIG}
+    http-request allow if { method GET } { path -m str /_ping /containers/json }
+    http-request allow if { method GET } { path -m reg ^/containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/(json|logs)$ }
+    http-request allow if { method POST } { path -m reg ^/containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/(restart|start|stop)$ }
+    http-request deny
+    default_backend dockerbackend

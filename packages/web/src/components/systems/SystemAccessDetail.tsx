@@ -1,11 +1,12 @@
 import type {
   AvailableGateInstanceWire,
   ExecutionReadinessGateWire,
+  GatekeeperDetachResultWire,
   OperationSummaryWire,
   PublishManifestResultWire,
   RotateConnectionSecretResultWire,
 } from '@nexttime/shared';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useCapability } from '../../hooks/useCapability.js';
 import { useFocusWhenLost } from '../../hooks/useFocusWhenLost.js';
 import type { ResourceState } from '../../hooks/useResource.js';
@@ -35,6 +36,12 @@ import { StatusChip } from '../kit/status-chip.js';
 import { Tabs } from '../kit/tabs.js';
 import { useReadinessReader } from '../readiness/FixHint.js';
 import { announceReadinessChange } from '../readiness/useExecutionReadiness.js';
+import {
+  DisconnectSystemSection,
+  DisconnectSystemSheet,
+  DisconnectedNotice,
+  ReconnectSystem,
+} from './DisconnectSystem.js';
 import {
   GateAddressChangeOutcome,
   GateAddressChangeSheet,
@@ -111,6 +118,11 @@ export interface SystemAccessDetailProps {
    *  are `minRole:'owner'`; `list_grants` itself is operator-readable, so an operator can see who
    *  is granted without being able to act on them). */
   readonly canManage: boolean;
+  /** C-011: may disconnect the system from the workspace, and reconnect it (owners). */
+  readonly canDisconnect: boolean;
+  readonly canReconnect: boolean;
+  /** It was disconnected or reconnected here; resolves once the page's own reads say so. */
+  readonly onConnectionChanged: () => Promise<void>;
   readonly onGrant: () => void;
   readonly onRevoke: (grantId: string) => Promise<void>;
   readonly selfPrincipalId: string | null;
@@ -149,7 +161,6 @@ export function SystemAccessDetail(props: SystemAccessDetailProps) {
     healthInfo,
     view,
     onView,
-    canManage,
     directory,
     onPublished,
     platformAdmin = false,
@@ -174,6 +185,18 @@ export function SystemAccessDetail(props: SystemAccessDetailProps) {
   // Legacy 1185: when it is every read, nobody can call it directly, whatever their access reads.
   const refusal = gateRefusal(health, read, gate.definitionMismatch);
   const suspended = gate.reason === 'suspended_by_platform' || read?.platformSuspension;
+  // C-011: while it is disconnected nothing about it is managed here but bringing it back.
+  const detached = read?.detachment !== undefined || gate.reason === 'detached';
+  const canManage = props.canManage && !detached;
+  const cutOff = suspended || detached;
+  const [disconnecting, setDisconnecting] = useState(false);
+  const [ended, setEnded] = useState<GatekeeperDetachResultWire | null>(null);
+  // The button pressed goes with what it did, so focus moves on to what took its place.
+  const noticeRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  async function readAgain(): Promise<void> {
+    await Promise.all([detail.reload(), props.onConnectionChanged()]);
+  }
 
   // R-01 (D-01): a gate the workspace connected itself (not a catalog instance) authenticates the
   // kernel with its own connection secret, and has an address of its own; its owner renews the one
@@ -192,8 +215,10 @@ export function SystemAccessDetail(props: SystemAccessDetailProps) {
     <article className="system-detail" data-gatekeeper-id={gate.gateId}>
       <header className="system-detail-head">
         <div className="system-detail-top">
-          <h2 className="system-detail-title">{gate.name}</h2>
-          {suspended ? null : (
+          <h2 className="system-detail-title" ref={titleRef} tabIndex={-1}>
+            {gate.name}
+          </h2>
+          {cutOff ? null : (
             <Button
               variant="secondary"
               size="s"
@@ -244,6 +269,10 @@ export function SystemAccessDetail(props: SystemAccessDetailProps) {
               <span className="text-3" data-testid="gatekeeper-health-not-checked">
                 {t('平台暂停期间不检查', 'Not checked while the platform suspends it')}
               </span>
+            ) : detached ? (
+              <span className="text-3" data-testid="gatekeeper-health-not-checked">
+                {t('断开期间不检查', 'Not checked while it is disconnected')}
+              </span>
             ) : health !== undefined ? (
               <StatusChip
                 machine="gateHealth"
@@ -252,7 +281,7 @@ export function SystemAccessDetail(props: SystemAccessDetailProps) {
                 testId="gatekeeper-health"
               />
             ) : null}
-            {checkedAt !== null && !suspended && !checking ? (
+            {checkedAt !== null && !cutOff && !checking ? (
               <time title={formatDateTime(checkedAt)} data-volatile="">
                 {t(`${formatTime(checkedAt)} 检查`, `checked ${formatTime(checkedAt)}`)}
               </time>
@@ -269,7 +298,10 @@ export function SystemAccessDetail(props: SystemAccessDetailProps) {
             </Button>
           ) : null}
         </div>
-        <MyReachability gate={gate} health={health} refusal={refusal} reader={reader} />
+        {/* The notice below says nobody here can use it, and who brings it back. */}
+        {detached ? null : (
+          <MyReachability gate={gate} health={health} refusal={refusal} reader={reader} />
+        )}
       </header>
 
       {detail.state.status === 'error' ? (
@@ -293,21 +325,42 @@ export function SystemAccessDetail(props: SystemAccessDetailProps) {
       {read?.platformSuspension ? (
         <GateSuspensionNotice suspension={read.platformSuspension} />
       ) : null}
-      <UnusableOperationsNotice
-        health={read?.health}
-        operations={read?.unusableOperations}
-        operationCount={gate.observeOperationCount + gate.executeOperationCount}
-        transportKind={healthInfo.transportKind}
-        reader={platformAdmin ? 'keeper' : 'member'}
-        testId="system-unusable-operations"
-      />
-      <DefinitionMismatchNotice
-        mismatch={gate.definitionMismatch}
-        platformAdmin={platformAdmin}
-        platformGateId={healthInfo.platformGateId}
-        canManage={canManage}
-        testId="system-definition-mismatch"
-      />
+      {detached ? (
+        <div ref={noticeRef} tabIndex={-1}>
+          <DisconnectedNotice detachment={read?.detachment} ended={ended}>
+            {props.canReconnect ? (
+              <ReconnectSystem
+                http={http}
+                gatekeeperId={gate.gateId}
+                gateName={gate.name}
+                onReconnected={async () => {
+                  await readAgain();
+                  setEnded(null);
+                  titleRef.current?.focus();
+                }}
+              />
+            ) : null}
+          </DisconnectedNotice>
+        </div>
+      ) : (
+        <>
+          <UnusableOperationsNotice
+            health={read?.health}
+            operations={read?.unusableOperations}
+            operationCount={gate.observeOperationCount + gate.executeOperationCount}
+            transportKind={healthInfo.transportKind}
+            reader={platformAdmin ? 'keeper' : 'member'}
+            testId="system-unusable-operations"
+          />
+          <DefinitionMismatchNotice
+            mismatch={gate.definitionMismatch}
+            platformAdmin={platformAdmin}
+            platformGateId={healthInfo.platformGateId}
+            canManage={canManage}
+            testId="system-definition-mismatch"
+          />
+        </>
+      )}
       {canManage && healthInfo.linked && healthInfo.platformGateId !== undefined ? (
         <GovernanceDriftNotice
           http={http}
@@ -355,7 +408,22 @@ export function SystemAccessDetail(props: SystemAccessDetailProps) {
       />
 
       {shownView === 'actions' ? (
-        <ActionsView {...props} detail={detail.state} />
+        <ActionsView
+          {...props}
+          canManage={canManage}
+          canPublish={props.canPublish && !detached}
+          detail={detail.state}
+        />
+      ) : shownView === 'access' && detached ? (
+        <EmptyState
+          variant="inline"
+          title={t('断开时，授权都撤销了', 'Its grants were revoked when it was disconnected')}
+          body={t(
+            '重新接回之后，在这里授权成员。',
+            'Grant members access here once it is reconnected.',
+          )}
+          testId="system-access-detached"
+        />
       ) : shownView === 'access' ? (
         <SystemAccessGrants
           http={http}
@@ -388,6 +456,7 @@ export function SystemAccessDetail(props: SystemAccessDetailProps) {
         <AddressView
           http={http}
           gate={gate}
+          platformAdmin={platformAdmin}
           detail={detail.state}
           pendingMove={pendingMove}
           onWithdrawn={(id) => {
@@ -401,6 +470,26 @@ export function SystemAccessDetail(props: SystemAccessDetailProps) {
           }}
         />
       )}
+      {props.canDisconnect && !detached ? (
+        <DisconnectSystemSection onOpen={() => setDisconnecting(true)} />
+      ) : null}
+      <DisconnectSystemSheet
+        http={http}
+        open={disconnecting}
+        onOpenChange={setDisconnecting}
+        gatekeeperId={gate.gateId}
+        gateName={gate.name}
+        onDisconnected={async (result) => {
+          setEnded(result);
+          await readAgain();
+          setDisconnecting(false);
+        }}
+        onCloseAutoFocus={(event) => {
+          if (noticeRef.current === null) return;
+          event.preventDefault();
+          noticeRef.current.focus();
+        }}
+      />
     </article>
   );
 }
@@ -809,6 +898,7 @@ function SecretView({
 function AddressView({
   http,
   gate,
+  platformAdmin,
   detail,
   pendingMove,
   onWithdrawn,
@@ -816,6 +906,7 @@ function AddressView({
 }: {
   readonly http: CapabilityCaller;
   readonly gate: ExecutionReadinessGateWire;
+  readonly platformAdmin: boolean;
   readonly detail: ResourceState<GatekeeperDetail>;
   readonly pendingMove: NonNullable<GatekeeperDetail['pendingAddressChange']> | null;
   readonly onWithdrawn: (changeId: string) => void;
@@ -873,6 +964,7 @@ function AddressView({
         }}
         gatekeeperId={gate.gateId}
         gateName={gate.name}
+        platformAdmin={platformAdmin}
       />
     </div>
   );

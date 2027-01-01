@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type {
   OutcomeTallyWire,
+  ProcedureCheckStatsWire,
   ProcedureStatsWire,
   ProcedureUsageWire,
   ProcedureVersionStatsWire,
@@ -64,6 +65,29 @@ function tally(
 
 const NO_CLAIMS = { turns: 0, achieved: 0, notAchieved: 0, lastClaimedAt: null };
 
+/** A check's counts, every class a number of its own unless `patch` says otherwise. */
+function check(patch: Partial<ProcedureCheckStatsWire> = {}): ProcedureCheckStatsWire {
+  return {
+    key: 'site-up',
+    kind: 'observe_predicate',
+    intent: 'change',
+    uses: 42,
+    before: {
+      held: 2,
+      notHeld: 21,
+      undetermined: 3,
+      noFact: 1,
+      notSeen: 4,
+      notLookedAt: 5,
+      notRecorded: 6,
+    },
+    after: { passed: 25, notPassed: 9, notReached: 8 },
+    overridden: 7,
+    passedThenRefuted: 11,
+    ...patch,
+  };
+}
+
 function unused(version: number, status: 'draft' | 'published' | 'deprecated') {
   return {
     version,
@@ -71,6 +95,7 @@ function unused(version: number, status: 'draft' | 'published' | 'deprecated') {
     usage: usage(),
     outcomes: tally([0, 0]),
     claims: NO_CLAIMS,
+    checks: [],
     reviewSuggested: false,
     segments: [],
   } satisfies ProcedureVersionStatsWire;
@@ -89,6 +114,7 @@ function stats(patch: Partial<ProcedureStatsWire> = {}): ProcedureStatsWire {
         usage: usage({ proposed: 1, inProgress: 1, completed: 4, cancelled: 1 }),
         outcomes: tally([1, 3], [1, 0]),
         claims: { turns: 3, achieved: 1, notAchieved: 1, lastClaimedAt: RECENT },
+        checks: [],
         reviewSuggested: true,
         segments: [
           {
@@ -187,9 +213,7 @@ describe('ProcedureUsageSection (S11 W1a E2-2)', () => {
     const v2 = await screen.findByTestId('procedure-usage-version-2');
     expect(v2.textContent).toContain('7 个');
     expect(v2.textContent).toContain('待确认 1 · 进行中 1 · 已结束 4 · 已取消 1');
-    expect(within(v2).getAllByTestId('procedure-usage-attainment')[0]?.textContent).toBe(
-      '25%（1 / 4）',
-    );
+    expect(within(v2).getAllByTestId('procedure-usage-attainment')[0]?.textContent).toBe('1 / 4');
     const proxy = within(v2).getAllByTestId('procedure-usage-proxy')[0];
     expect(proxy?.textContent).toContain('达成 1 · 未达成 0');
     expect(proxy?.textContent).toContain('不计入达成率');
@@ -229,6 +253,54 @@ describe('ProcedureUsageSection (S11 W1a E2-2)', () => {
     expect(unknown.textContent).toContain('环境未知');
     expect(unknown.textContent).toContain('平台没读到模型配置');
     expect(unknown.textContent).not.toContain('models.json');
+  });
+
+  it('RS4-2: each check of the version by its key, every class it counts, and the goals’ own as one line', async () => {
+    const [draft, used, old] = stats().versions;
+    if (!draft || !used || !old) throw new Error('three versions expected');
+    const none = { held: 0, notHeld: 0, undetermined: 0, noFact: 0, notSeen: 0 };
+    const checks = [
+      check(),
+      check({
+        key: 'kept',
+        kind: 'fact_predicate',
+        intent: 'hold',
+        uses: 1,
+        before: { ...none, held: 1, notLookedAt: 0, notRecorded: 0 },
+        after: { passed: 1, notPassed: 0, notReached: 0 },
+        overridden: 0,
+        passedThenRefuted: 0,
+      }),
+      check({ key: null, kind: null, intent: null, uses: 42 }),
+    ];
+    show(scriptedHttp('builder', () => stats({ versions: [draft, { ...used, checks }, old] })));
+    const all = await screen.findByTestId('procedure-usage-version-2-checks');
+    const blocks = ['site-up', 'kept', 'other'].map((key) =>
+      within(all).getByTestId(`procedure-usage-version-2-checks-${key}`),
+    );
+    // 「没等到结果」 is also a check looked at once, not so yet, whose goal was then cancelled: the
+    // goal's page says what that look saw, so this one must not say there was none.
+    // In the order the kernel lists them: the Procedure's own, then the goals' own together.
+    expect([...all.children].slice(1)).toEqual(blocks);
+    const said = blocks.map((block) => [
+      block.firstElementChild?.textContent,
+      ...[...block.querySelectorAll('dd')].map((value) => value.textContent),
+    ]);
+    const counts = [
+      '还不成立 21 · 已经成立 2 · 答复里没有它要看的内容 3 · 图谱里没有记录 1 · 没看成 4 · 没来得及看 5 · 那时平台还不在开工前看 6',
+      '通过 25 · 没通过 9 · 没等到结果 87 次没通过，请求人仍记为达成11 次通过了，请求人事后标为没达成',
+    ];
+    expect(said).toEqual([
+      ['site-up平台观察 · 期望变化用过 42 次', ...counts],
+      ['kept事实判定 · 要求保持用过 1 次', '已经成立 1', '通过 1'],
+      ['目标自己加的或改过的检查用过 42 次', ...counts],
+    ]);
+  });
+
+  it('RS4-2: a version with no check counted says nothing of checks', async () => {
+    show(scriptedHttp('builder', () => stats()));
+    await screen.findByTestId('procedure-usage-version-2');
+    expect(screen.queryByTestId('procedure-usage-version-2-checks')).toBeNull();
   });
 
   it('goals not achieved grouped by where they went wrong and the step’s failure category', async () => {

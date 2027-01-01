@@ -23,7 +23,7 @@ function runs(changed, { whole, edit = {} } = {}) {
     return Object.keys(result).filter((job) => result[job].run);
   });
 }
-const ALL = ['quality', 'test-kernel', 'test-web', 'test-packages', 'redaction', 'test', 'web-e2e-part', 'web-e2e'];
+const ALL = ['quality', 'test-kernel', 'test-web', 'test-packages', 'redaction', 'docker-proxy', 'test', 'web-e2e-part', 'web-e2e'];
 
 test('documentation runs nothing: docs/, top-level *.md, any README.md, .github/*.md', () => {
   const docs = ['docs/STATUS.md', 'docs/img/a.png', 'CHANGELOG.md', 'packages/web/README.md', '.github/PULL_REQUEST_TEMPLATE.md'];
@@ -45,7 +45,9 @@ test('a job runs when one of its files changes, and only then', () => {
   assert.deepEqual(runs(['packages/kernel/src/index.ts']), ['quality', 'test-kernel', 'test', 'web-e2e-part', 'web-e2e']);
   assert.deepEqual(runs(['packages/platform-extension/src/index.ts']), ['quality', 'test-packages', 'test']);
   assert.deepEqual(runs(['scripts/loop-health.mjs']), ['quality']);
-  assert.deepEqual(runs(['packages/shared/src/index.ts']), ALL);
+  // The gate's client is held against the rules in its own package, the image against them in docker-proxy.
+  assert.deepEqual(runs(['deploy/docker-proxy-gate/haproxy.cfg.template']), ['quality', 'test-packages', 'docker-proxy', 'test']);
+  assert.deepEqual(runs(['packages/shared/src/index.ts']), ALL.filter((j) => j !== 'docker-proxy'));
   // A file nobody lists still goes through quality.
   assert.deepEqual(runs(['some/new/file.ts']), ['quality']);
 });
@@ -65,8 +67,8 @@ test('a workflow change runs the jobs it changes', () => {
   const swap = (from, to, workflow = 'ci.yml') => ({ [workflow]: (t) => { assert.ok(t.includes(from), from); return t.replace(from, to); } });
   assert.deepEqual(runs(ci, { edit: swap('      - name: Lint\n', '      - name: One more\n        run: node x.mjs\n\n      - name: Lint\n') }), ['quality']);
   assert.deepEqual(runs(ci, { edit: swap('run: pnpm --filter @nexttime/web test', 'run: "true"') }), ['quality', 'test-web', 'test']);
-  assert.deepEqual(runs(ci, { edit: swap('permissions:\n  contents: read\n', 'permissions: {}\n') }), ALL.slice(0, 6));
-  assert.deepEqual(runs(ci, { edit: swap('run: node scripts/ci-plan.mjs ci.yml', 'run: "true"') }), ALL.slice(0, 6));
+  assert.deepEqual(runs(ci, { edit: swap('permissions:\n  contents: read\n', 'permissions: {}\n') }), ALL.slice(0, 7));
+  assert.deepEqual(runs(ci, { edit: swap('run: node scripts/ci-plan.mjs ci.yml', 'run: "true"') }), ALL.slice(0, 7));
   // A summary runs only with its parts: a change to it runs them, or it would pass as skipped.
   assert.deepEqual(runs(ci, { edit: swap('    name: test\n', '    name: test\n    env: {}\n') }), ALL.filter((j) => !['redaction', 'web-e2e-part', 'web-e2e'].includes(j)));
   assert.deepEqual(runs(['.github/workflows/e2e.yml'], { edit: swap('test "$PARTS" = success', 'true', 'e2e.yml') }), ['quality', 'web-e2e-part', 'web-e2e']);
@@ -139,9 +141,9 @@ test('each planned job skips on the plan alone, and checks out only what it list
 
 test('`test` passes only when each part passed, or was skipped by the plan', () => {
   const { run } = parse(text['ci.yml']).jobs.test.steps[0];
-  const sum = (KERNEL, WEB, PACKAGES) => {
+  const sum = (KERNEL, WEB, PACKAGES, PROXY = 'true success') => {
     try {
-      execFileSync('bash', ['-e', '-c', run], { env: { PATH: process.env.PATH, KERNEL, WEB, PACKAGES }, stdio: 'ignore' });
+      execFileSync('bash', ['-e', '-c', run], { env: { PATH: process.env.PATH, KERNEL, WEB, PACKAGES, PROXY }, stdio: 'ignore' });
       return true;
     } catch {
       return false;
@@ -153,6 +155,7 @@ test('`test` passes only when each part passed, or was skipped by the plan', () 
   for (const bad of ['true failure', 'true cancelled', 'true skipped', ' skipped', 'false failure', 'false ']) {
     assert.ok(!sum(bad, 'true success', 'true success'), bad);
     assert.ok(!sum('false skipped', 'false skipped', bad), bad);
+    assert.ok(!sum('false skipped', 'false skipped', 'false skipped', bad), bad);
   }
 });
 

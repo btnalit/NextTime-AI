@@ -60,6 +60,8 @@ export {
   stepActionEffect,
 } from './disposition.js';
 
+export { statementLine } from './statement-line.js';
+
 export {
   type PrecedentFilter,
   findGoalPrecedents,
@@ -457,4 +459,5 @@ export {
 
 // RS4 — `get_goal_stats`, read-time aggregation over the records goals left.
 export { readActionApprovalTimes, readCheckpointTimes } from './decision-times.js';
-export { readGoalOutcomeStats } from './goal-stats.js';
+export { readGoalCost, readGoalCostStats } from './goal-costs.js';
+export { readGoalOutcomeStats, readProcedureCheckStats } from './goal-stats.js';

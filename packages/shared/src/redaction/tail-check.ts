@@ -1,4 +1,4 @@
-import { SECRET_FIELD_MASK, namesASecretField } from '@nexttime/shared';
+import { SECRET_FIELD_MASK, namesASecretField } from '../secret-field-name.js';
 import { namesASecretValue } from './secret-values.js';
 import {
   AFTER_JSON_ESCAPE,
@@ -11,7 +11,7 @@ import {
 } from './separators.js';
 
 /**
- * substrate/redaction/tail-check: the check that a value read after a secret's name closed
+ * redaction/tail-check: the check that a value read after a secret's name closed
  * cleanly — `T` of the redaction boundary design (`docs/redaction-boundary-design-2026-11-27.md`
  * §4.2; class legacy 962). The value rules of secret-values.ts each decide where a value ends,
  * and every way of writing one they did not foresee showed the rest of it. This check decides

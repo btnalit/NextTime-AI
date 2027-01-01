@@ -100,6 +100,8 @@ import {
   FactNotFoundError,
   ForbiddenError,
   GateAddressChangeError,
+  GateDetachmentError,
+  GatekeeperDetachedError,
   GatekeeperLandingRefusedError,
   GatekeeperNotFoundError,
   HandleRevokeError,
@@ -867,6 +869,11 @@ export function mapDispatchError(err: unknown): { code: number; message: string 
             : WS_ERROR_CODES.ILLEGAL_TRANSITION;
     return { code, message: err.message };
   }
+  if (err instanceof GateDetachmentError) {
+    const code =
+      err.status === 400 ? WS_ERROR_CODES.INVALID_PARAMS : WS_ERROR_CODES.ILLEGAL_TRANSITION;
+    return { code, message: err.message };
+  }
   // Legacy 168 — same additions as capability-route.ts's mapCapabilityError.
   if (err instanceof HandleRevokeError) {
     return {
@@ -879,7 +886,8 @@ export function mapDispatchError(err: unknown): { code: number; message: string 
     err instanceof ConnectionSecretInUseError ||
     err instanceof ConnectionSecretExpiredError ||
     err instanceof ConnectorNotSelfServeError ||
-    err instanceof GatekeeperLandingRefusedError
+    err instanceof GatekeeperLandingRefusedError ||
+    err instanceof GatekeeperDetachedError
   ) {
     return { code: WS_ERROR_CODES.ILLEGAL_TRANSITION, message: err.message };
   }

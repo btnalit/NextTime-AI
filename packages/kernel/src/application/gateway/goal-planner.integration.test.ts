@@ -3122,6 +3122,8 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
       expect(JSON.stringify(task.input)).not.toContain(failed.observation_id as string);
       expect(task.input.budget).toMatchObject({ plannerRoundsLeft: BUDGET.maxRevisions - 1 });
+      // RS4-3: what was spent in money is the owner's to read, never the planner's.
+      expect(JSON.stringify(task.input)).not.toMatch(/"[^"]*(usd|price)[^"]*":/i);
 
       const before = await getGoal(goalRunId, requester);
       expect(before.planningRounds).toMatchObject([

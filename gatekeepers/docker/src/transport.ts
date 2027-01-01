@@ -138,7 +138,7 @@ function requireString(
  * `/`), so this refuses nothing that names a container, and nothing it lets through can leave the
  * container's path segment: no `/`, `?`, `#` or `%`, and no leading `.`.
  */
-const CONTAINER_REF = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+export const CONTAINER_REF = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
 /** The `id` param, refused before any call to the daemon unless it can only name a container. A
  *  refusal like R-04's: 403 `operation_refused`, and an `apply` frees its idempotency key. */
