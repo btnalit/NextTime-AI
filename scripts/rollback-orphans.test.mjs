@@ -134,6 +134,19 @@ test('nothing printed when the checkout adds no service', { skip }, () => {
   assert.equal(r.out, '');
 });
 
+test("a service of this host's own override file is not an orphan of any release", { skip }, () => {
+  // legacy 1185: a gate connected on the host lives in docker-compose.override.yml, which compose
+  // merges by itself. A rollback keeps it, so it must not be listed for removal.
+  const dir = repo(OLD, NEW);
+  writeFileSync(
+    path.join(dir, 'docker-compose.override.yml'),
+    'services:\n  gatekeeper-ops-host:\n    image: gate-host\n',
+  );
+  const r = orphans(dir);
+  assert.equal(r.status, 0, r.err);
+  assert.equal(r.out, 'accept-s2-new-fixture attachment-parser');
+});
+
 test('returns 1 when the older release defines no service at all', { skip }, () => {
   // An empty list would otherwise make every service of the checkout an orphan.
   const r = orphans(repo('services: {}\n', NEW));

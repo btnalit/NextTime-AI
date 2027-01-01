@@ -8,7 +8,7 @@ import type { AuditActingThrough } from '@nexttime/shared';
  *
  * One `AsyncLocalStorage`, like substrate/correlation's, read by `writeAudit` (writer.ts) for every
  * row — `AuditRecordInput` has no field for either column, so no handler can choose them. Set in
- * exactly five places:
+ * exactly six places:
  *
  *   - `dispatchCapability` (application/gateway/dispatch.ts), derived from the call's caller and,
  *     for a Handle, from the kind of the session it was issued under, around the whole call: every
@@ -30,15 +30,18 @@ import type { AuditActingThrough } from '@nexttime/shared';
  *     (I-T9). A run by hand (`run_trigger_now`) opens it inside the person's dispatch context: the
  *     call's own row stays the person's, the goal's rows are the Trigger's. The goal's steps are
  *     the advancer's (`system`) and their Workers' (`worker_handle`), as any goal's; the goal
- *     names the Trigger (goal/0022).
+ *     names the Trigger (goal/0022);
+ *   - `auditLoginLock` (application/identity/users.ts, legacy 1248), `system` around the one row it
+ *     writes, inside the sign-in or password route's own `person`: the platform locked the account,
+ *     and nobody is known to have acted.
  *
  * {@link runWithActingContext} closes the context when the call it wraps settles. Work the call
  * left running behind it (a promise nobody awaited, a timer it set) inherits the store but finds it
  * closed, and its rows carry neither column: they were written after the call ended, so nothing
- * says the call's caller did them. Outside all five places (the llm-proxy's administrator reports,
+ * says the call's caller did them. Outside all six places (the llm-proxy's administrator reports,
  * the operator CLI) there is no context and both columns stay `null`.
  *
- * "Only those five places" is held by `acting-context.test.ts`, which fails when any other
+ * "Only those six places" is held by `acting-context.test.ts`, which fails when any other
  * non-test kernel file names {@link runWithActingContext} or {@link runWithStandingActingContext}.
  */
 
@@ -52,7 +55,7 @@ export interface ActingContext {
   readonly fromTrigger?: { readonly triggerId: string; readonly triggerRunId: string };
 }
 
-/** The kernel's own work: background loops, and a drain whoever started it. */
+/** The kernel's own work: background loops, a drain whoever started it, and locking an account. */
 export const SYSTEM_ACTING_CONTEXT: ActingContext = { actingThrough: 'system' };
 
 /** A person by hand: a capability call from their own console or platform session (dispatch), and
