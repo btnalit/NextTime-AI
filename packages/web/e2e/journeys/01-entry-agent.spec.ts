@@ -171,7 +171,7 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
     await expect(enableButton).toBeVisible();
 
     await goToByLabel(page, '能力目录');
-    await page.getByRole('tab', { name: 'Worker', exact: true }).click();
+    await page.getByRole('tab', { name: /^Worker/ }).click();
     await expect(page.getByTestId('catalog-empty')).toBeVisible();
 
     // 今天 · 我的智能体（批次 14a）：零系统时不数系统，列出让它能动手的两步。访问的空态已随控制台
@@ -255,7 +255,7 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
 
     // --- 错（部分覆盖，见本文件顶部说明）: 门已授权、Worker 还未发布 ---------------------------
     await goToByLabel(page, '能力目录');
-    await page.getByRole('tab', { name: 'Worker', exact: true }).click();
+    await page.getByRole('tab', { name: /^Worker/ }).click();
     await expect(page.getByTestId('catalog-empty')).toBeVisible();
     // 「接入一个系统」那一步消失了，今天页改为数系统，只剩"没有已发布 Worker"这一项缺口。
     await goToToday(page);
@@ -272,7 +272,7 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
 
     // 回到 能力目录 · Worker 继续第 3 步——上面为了看今天页离开过一次页面。
     await goToByLabel(page, '能力目录');
-    await page.getByRole('tab', { name: 'Worker', exact: true }).click();
+    await page.getByRole('tab', { name: /^Worker/ }).click();
 
     // --- 3. 能力目录 · Worker: 从模板创建（ops-runner），勾选这个门，保存草稿、发布 -------------
     await page.getByTestId('workers-template-button').click();
@@ -380,7 +380,7 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
     );
 
     await goToByLabel(page, '能力目录');
-    await page.getByRole('tab', { name: 'Worker', exact: true }).click();
+    await page.getByRole('tab', { name: /^Worker/ }).click();
     await expect(
       page.getByTestId('catalog-list').getByText(WORKER_TEMPLATE_NAME, { exact: true }),
     ).toBeVisible();
@@ -388,7 +388,7 @@ test.describe('Journey ①: 让入口 agent 能执行', () => {
     // --- 窄屏 (768px): Worker 的"新建草稿"（空白表单）在窄屏下也能走完 ------------------------
     await page.setViewportSize({ width: 768, height: 900 });
     await goToByLabel(page, '能力目录'); // 顺带走一次 NavDrawer 分支（helpers.ts openNavDrawerIfNarrow）
-    await page.getByRole('tab', { name: 'Worker', exact: true }).click();
+    await page.getByRole('tab', { name: /^Worker/ }).click();
     await page.getByTestId('workers-new-draft').click();
     const narrowDrawer = page.getByTestId('worker-editor-drawer');
     const narrowForm = narrowDrawer.getByTestId('worker-definition-editor');

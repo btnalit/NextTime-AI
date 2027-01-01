@@ -1,5 +1,7 @@
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import type { ListEnvelope } from '../../hooks/useCapability.js';
 import { useFocusWhenKeyLost } from '../../hooks/useFocusWhenLost.js';
+import type { ResourceState } from '../../hooks/useResource.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import {
@@ -98,27 +100,51 @@ export interface CatalogTabProps {
   readonly http: CapabilityCaller;
   readonly itemId: string | undefined;
   readonly onSelectItem: (itemId: string | null, options?: NavigateOptions) => void;
+  /** How many the tab lists, for its label; `undefined` while that is not known. */
+  readonly onCount?: (count: number | undefined) => void;
 }
+
+/** Tells the page what a tab lists once its list is read; a list with pages left unread has no
+ *  number to give. */
+export function useReportCount(
+  onCount: ((count: number | undefined) => void) | undefined,
+  count: number | undefined,
+): void {
+  const report = useRef(onCount);
+  report.current = onCount;
+  useEffect(() => report.current?.(count), [count]);
+}
+
+/** What a tab says it lists: its rows, once every page of them is read. */
+export function listedCount(state: ResourceState<ListEnvelope<unknown>>): number | undefined {
+  return state.status === 'ready' && state.data.nextCursor === undefined
+    ? state.data.items.length
+    : undefined;
+}
+
+/** A Latin word keeps a space before it in Chinese. */
+const spaced = (word: string): string => (/^[A-Za-z]/.test(word) ? ` ${word}` : word);
 
 export function DegradedList({
   status,
   error,
   reload,
-  capabilityLabel,
+  what,
 }: {
   readonly status: 'loading' | 'error';
   readonly error?: unknown;
   readonly reload: () => void;
-  readonly capabilityLabel: string;
+  /** What the list holds, in the words of its tab. */
+  readonly what: string;
 }) {
   const t = useT();
   if (status === 'loading') {
-    return <SkeletonRows count={4} label={`Loading ${capabilityLabel}`} />;
+    return <SkeletonRows count={4} label={t(`正在加载${spaced(what)}`, `Loading ${what}`)} />;
   }
   return (
     <ErrorBanner
       error={error}
-      title={t(`无法加载 ${capabilityLabel}`, `Could not load ${capabilityLabel}`)}
+      title={t(`无法加载${spaced(what)}`, `Could not load ${what}`)}
       onRetry={reload}
       testId="catalog-error"
     />

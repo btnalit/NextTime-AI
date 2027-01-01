@@ -287,7 +287,7 @@ describe('平台变更记录 (S11 AA4b)', () => {
       (screen.getByTestId('platform-change-record-rollback-trigger') as HTMLButtonElement).disabled,
     ).toBe(true);
     expect(screen.getByTestId('platform-change-record-rollback-missing-steps').textContent).toBe(
-      '这份提案有 1 个工作区部分已经应用，要先由各自的所有者在「安装历史」里撤销',
+      '这份提案有 1 个工作区部分已经应用，要先由各自的所有者在「安装记录」里撤销',
     );
   });
 
