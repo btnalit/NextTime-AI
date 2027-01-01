@@ -33,6 +33,7 @@ function crosses(
 }
 
 const SIZES = [
+  [286, 360],
   [374, 420],
   [330, 360],
   [780, 420],
@@ -44,7 +45,9 @@ describe('ringLayout', () => {
       for (let count = 1; count <= 24; count += 1) {
         const ring = ringLayout(count, width, height);
         const lines = ring.points.map((p) => ({ x1: ring.cx, y1: ring.cy, x2: p.x, y2: p.y }));
-        const names = ring.points.map((p) => box(p.label, Math.min(p.label.room, 80)));
+        const names = ring.points.map((p) =>
+          box(p.label, count <= 6 ? p.label.room : Math.min(p.label.room, 80)),
+        );
         if (ring.centreLabel) names.push(box(ring.centreLabel, 45));
         for (const name of names) {
           for (const line of lines) {
@@ -64,8 +67,38 @@ describe('ringLayout', () => {
             .filter((l) => l.anchor === side || l.anchor === 'middle')
             .map((l) => l.y);
           ys.sort((a, b) => a - b);
+          // Above and under their nodes, names at one height stand side by side (the next test).
+          if (count <= 6) continue;
           for (let i = 1; i < ys.length; i += 1) {
             expect((ys[i] ?? 0) - (ys[i - 1] ?? 0), `${count} at ${width}px`).toBeGreaterThan(11.9);
+          }
+        }
+      }
+    }
+  });
+
+  it('has room beside each other for the names above and under a small ring, and for a real name', () => {
+    for (const [width, height] of SIZES) {
+      for (let count = 1; count <= 6; count += 1) {
+        const ring = ringLayout(count, width, height);
+        const names = ring.points.map((p) => box(p.label, p.label.room));
+        // Every name as far from its node as the next one's.
+        for (const p of ring.points) {
+          expect(Math.abs(p.label.y - 4 - p.y), `${count} at ${width}px`).toBeLessThan(24);
+        }
+        for (const [i, a] of names.entries()) {
+          expect(a.right - a.left, `${count} at ${width}px`).toBeGreaterThan(72);
+          for (const [j, b] of names.entries()) {
+            const apart =
+              a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+            expect(i === j || apart, `${count} at ${width}px`).toBe(true);
+            const node = ring.points[j];
+            // Nor does it lie on another neighbour's circle.
+            if (node && i !== j) {
+              const dx = Math.max(a.left - node.x, 0, node.x - a.right);
+              const dy = Math.max(a.top - node.y, 0, node.y - a.bottom);
+              expect(Math.hypot(dx, dy), `${count} at ${width}px`).toBeGreaterThan(NODE_R);
+            }
           }
         }
       }
@@ -77,7 +110,7 @@ describe('ringLayout', () => {
       for (let count = 1; count <= 24; count += 1) {
         const ring = ringLayout(count, width, height);
         for (const [i, p] of ring.points.entries()) {
-          const name = box(p.label, p.label.anchor === 'middle' ? 80 : p.label.room);
+          const name = box(p.label, p.label.room);
           expect(name.left).toBeGreaterThanOrEqual(0);
           expect(name.right).toBeLessThanOrEqual(width);
           expect(name.top).toBeGreaterThanOrEqual(0);

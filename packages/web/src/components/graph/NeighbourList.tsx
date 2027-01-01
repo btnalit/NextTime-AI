@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import type { FactDirection, FactGroup } from '../../lib/graph-view.js';
 import { useT } from '../../lib/i18n.js';
-import { Button } from '../ui/Button.js';
+import { Button } from '../kit/button.js';
 import { FactRow } from './FactRow.js';
 
 export interface NeighbourListProps {
@@ -18,15 +18,9 @@ export interface NeighbourListProps {
   readonly onFactChanged?: () => void;
 }
 
-/** Rows shown per group before "显示全部 Show all" — a Host's `runs_on` group can be hundreds of
+/** Rows shown per group before 「显示全部」 — a Host's `runs_on` group can be hundreds of
  *  Containers; keeping the first page short also bounds the neighbour-name lookups. */
 export const GROUP_PREVIEW_ROWS = 8;
-
-const DIRECTION_GLYPH: Readonly<Record<FactDirection, string>> = {
-  out: '→',
-  in: '←',
-  self: '↺',
-};
 
 const DIRECTION_HEADING: Readonly<
   Record<FactDirection, { readonly zh: string; readonly en: string }>
@@ -38,9 +32,8 @@ const DIRECTION_HEADING: Readonly<
 
 /**
  * components/graph/NeighbourList: the focused Object's Facts grouped by link type × direction
- * (`lib/graph-view.ts` `groupFacts`), each group a titled block of `FactRow`s with a preview
- * cut-off. This list is the required view (plan §5.7); `NeighbourhoodView` is the optional
- * picture of the same data.
+ * (`lib/graph-view.ts` `groupFacts`) in one card, each group cut at `GROUP_PREVIEW_ROWS`. This list
+ * is the required view (plan §5.7); `NeighbourhoodView` is the optional picture of the same data.
  */
 export function NeighbourList({
   groups,
@@ -66,7 +59,7 @@ export function NeighbourList({
     first.focus();
   }, [justExpanded]);
   return (
-    <div className="stack graph-groups" data-testid="graph-neighbour-list">
+    <div className="graph-card graph-groups" data-testid="graph-neighbour-list">
       {groups.map((group) => {
         const showAll = expanded.has(group.key);
         const rows = showAll ? group.facts : group.facts.slice(0, GROUP_PREVIEW_ROWS);
@@ -80,21 +73,15 @@ export function NeighbourList({
             data-link-type={group.linkType}
             data-direction={group.direction}
           >
-            <header className="graph-group-head">
-              <h3 id={`graph-group-${group.key}`} className="graph-group-title">
-                <span className="mono">{group.linkType}</span>
-                <span className="text-3">
-                  {' '}
-                  {DIRECTION_GLYPH[group.direction]}{' '}
-                  {t(DIRECTION_HEADING[group.direction].zh, DIRECTION_HEADING[group.direction].en)}
-                </span>
-              </h3>
-              <span className="tag" aria-label={`${group.facts.length} facts`}>
-                {group.facts.length}
-              </span>
-            </header>
+            {/* Every row says its relation and direction; the group is for a screen reader to step
+                through, and for the cut below. */}
+            <h3 id={`graph-group-${group.key}`} className="visually-hidden">
+              {group.linkType}{' '}
+              {t(DIRECTION_HEADING[group.direction].zh, DIRECTION_HEADING[group.direction].en)}{' '}
+              {t(`${group.facts.length} 条`, `${group.facts.length}`)}
+            </h3>
             <ul
-              className="data-list"
+              className="graph-fact-list"
               aria-label={`${group.linkType} ${group.direction}`}
               ref={(list) => {
                 if (list === null) lists.current.delete(group.key);
@@ -126,11 +113,11 @@ export function NeighbourList({
                   }}
                   data-testid="graph-group-show-all"
                 >
-                  {t('显示全部', 'Show all')} ({group.facts.length})
+                  {t(
+                    `还有 ${hidden} 条 ${group.linkType}，显示全部`,
+                    `${hidden} more ${group.linkType}, show all`,
+                  )}
                 </Button>
-                <span className="text-3">
-                  还有 {hidden} {t('条', 'more')}
-                </span>
               </div>
             ) : null}
           </section>

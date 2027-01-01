@@ -17,6 +17,7 @@ import { LocalizedError } from '../../lib/localized-error.js';
 import { Button } from '../kit/button.js';
 import { Confirm } from '../kit/confirm.js';
 import { ErrorBanner } from '../kit/error-banner.js';
+import { Icon } from '../kit/icon.js';
 import { RefChip } from '../kit/ref-chip.js';
 import { RouteLink } from '../kit/route-link.js';
 import { Select } from '../kit/select.js';
@@ -62,32 +63,40 @@ const RESOLUTION_LABEL: Readonly<Record<Resolution, { readonly zh: string; reado
 export function ConflictsPanel({ http, conflicts, loading, onResolved }: ConflictsPanelProps) {
   const t = useT();
   return (
-    <details className="disclosure graph-conflicts-panel" data-testid="graph-conflicts-panel">
+    <details className="catalog-fold graph-conflicts-panel" data-testid="graph-conflicts-panel">
       <summary>
-        {t('冲突', 'Conflicts')}{' '}
-        <span className="text-3 text-small" data-testid="graph-conflicts-count">
-          ({loading ? '…' : conflicts.length})
+        <Icon name="chevron-right" className="icon-chevron" />
+        {t('整个工作区的冲突', 'Conflicts in the whole workspace')}
+        <span className="text-3" data-testid="graph-conflicts-count">
+          {loading ? '…' : conflicts.length}
         </span>
       </summary>
-      <div className="disclosure-body">
+      <div className="graph-fold-body">
         {conflicts.length === 0 && !loading ? (
           <p className="text-3 text-small" data-testid="graph-conflicts-empty">
             {t('没有未解决的冲突。', 'No open Conflicts.')}
           </p>
         ) : (
-          <ul className="stack-s" data-testid="graph-conflicts-list">
-            {conflicts.map((conflict) => (
-              <ConflictRow
-                key={conflict.id}
-                http={http}
-                conflict={conflict}
-                onResolved={onResolved}
-              />
-            ))}
-          </ul>
+          <ConflictList http={http} conflicts={conflicts} onResolved={onResolved} />
         )}
       </div>
     </details>
+  );
+}
+
+/** Open Conflicts, each to compare and resolve: the workspace's in the panel, the focused Object's
+ *  own on its 「冲突」 tab. */
+export function ConflictList({
+  http,
+  conflicts,
+  onResolved,
+}: Omit<ConflictsPanelProps, 'loading'>) {
+  return (
+    <ul className="stack-s graph-conflict-list" data-testid="graph-conflicts-list">
+      {conflicts.map((conflict) => (
+        <ConflictRow key={conflict.id} http={http} conflict={conflict} onResolved={onResolved} />
+      ))}
+    </ul>
   );
 }
 
@@ -122,7 +131,10 @@ function ConflictRow({
         </div>
         <div className="data-row-meta">
           {conflict.description ? <span>{conflict.description}</span> : null}
-          <span className="meta-sep" title={formatDateTime(conflict.openedAt)}>
+          <span
+            className={conflict.description ? 'meta-sep' : undefined}
+            title={formatDateTime(conflict.openedAt)}
+          >
             {t('发生于', 'Opened')} {formatRelative(conflict.openedAt, t)}
           </span>
         </div>

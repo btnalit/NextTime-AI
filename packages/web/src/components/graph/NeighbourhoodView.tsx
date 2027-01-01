@@ -133,10 +133,10 @@ export function NeighbourhoodView({
         <svg
           className="graph-svg"
           viewBox={`0 0 ${size.width} ${size.height}`}
-          role="img"
+          // biome-ignore lint/a11y/useSemanticElements: an SVG element; `img` would hide the nodes inside it, which are controls.
+          role="group"
           aria-label={t(neighbourLabelZh, neighbourLabelEn)}
         >
-          <title>{t(neighbourLabelZh, neighbourLabelEn)}</title>
           {nodes.map((node) => (
             <line
               key={`edge-${node.id}`}

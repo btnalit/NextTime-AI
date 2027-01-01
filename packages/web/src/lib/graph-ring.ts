@@ -4,7 +4,8 @@
  * is a unit test: a name stands beside its node, on the side no line comes from
  * (docs/console/modules-design-2026-12-24.md 11.6 图谱). Every line runs from the centre to a node,
  * so a neighbour's name goes outward; the centre's own goes right or left of it, into a gap between
- * two lines.
+ * two lines. Up to six neighbours have their names straight above or under them, which leaves the ring
+ * the width of the picture; more would run into each other there, and go to the side.
  */
 export const NODE_R = 11;
 export const CENTRE_R = 16;
@@ -15,8 +16,13 @@ const ROOM_Y = 44;
 /** From one name to the next above it, on the same side of the ring. */
 const LINE = 14;
 const EDGE = 8;
+/** So many neighbours at most have their names above and under them, the ring as wide as this. */
+const FEW = 6;
+const FEW_R = 132;
 /** A name to the right or left of the centre is clear of a line that leaves it at least this steep. */
 const CLEAR = (17 * Math.PI) / 180;
+/** …and steeper than this no node or neighbour's name is level with it either. */
+const WIDE = (35 * Math.PI) / 180;
 
 export interface RingLabel {
   readonly x: number;
@@ -92,10 +98,13 @@ export function ringLayout(count: number, width: number, height: number): RingLa
   const cy = height / 2;
   const angles = count === 0 ? [] : ringAngles(count);
   // Room for a dozen letters beside the ring, unless the nodes would then touch each other.
-  const wanted = Math.min(width / 2 - 100, height / 2 - ROOM_Y);
+  const wanted = Math.min(width / 2 - 106, height / 2 - ROOM_Y);
   const apart = count > 1 ? (NODE_R + 2) / Math.sin(Math.PI / count) : 0;
   const most = Math.min(width / 2 - NODE_R - EDGE, height / 2 - ROOM_Y);
-  const r = Math.max(48, Math.min(most, Math.max(wanted, apart)));
+  const few = count <= FEW;
+  const r = few
+    ? Math.min(FEW_R, width / 2 - 48, height / 2 - ROOM_Y)
+    : Math.max(64, Math.min(most, Math.max(wanted, apart)));
   const points = angles.map((angle): RingPoint => {
     const cos = Math.cos(angle);
     const sin = Math.sin(angle);
@@ -103,7 +112,7 @@ export function ringLayout(count: number, width: number, height: number): RingLa
     const y = cy + sin * r;
     const out = NODE_R + GAP;
     const edge = { x: cx + cos * (r - NODE_R), y: cy + sin * (r - NODE_R) };
-    if (Math.abs(cos) < 0.1) {
+    if (few || Math.abs(cos) < 0.1) {
       // Straight above or under its node, a line further out when its neighbours on the ring have
       // names close by.
       const away = out + (count > 8 ? 12 : 0);
@@ -115,7 +124,11 @@ export function ringLayout(count: number, width: number, height: number): RingLa
           x,
           y: sin < 0 ? y - away : y + away + 9,
           anchor: 'middle',
-          room: Math.min(width - 2 * EDGE, 180),
+          // Two at the same height share the width between them.
+          room: Math.min(
+            2 * (width / 2 - Math.abs(cos) * r - EDGE),
+            Math.abs(cos) < 0.1 ? 180 : 2 * Math.abs(cos) * r - GAP,
+          ),
         },
       };
     }
@@ -138,7 +151,7 @@ export function ringLayout(count: number, width: number, height: number): RingLa
   return {
     cx,
     cy,
-    points: spread(points, cy),
+    points: few ? points : spread(points, cy),
     centreLabel:
       side === 0
         ? null
@@ -146,7 +159,10 @@ export function ringLayout(count: number, width: number, height: number): RingLa
             x: cx + side * (CENTRE_R + GAP),
             y: cy + 4,
             anchor: side === 1 ? 'start' : 'end',
-            room: Math.max(60, r - CENTRE_R - GAP),
+            room:
+              (side === 1 ? right : left) >= WIDE
+                ? width / 2 - CENTRE_R - GAP - EDGE
+                : Math.max(60, r - CENTRE_R - GAP),
           },
   };
 }

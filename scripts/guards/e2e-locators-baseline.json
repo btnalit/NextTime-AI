@@ -138,10 +138,7 @@
     "page.getByTestId('members-service-credential-trigger').click()": 1
   },
   "packages/web/e2e/graph.spec.ts": {
-    "facts.first().getByTestId('graph-fact-provenance').click()": 1,
-    "page.getByTestId('graph-back').click()": 1,
     "page.getByTestId('graph-q').fill('zzz-no-such-object')": 1,
-    "page.getByTestId('graph-search-submit').click()": 1,
     "rows.first().click()": 1
   },
   "packages/web/e2e/integrations.spec.ts": {
