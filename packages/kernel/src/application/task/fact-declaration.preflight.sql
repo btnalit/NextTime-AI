@@ -1,9 +1,9 @@
 -- Legacy 1186 preflight: read-only, counts only, safe to run before the release's images are
--- pulled — feed this file to psql on the platform database (`psql -U nexttime -d nexttime < <this
--- file>`). From that release on, a report's Facts are refused one by one when the capabilities
--- declared for its Worker leave out assert_fact (fact-declaration.ts). These are the places that
--- spelled out a list without it. A definition that is to go on writing Facts needs a new version
--- with assert_fact in its capabilities; a step, a revision of its goal's plan.
+-- pulled — feed this file to psql on the platform database (`psql -U nexttime -d nexttime
+-- -v ON_ERROR_STOP=1 < <this file>`). From that release on, a report's Facts are refused one by one
+-- when the capabilities declared for its Worker leave out assert_fact (fact-declaration.ts). These
+-- are the places that spelled out a list without it. A definition that is to go on writing Facts
+-- needs a new version with assert_fact in its capabilities; a step, a revision of its goal's plan.
 begin transaction read only;
 
 -- 1. Published Worker definitions: how many versions, and for how many of them a report wrote a Fact
