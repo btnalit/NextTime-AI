@@ -28,7 +28,8 @@ const count = z.number().int().nonnegative();
  * 0 when there were none; `unpricedCalls` counts the calls whose model has no configured price, so
  * when it is above 0, `costUsd` is a lower bound. `memoryCalls` and `memoryCostUsd` (E4-1b) say how
  * much of `calls` and `costUsd` was the entry agents' background memory learning
- * (`llm_usage.purpose`), which belongs to no Turn.
+ * (`llm_usage.purpose`), which belongs to no Turn; an unpriced call is missing from
+ * `memoryCostUsd` as it is from `costUsd`.
  */
 export const LlmUsageFiguresWireSchema = z
   .object({

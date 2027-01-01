@@ -11,6 +11,7 @@ import {
   LlmUsageValidationError,
   type RecordUsageOptions,
   recordUsage,
+  sumTodayCostUsdByWorkspace,
   sumTodayTokensByWorkspace,
 } from './service.js';
 
@@ -446,17 +447,22 @@ describe.runIf(DATABASE_URL !== undefined)('recordUsage — integration (real Po
 
     it('counts a memory call toward both daily budgets, as any other call', async () => {
       const ws = await purposeWorkspace('llm-usage-purpose-budget');
-      const result = await withWorkspace(pool, ws.scope, (client) =>
-        recordUsage(
+      const { result, tokens, cost } = await withWorkspace(pool, ws.scope, async (client) => ({
+        result: await recordUsage(
           client,
           [ws.record({ purpose: 'memory', inputTokens: 900, outputTokens: 0, costUsd: 9 })],
           { dailyTokenBudgetTokens: 1000, dailyCostBudgetUsd: 10 },
         ),
-      );
+        // What llm-proxy refuses on (the internal budget route), not only what the warning reads.
+        tokens: await sumTodayTokensByWorkspace(client),
+        cost: await sumTodayCostUsdByWorkspace(client),
+      }));
       expect(result.budgetWarnings).toEqual([
         { budget: 'workspace_daily_tokens', percent: expect.closeTo(90, 5) },
         { budget: 'workspace_daily_cost', percent: expect.closeTo(90, 5) },
       ]);
+      expect(tokens).toEqual([{ workspaceId: ws.id, total: 900 }]);
+      expect(cost).toEqual([{ workspaceId: ws.id, total: 9 }]);
     });
 
     it('the database takes no purpose on a Turn’s call, and none it does not know', async () => {

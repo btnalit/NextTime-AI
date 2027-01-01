@@ -202,7 +202,8 @@ function UsageBody({
   readonly lang: Lang;
 }) {
   const totals = windowTotals(data);
-  // With memory off there is none, and nothing here mentions it.
+  // Nothing here mentions it until there is some. The label is the entry container's own word
+  // (E4 plan §5.3), so memory being off does not by itself rule it out.
   const withMemory = totals.memoryCalls > 0;
   const activeDay = active !== null ? data.days.find((day) => day.date === active) : undefined;
   const top = niceCeiling(Math.max(0, ...data.days.map((day) => metricValue(day, metric))));
@@ -237,8 +238,8 @@ function UsageBody({
       {withMemory ? (
         <p className="text-3 text-small" data-testid={`${testId}-memory-note`}>
           {t(
-            '记忆学习是智能体在后台整理长期记忆时的模型调用：不算在任何一轮对话里，已包含在上面的费用和调用里，也计入日成本上限。',
-            'Memory learning is the model calls agents make in the background to build their long-term memory. They belong to no chat turn; the cost and calls above include them, and so does the daily cost limit.',
+            '记忆学习是入口智能体在后台整理长期记忆时的模型调用：不算在任何一轮对话里，已包含在上面的费用和调用里，也计入日成本上限。',
+            'Memory learning is the model calls entry agents make in the background to build their long-term memory. They belong to no chat turn; the cost and calls above include them, and so does the daily cost limit.',
           )}
         </p>
       ) : null}
