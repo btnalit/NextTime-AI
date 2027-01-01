@@ -393,7 +393,7 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
   ```
 
   没有差异就不用做。有差异，而且里面是按旧写法加的门：按 `add-gatekeeper.md` §4.1 最后一条把那一段搬到叠加文件（`GATE_ID` 不变，还是同一个门实例），核对没有别的改动后把 `docker-compose.yml` 恢复原样，再跑一次上面的命令，门的服务名应当还在。不搬的话，检出新版本会被改过的文件挡住。
-- **应用后**：本机的门在升级的 `up` 里一起换到新版本的 `nexttime-ai-gate-host` 镜像。已有的 ssh 门显示健康、每次读取却报 `command classifies as unclassified` 的，按 `add-gatekeeper.md` §12 补一个策略文件再重启它，不用重新登记或授权。
+- **应用后**：本机的门在升级的 `up` 里一起换到新版本的 `nexttime-ai-gate-host` 镜像。已有的 ssh 门显示健康、每次读取却报 `command classifies as unclassified` 的，按 `add-gatekeeper.md` §12 补策略文件，并在服务块里设 `GATE_SSH_POLICY_FILE`，再跑一次清单的启动命令（只 `restart` 不会读新加的环境变量），不用重新登记或授权。
 - **回滚**：只回退代码。叠加文件不在检出里，上一版的 compose 同样会读它，门留着。
 
 ## 4. Hotfix 流程
