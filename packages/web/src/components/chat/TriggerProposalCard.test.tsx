@@ -284,19 +284,22 @@ describe('TriggerProposalCard (S11 TR3c)', () => {
     expect(screen.getByTestId('trigger-proposal-action').textContent).toBe(
       '按流程「巡检」v2 建一个目标',
     );
-    const given = screen.getByTestId('trigger-proposal-action-parameters').textContent;
-    expect(given).toMatch(/^启动参数：site = east；token = /);
-    expect(given).not.toContain('x-1');
+    const given = screen.getByTestId('trigger-proposal-action-parameters');
+    const [site, token] = within(given).getAllByRole('listitem');
+    expect(site?.textContent).toBe('site = east');
+    expect(token?.textContent).toMatch(/^token = /);
+    expect(given.textContent).not.toContain('x-1');
     expect(screen.queryByTestId('trigger-proposal-action-unseen')).toBeNull();
 
     fireEvent.click(screen.getByTestId('trigger-proposal-card-confirm'));
     const confirm = await screen.findByTestId('trigger-proposal-card-confirm-confirm');
-    const [first, second] = [...within(confirm).getByTestId('confirm-impact').children];
+    const [first, second, third] = [...within(confirm).getByTestId('confirm-impact').children];
     expect(first?.textContent).toBe(
       '每次运行由平台以你的名义执行 1 个动作：svc.restart（步骤 act）；要不要人审批，按轮到它时门上的规则决定',
     );
     expect(first?.getAttribute('data-tone')).toBe('warn');
-    expect(second?.textContent).toMatch(/^每次运行的启动参数：site = east；token = /);
+    expect(second?.textContent).toMatch(/^每次运行的启动参数：site = east$/);
+    expect(third?.textContent).toMatch(/^每次运行的启动参数：token = /);
   });
 
   it('GO19b: long params lose their middle, which is said, and all of it can be read', async () => {
@@ -320,7 +323,7 @@ describe('TriggerProposalCard (S11 TR3c)', () => {
       [line, 'trigger-proposal-action-runs-action-1-whole'],
       [
         screen.getByTestId('trigger-proposal-action-parameters'),
-        'trigger-proposal-action-parameters-whole',
+        'trigger-proposal-action-parameters-0-whole',
       ],
     ] as const) {
       expect(place.textContent).toContain('（太长，中间省了一段）');
@@ -338,6 +341,36 @@ describe('TriggerProposalCard (S11 TR3c)', () => {
     expect(within(confirm).getByTestId('confirm-impact').textContent).toContain(
       '中间省了一段，全文在提议里',
     );
+  });
+
+  it('GO19b: read whole, a masked value stays masked and what a reader cannot see is still shown', async () => {
+    const given = {
+      cfg: { password: 'hunter-2', note: 'a\u202Eb', fill: 'x'.repeat(200) },
+    };
+    const row = actingProcedureRow(2);
+    const http = scriptedHttp(
+      handlers(asCreator, () => proposedTriggerDetail({ action: procedureAction(2, given) }), {
+        list_procedures: () => ({
+          items: [
+            { ...row, steps: [row.steps[0], { ...(row.steps[1] as object), params: given }] },
+          ],
+        }),
+        list_gatekeepers: () => GATE_NAMES,
+      }),
+    );
+    renderCard(http);
+    await screen.findByTestId('trigger-proposal-action-runs-actions');
+    for (const place of [
+      'trigger-proposal-action-runs-action-1',
+      'trigger-proposal-action-parameters-0',
+    ]) {
+      const toggle = screen.getByTestId(`${place}-whole`);
+      fireEvent.click(toggle);
+      const shown = toggle.closest('li')?.textContent;
+      expect(shown).toContain('x'.repeat(200));
+      expect(shown).toMatch(/a\\u\{202E\}b/);
+      expect(shown).not.toContain('hunter-2');
+    }
   });
 
   it('GO19b: a version no longer listed: what it does is not shown, and turning it down is the advice', async () => {
@@ -387,8 +420,23 @@ describe('TriggerProposalCard (S11 TR3c)', () => {
     expect((await screen.findByTestId('trigger-proposal-action-reading')).textContent).toContain(
       '正在读',
     );
+    fireEvent.click(screen.getByTestId('trigger-proposal-card-confirm'));
+    const meanwhile = await screen.findByTestId('trigger-proposal-card-confirm-confirm');
+    expect(within(meanwhile).getByTestId('confirm-impact').children[0]?.textContent).toMatch(
+      /^正在读它每次运行会执行哪些动作/,
+    );
+    fireEvent.click(within(meanwhile).getByTestId('confirm-cancel'));
     release({ items: [actingProcedureRow(2)] });
-    expect(await screen.findByTestId('trigger-proposal-action-runs')).toBeTruthy();
+    const runs = await screen.findByTestId('trigger-proposal-action-runs');
+    // The button is gone; the keyboard is still where the answer came.
+    expect(document.activeElement?.contains(runs)).toBe(true);
+    expect(document.activeElement).not.toBe(document.body);
+    // What the confirm says comes from the same reading.
+    fireEvent.click(screen.getByTestId('trigger-proposal-card-confirm'));
+    const again = await screen.findByTestId('trigger-proposal-card-confirm-confirm');
+    expect(within(again).getByTestId('confirm-impact').children[0]?.textContent).toMatch(
+      /^每次运行由平台以你的名义执行 1 个动作：/,
+    );
   });
 
   it('GO19b: who cannot decide reads it in the name of its creator, without the advice', async () => {

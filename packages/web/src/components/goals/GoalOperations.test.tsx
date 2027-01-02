@@ -563,7 +563,7 @@ describe('goal operations on the goal page (S11 GO6)', () => {
       procedureId: 'proc-1',
       version: 3,
       name: '证书续期',
-      parameters: { site: 'main' },
+      parameters: { site: 'main', note: 'a\u202Eb' },
       confirmCheck: { key: 'looks-right', procedureSteps: [2] },
     };
     const [v1] = base.revisions;
@@ -610,11 +610,17 @@ describe('goal operations on the goal page (S11 GO6)', () => {
     );
     fireEvent.click(await screen.findByTestId('goal-op-confirm'));
     const confirm = await screen.findByTestId('goal-op-confirm-confirm');
+    // Each parameter on a line of its own, with what a reader cannot see shown.
+    const lines = () =>
+      [...within(confirm).getByTestId('confirm-impact').children]
+        .map((line) => line.textContent)
+        .join('\n');
     await waitFor(() =>
-      expect(within(confirm).getByTestId('confirm-impact').textContent).toMatch(
-        /用这些启动参数从流程 证书续期 v3 生成：要续期的站点（site） = main/,
+      expect(lines()).toMatch(
+        /^从流程 证书续期 v3 生成，启动参数如下\n启动参数：要续期的站点（site） = main\n启动参数：note = a\\u\{202E\}b$/m,
       ),
     );
+    expect(screen.getByTestId('goal-plan-parameters').textContent).toMatch(/note = a\\u\{202E\}b/);
     const impact = within(confirm).getByTestId('confirm-impact').textContent;
     expect(impact).toMatch(/要你亲自确认「证书看起来对」（验收检查 looks-right），来自流程第 2 步/);
   });

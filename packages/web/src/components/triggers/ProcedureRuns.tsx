@@ -1,5 +1,5 @@
 import type { ProcedureStep, ProcedureSummaryWire, TriggerActionWire } from '@nexttime/shared';
-import { useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useCapabilityList } from '../../hooks/useCapability.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { actionKindTagText } from '../../lib/format.js';
@@ -12,7 +12,7 @@ import {
   procedureUnheldSteps,
   unheldStepsText,
 } from '../../lib/procedure-template.js';
-import { actionText, startParametersText } from '../../lib/triggers.js';
+import { actionText, startParameterTexts } from '../../lib/triggers.js';
 import { useGatekeeperNames } from '../approvals/useDirectoryNames.js';
 import { Button } from '../kit/button.js';
 import type { ImpactLine } from '../kit/confirm.js';
@@ -146,30 +146,45 @@ export type SeenProcedure =
   | { readonly status: 'unseen' }
   | { readonly status: 'seen'; readonly steps: readonly (ProcedureStep | null)[] };
 
-/** The steps of the Procedure version `action` names; `null` for a task that hands on a sentence. */
-export function useSeenProcedure(
+/** What one page or card shows of the Procedure versions its actions name. */
+export interface SeenProcedures {
+  /** `null` for a task that hands on a sentence. */
+  readonly of: (action: TriggerActionWire) => SeenProcedure | null;
+  readonly reload: () => void;
+}
+
+/** One reading for a whole page or card: what it shows and what its confirm says come from the same
+ *  answer, also after 「重试」. Nothing is read when none of `actions` runs a Procedure. */
+export function useSeenProcedures(
   http: CapabilityCaller,
-  action: TriggerActionWire,
-): SeenProcedure | null {
+  actions: readonly TriggerActionWire[],
+): SeenProcedures {
   const list = useCapabilityList<ProcedureSummaryWire>(
     http,
     'list_procedures',
     {},
-    { enabled: action.kind === 'procedure', autoLoadAll: true },
+    { enabled: actions.some((action) => action.kind === 'procedure'), autoLoadAll: true },
   );
-  if (action.kind !== 'procedure') return null;
-  const retry = () => void list.reload();
-  if (list.state.status === 'error') return { status: 'error', retry };
-  if (list.state.status !== 'ready') return { status: 'loading' };
-  const { items, nextCursor } = list.state.data;
-  const row = items.find((item) => item.id === action.procedureId);
-  const named = [row, row?.inUse].find((item) => item?.version === action.version);
-  if (named !== undefined) return { status: 'seen', steps: parsedProcedureSteps(named.steps) };
-  // It may be on a page still to come.
-  if (row === undefined && nextCursor !== undefined) {
-    return list.loadMoreError ? { status: 'error', retry } : { status: 'loading' };
-  }
-  return { status: 'unseen' };
+  const { state, loadMoreError, loadMore, reload: reloadList } = list;
+  const reload = useCallback(() => {
+    // A page that failed stops the walk; only asking for that page again goes on with it.
+    void (loadMoreError === null ? reloadList() : loadMore());
+  }, [loadMoreError, loadMore, reloadList]);
+  const of = (action: TriggerActionWire): SeenProcedure | null => {
+    if (action.kind !== 'procedure') return null;
+    if (state.status === 'error') return { status: 'error', retry: reload };
+    if (state.status !== 'ready') return { status: 'loading' };
+    const { items, nextCursor } = state.data;
+    const row = items.find((item) => item.id === action.procedureId);
+    const named = [row, row?.inUse].find((item) => item?.version === action.version);
+    if (named !== undefined) return { status: 'seen', steps: parsedProcedureSteps(named.steps) };
+    // It may be on a page still to come.
+    if (row === undefined && nextCursor !== undefined) {
+      return loadMoreError === null ? { status: 'loading' } : { status: 'error', retry: reload };
+    }
+    return { status: 'unseen' };
+  };
+  return { of, reload };
 }
 
 /** What each run of a scheduled task does: the Procedure it runs with what it starts with, and what
@@ -178,6 +193,7 @@ export function useSeenProcedure(
 export function EachRun({
   http,
   action,
+  seen,
   own,
   advice = false,
   onlyStart = false,
@@ -185,6 +201,8 @@ export function EachRun({
 }: {
   readonly http: CapabilityCaller;
   readonly action: TriggerActionWire;
+  /** What its page or card read of it (`useSeenProcedures`). */
+  readonly seen: SeenProcedure | null;
   /** Whether the reader is the person the task runs for. */
   readonly own: boolean;
   /** Said of a proposal still to be decided: what to do when what it does cannot be shown. */
@@ -194,17 +212,24 @@ export function EachRun({
   readonly testId: string;
 }) {
   const t = useT();
-  const seen = useSeenProcedure(http, action);
+  const box = useRef<HTMLSpanElement>(null);
+  const given = startParameterTexts(action, t);
   return (
-    <span className="stack-s">
+    <span className="stack-s" ref={box} tabIndex={-1}>
       <span data-testid={testId}>{actionText(action, t)}</span>
-      {startParametersText(action, t) !== null ? (
-        <span className="text-small wrap-anywhere" data-testid={`${testId}-parameters`}>
-          {t('启动参数：', 'Start parameters: ')}
-          <Foldable
-            text={(whole) => startParametersText(action, t, whole) ?? ''}
-            testId={`${testId}-parameters`}
-          />
+      {given.length > 0 ? (
+        <span className="stack-s text-small" data-testid={`${testId}-parameters`}>
+          {t('启动参数：', 'Start parameters:')}
+          <ul className="stack-s">
+            {given.map((text, index) => (
+              <li key={text} className="wrap-anywhere">
+                <Foldable
+                  text={(whole) => startParameterTexts(action, t, whole)[index] ?? ''}
+                  testId={`${testId}-parameters-${index}`}
+                />
+              </li>
+            ))}
+          </ul>
         </span>
       ) : null}
       {seen === null || action.kind !== 'procedure' || onlyStart ? null : seen.status === 'seen' ? (
@@ -222,7 +247,15 @@ export function EachRun({
             '读不到这个流程，它每次运行会不会执行动作，现在看不到。',
             'This Procedure could not be read, so whether it takes actions in each run cannot be shown now.',
           )}
-          <Button variant="secondary" size="s" onClick={seen.retry}>
+          <Button
+            variant="secondary"
+            size="s"
+            onClick={() => {
+              // The button goes while it is read again: the keyboard stays where the answer comes.
+              box.current?.focus();
+              seen.retry();
+            }}
+          >
             {t('重试', 'Retry')}
           </Button>
         </span>
@@ -251,17 +284,15 @@ export function runsImpact(
   t: Translate,
 ): readonly ImpactLine[] {
   if (seen === null || action.kind !== 'procedure') return [];
-  const parameters = startParametersText(action, t);
-  const cut = parameters !== startParametersText(action, t, true);
-  const given =
-    parameters === null
-      ? []
-      : [
-          t(
-            `每次运行的启动参数：${parameters}${cut ? '（太长，中间省了一段，全文在提议里）' : ''}`,
-            `Each run starts with: ${parameters}${cut ? ' (too long: the middle is left out; the proposal has all of it)' : ''}`,
-          ),
-        ];
+  const whole = startParameterTexts(action, t, true);
+  // One line each, as the proposal lists them.
+  const given = startParameterTexts(action, t).map((text, index) => {
+    const cut = text !== whole[index];
+    return t(
+      `每次运行的启动参数：${text}${cut ? '（太长，中间省了一段，全文在提议里）' : ''}`,
+      `Each run starts with: ${text}${cut ? ' (too long: the middle is left out; the proposal has all of it)' : ''}`,
+    );
+  });
   switch (seen.status) {
     case 'loading':
       return [

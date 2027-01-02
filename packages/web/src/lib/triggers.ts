@@ -410,23 +410,23 @@ export function actionText(action: TriggerActionWire, t: Translate): string {
   );
 }
 
-/** What each run starts its Procedure with, as 「site = east；days = 30」 — as a goal made from a
- *  Procedure says it (`planSourceParameters`), secret-named values masked though the kernel takes no
- *  credential here. Long ones lose their middle, unless it is to be read `whole`. `null` for a
- *  sentence, and when it gives none. */
-export function startParametersText(
+/** What each run starts its Procedure with, a text for each parameter: 「site = east」, as a goal made
+ *  from a Procedure says it (`planSourceParameterText`), secret-named values masked though the
+ *  kernel takes no credential here. A long one loses its middle, unless it is to be read `whole`.
+ *  None for a sentence, and when it gives none. */
+export function startParameterTexts(
   action: TriggerActionWire,
   t: Translate,
   whole = false,
-): string | null {
-  if (action.kind !== 'procedure' || action.parameters === null) return null;
-  const rows = parameterRows(redactSensitive(action.parameters) as Record<string, unknown>);
-  if (rows.length === 0) return null;
-  const text = rows.map((row) => planSourceParameterText(row, t)).join(t('；', '; '));
-  return visibleText(whole ? text : clipMiddle(text, START_PARAMETERS_MAX));
+): readonly string[] {
+  if (action.kind !== 'procedure' || action.parameters === null) return [];
+  return parameterRows(redactSensitive(action.parameters) as Record<string, unknown>).map((row) =>
+    planSourceParameterText(row, t, whole ? undefined : START_PARAMETER_MAX),
+  );
 }
 
-const START_PARAMETERS_MAX = 160;
+/** How long one start parameter may read inline before it is clipped. */
+const START_PARAMETER_MAX = 160;
 
 /** What each run may spend, in a line. */
 export function budgetText(budget: GoalBudget, t: Translate): string {

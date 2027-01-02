@@ -364,9 +364,13 @@ export function GoalOperationsBar({
             ...(source && parameters.length > 0
               ? [
                   t(
-                    `用这些启动参数从流程 ${source.name} v${source.version} 生成：${parameters.map((row) => planSourceParameterText(row, t)).join('，')}`,
-                    `Made from the Procedure ${source.name} v${source.version} with: ${parameters.map((row) => planSourceParameterText(row, t)).join(', ')}`,
+                    `从流程 ${source.name} v${source.version} 生成，启动参数如下`,
+                    `Made from the Procedure ${source.name} v${source.version}, with these start parameters`,
                   ),
+                  ...parameters.map((row) => {
+                    const text = planSourceParameterText(row, t);
+                    return t(`启动参数：${text}`, `Start parameter: ${text}`);
+                  }),
                 ]
               : []),
             ...(source?.confirmCheck && confirmOrigin

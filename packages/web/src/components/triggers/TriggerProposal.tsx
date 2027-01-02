@@ -29,7 +29,7 @@ import { Button } from '../kit/button.js';
 import { Confirm } from '../kit/confirm.js';
 import { KeyValue, type KeyValueItem } from '../kit/key-value.js';
 import { RefChip } from '../kit/ref-chip.js';
-import { EachRun, runsImpact, useSeenProcedure } from './ProcedureRuns.js';
+import { EachRun, type SeenProcedures, runsImpact } from './ProcedureRuns.js';
 import type { TriggerOperationOutcome } from './TriggerOperationsBar.js';
 
 /** How many next times a proposal shows. */
@@ -41,6 +41,8 @@ export interface TriggerProposalSummaryProps {
   readonly proposal: TriggerRevisionWire;
   /** The revision in force it would replace; absent for a new proposal. */
   readonly inForce: TriggerRevisionWire | undefined;
+  /** What the page or card read of the Procedures both run, shared with its confirm. */
+  readonly procedures: SeenProcedures;
   /** Whether the reader is the person it was made for. */
   readonly own: boolean;
   /** Only the rows a change changes, and none for a new proposal (the Trigger's page, whose
@@ -65,6 +67,7 @@ export function TriggerProposalSummary({
   http,
   proposal,
   inForce,
+  procedures,
   own,
   onlyChanges = false,
   testId = 'trigger-proposal-summary',
@@ -108,6 +111,7 @@ export function TriggerProposalSummary({
       <ProposalAction
         http={http}
         revision={revision}
+        procedures={procedures}
         own={own}
         // Of the proposal alone: the revision in force is not the reader's to turn down.
         advice={own && waiting && revision === proposal}
@@ -171,12 +175,14 @@ function sameProcedureVersion(a: TriggerActionWire, b: TriggerActionWire): boole
 function ProposalAction({
   http,
   revision,
+  procedures,
   own,
   advice,
   onlyStart,
 }: {
   readonly http: CapabilityCaller;
   readonly revision: TriggerRevisionWire;
+  readonly procedures: SeenProcedures;
   readonly own: boolean;
   readonly advice: boolean;
   readonly onlyStart: boolean;
@@ -188,6 +194,7 @@ function ProposalAction({
       <EachRun
         http={http}
         action={action}
+        seen={procedures.of(action)}
         own={own}
         advice={advice}
         onlyStart={onlyStart}
@@ -266,6 +273,8 @@ export interface TriggerProposalActionsProps {
   readonly http: CapabilityCaller;
   readonly trigger: TriggerWire;
   readonly proposal: TriggerRevisionWire;
+  /** The reading its summary shows: the confirm says the same. */
+  readonly procedures: SeenProcedures;
   /** The reader's own principal, when known: only the person it was made for decides it. */
   readonly viewerId: string | null;
   readonly onDone: (outcome: TriggerOperationOutcome) => void;
@@ -286,6 +295,7 @@ export function TriggerProposalActions({
   http,
   trigger,
   proposal,
+  procedures,
   viewerId,
   onDone,
   testIdPrefix = 'trigger-proposal',
@@ -297,7 +307,6 @@ export function TriggerProposalActions({
   const triggerId = trigger.id;
   const revision = proposal.revision;
   const isNew = trigger.status === 'proposed';
-  const seen = useSeenProcedure(http, proposal.action);
 
   const decide = useCallback(
     async (call: () => Promise<TriggerWire>, message: string) => {
@@ -351,7 +360,7 @@ export function TriggerProposalActions({
           target={proposal.name}
           impact={[
             // GO19b: first what it does by itself — nobody confirms each run.
-            ...runsImpact(seen, proposal.action, t),
+            ...runsImpact(procedures.of(proposal.action), proposal.action, t),
             isNew
               ? t(
                   '它马上生效：按上面的时间表以你的名义、在每次的预算内运行，结果写回平台为它建的对话',

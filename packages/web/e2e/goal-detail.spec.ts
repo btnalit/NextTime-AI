@@ -1147,7 +1147,10 @@ test.describe('S11 GO6: operations on a goal (stand-in reads and operations)', (
       const confirm = page.getByTestId('goal-op-confirm-confirm');
       await expect(confirm.getByTestId('confirm-impact')).toContainText('3 个步骤');
       await expect(confirm.getByTestId('confirm-impact')).toContainText(
-        '用这些启动参数从流程 证书续期 v3 生成：要续期的站点（site） = main',
+        '从流程 证书续期 v3 生成，启动参数如下',
+      );
+      await expect(confirm.getByTestId('confirm-impact')).toContainText(
+        '启动参数：要续期的站点（site） = main',
       );
       await expect(confirm.getByTestId('confirm-impact')).toContainText(
         '要你亲自确认「证书看起来对」（验收检查 looks-right），来自流程第 2 步',

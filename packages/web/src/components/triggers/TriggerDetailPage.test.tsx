@@ -409,6 +409,161 @@ describe('TriggerDetailPage: a scheduled task whose Procedure takes actions (GO1
     );
   });
 
+  it('a change of the version: both say what each run does, and the advice is for the change alone', async () => {
+    const detail = pendingChangeDetail({ action: procedureAction(2) });
+    const to = (version: number) => ({
+      ...detail,
+      revisions: detail.revisions.map((row) =>
+        row.revision === 2 ? { ...row, action: procedureAction(version) } : row,
+      ),
+    });
+    const page = (version: number, listed: unknown) =>
+      renderPage(
+        scriptedHttp(
+          handlers(asCreator, () => to(version), {
+            list_procedures: () => ({ items: [listed] }),
+            list_gatekeepers: () => GATE_NAMES,
+            preview_trigger_schedule: () => ({
+              nextRunsAt: [],
+              minIntervalMinutes: 15,
+              promptBudget: null,
+            }),
+          }),
+        ),
+      );
+    const latest = actingProcedureRow(3);
+    page(3, { ...latest, inUse: actingProcedureRow(2) });
+    const now = await screen.findByTestId('trigger-proposal-summary-action-now');
+    await waitFor(() =>
+      expect(within(now).getByTestId('trigger-proposal-action-runs').textContent).toContain(
+        'svc.restart',
+      ),
+    );
+
+    // Neither is listed: only the change is the reader's to turn down.
+    cleanup();
+    page(3, actingProcedureRow(4));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('trigger-proposal-action-unseen')).toHaveLength(2),
+    );
+    const inForce = screen.getByTestId('trigger-proposal-summary-action-now');
+    expect(within(inForce).getByTestId('trigger-proposal-action-unseen').textContent).toMatch(
+      /^v2 .*看不到。$/,
+    );
+    expect(screen.getByTestId('trigger-proposal-summary-action').textContent).toContain(
+      '拿不准就拒绝',
+    );
+  });
+
+  it('the confirm names the steps that start whatever a checkpoint is answered', async () => {
+    const row = actingProcedureRow(2);
+    const steps = [
+      row.steps[0],
+      { kind: 'approval', description: '可以重启吗', key: 'ask' },
+      { ...(row.steps[1] as object), dependsOn: ['scan'] },
+    ];
+    renderPage(
+      scriptedHttp(
+        handlers(asCreator, () => proposedTriggerDetail({ action: procedureAction(2) }), {
+          list_procedures: () => ({ items: [{ ...row, steps }] }),
+          list_gatekeepers: () => GATE_NAMES,
+          preview_trigger_schedule: () => ({
+            nextRunsAt: [],
+            minIntervalMinutes: 15,
+            promptBudget: null,
+          }),
+        }),
+      ),
+    );
+    await screen.findByTestId('trigger-action-runs-unheld');
+    fireEvent.click(screen.getByTestId('trigger-proposal-confirm'));
+    const confirm = await screen.findByTestId('trigger-proposal-confirm-confirm');
+    const line = within(confirm).getByTestId('confirm-impact').children[1];
+    expect(line?.textContent).toMatch(/^步骤 act 不等检查点 ask/);
+    expect(line?.getAttribute('data-tone')).toBe('warn');
+  });
+
+  it('not read, then read after 重试: its page and its confirm say the same', async () => {
+    let readable = false;
+    renderPage(
+      scriptedHttp(
+        handlers(asCreator, () => proposedTriggerDetail({ action: procedureAction(2) }), {
+          ...listed(2),
+          list_procedures: () => {
+            if (!readable) throw new HttpError('network', 'boom');
+            return { items: [actingProcedureRow(2)] };
+          },
+          preview_trigger_schedule: () => ({
+            nextRunsAt: [],
+            minIntervalMinutes: 15,
+            promptBudget: null,
+          }),
+        }),
+      ),
+    );
+    const firstImpact = async () => {
+      fireEvent.click(screen.getByTestId('trigger-proposal-confirm'));
+      const confirm = await screen.findByTestId('trigger-proposal-confirm-confirm');
+      const text = within(confirm).getByTestId('confirm-impact').children[0]?.textContent;
+      fireEvent.click(within(confirm).getByTestId('confirm-cancel'));
+      return text;
+    };
+    const unread = await screen.findByTestId('trigger-action-unread');
+    expect(await firstImpact()).toMatch(/^读不到这个流程/);
+    readable = true;
+    fireEvent.click(within(unread).getByRole('button', { name: '重试' }));
+    expect(await screen.findByTestId('trigger-action-runs')).toBeTruthy();
+    expect(await firstImpact()).toMatch(/^每次运行由平台以你的名义执行 1 个动作：/);
+  });
+
+  it('not read: 刷新 reads the Procedure again with the rest of the page', async () => {
+    let readable = false;
+    renderPage(
+      scriptedHttp(
+        handlers(asCreator, () => triggerDetail({ action: procedureAction(2) }), {
+          ...listed(2),
+          list_procedures: () => {
+            if (!readable) throw new HttpError('network', 'boom');
+            return { items: [actingProcedureRow(2)] };
+          },
+        }),
+      ),
+    );
+    await screen.findByTestId('trigger-action-unread');
+    readable = true;
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }));
+    expect(await screen.findByTestId('trigger-action-runs')).toBeTruthy();
+  });
+
+  it('on a later page: being read until it is there, and 重试 asks for a page that failed again', async () => {
+    let readable = false;
+    let fail: (() => void) | undefined;
+    renderPage(
+      scriptedHttp(
+        handlers(asCreator, () => triggerDetail({ action: procedureAction(2) }), {
+          ...listed(2),
+          list_procedures: (params) => {
+            if ((params as { cursor?: string }).cursor === undefined) {
+              return { items: [{ ...actingProcedureRow(1), id: 'another' }], nextCursor: 'p2' };
+            }
+            if (readable) return { items: [actingProcedureRow(2)] };
+            return new Promise((_resolve, reject) => {
+              fail = () => reject(new HttpError('network', 'boom'));
+            });
+          },
+        }),
+      ),
+    );
+    await waitFor(() => expect(fail).toBeDefined());
+    expect(screen.getByTestId('trigger-action-reading').textContent).toContain('正在读');
+    expect(screen.queryByTestId('trigger-action-unseen')).toBeNull();
+    fail?.();
+    const unread = await screen.findByTestId('trigger-action-unread');
+    readable = true;
+    fireEvent.click(within(unread).getByRole('button', { name: '重试' }));
+    expect(await screen.findByTestId('trigger-action-runs')).toBeTruthy();
+  });
+
   it('a change of what it starts with shows both, and what each run does once', async () => {
     const detail = pendingChangeDetail({ action: procedureAction(2, { site: 'east' }) });
     const change = {

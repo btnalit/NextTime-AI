@@ -849,16 +849,22 @@ export function parameterRows(
   });
 }
 
-/** A start parameter as one line of text: 「说明（name） = value」 when it has a description. */
+/** A start parameter as one line of text: 「说明（name） = value」 when it has a description. Each
+ *  stands on its own line. A longer one than `max` loses its middle; what a reader cannot see is
+ *  shown as `\u{XXXX}`. */
 export function planSourceParameterText(
   row: { readonly name: string; readonly value: string; readonly description?: string },
   t: Translate,
+  max = Number.POSITIVE_INFINITY,
 ): string {
-  if (row.description === undefined) return `${row.name} = ${row.value}`;
-  return t(
-    `${row.description}（${row.name}） = ${row.value}`,
-    `${row.description} (${row.name}) = ${row.value}`,
-  );
+  const text =
+    row.description === undefined
+      ? `${row.name} = ${row.value}`
+      : t(
+          `${row.description}（${row.name}） = ${row.value}`,
+          `${row.description} (${row.name}) = ${row.value}`,
+        );
+  return visibleText(clipMiddle(text, max));
 }
 
 /** Legacy 454: where the requester's confirmation check of a plan made from a Procedure came

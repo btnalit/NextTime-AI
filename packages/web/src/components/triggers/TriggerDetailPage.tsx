@@ -36,7 +36,7 @@ import { RefChip } from '../kit/ref-chip.js';
 import { DashboardCard } from '../kit/section.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { StatusChip } from '../kit/status-chip.js';
-import { EachRun } from './ProcedureRuns.js';
+import { EachRun, type SeenProcedures, useSeenProcedures } from './ProcedureRuns.js';
 import { type TriggerOperationOutcome, TriggerOperationsBar } from './TriggerOperationsBar.js';
 import {
   TriggerProposalActions,
@@ -85,10 +85,20 @@ export function TriggerDetailPage({ http, pushes, triggerId }: TriggerDetailPage
     { triggerId, limit: RUNS_PAGE },
     { enabled: can('list_trigger_runs') === true, pushes, reloadOn: ['triggerRun'] },
   );
+  const read = detail.state.status === 'ready' ? detail.state.data : null;
+  const waiting =
+    read !== null && read.pendingRevision !== null
+      ? proposalRevision(read, read.pendingRevision)
+      : undefined;
+  const procedures = useSeenProcedures(
+    http,
+    [read, waiting].flatMap((shown) => (shown ? [shown.action] : [])),
+  );
   const reloadAll = useCallback(() => {
     void detail.reload();
     void runs.reload();
-  }, [detail.reload, runs.reload]);
+    procedures.reload();
+  }, [detail.reload, runs.reload, procedures.reload]);
 
   // What the reader's last operation did, said on the page (the operation re-reads it).
   const [done, setDone] = useState<TriggerOperationOutcome | null>(null);
@@ -210,6 +220,7 @@ export function TriggerDetailPage({ http, pushes, triggerId }: TriggerDetailPage
         <EachRun
           http={http}
           action={trigger.action}
+          seen={procedures.of(trigger.action)}
           own={creator}
           advice={creator && trigger.status === 'proposed'}
           testId="trigger-action"
@@ -389,6 +400,7 @@ export function TriggerDetailPage({ http, pushes, triggerId }: TriggerDetailPage
 
       <WaitingProposal
         trigger={trigger}
+        procedures={procedures}
         viewerId={reader.principalId}
         http={http}
         onDone={onDone}
@@ -498,11 +510,13 @@ function TriggerRuns({
  *  when it lapses — the overview below already holds what it is; for a change, what it changes. */
 function WaitingProposal({
   trigger,
+  procedures,
   viewerId,
   http,
   onDone,
 }: {
   readonly trigger: TriggerDetailWire;
+  readonly procedures: SeenProcedures;
   readonly viewerId: string | null;
   readonly http: CapabilityCaller;
   readonly onDone: (outcome: TriggerOperationOutcome) => void;
@@ -547,6 +561,7 @@ function WaitingProposal({
           http={http}
           proposal={proposal}
           inForce={isNew ? undefined : revisionInForce(trigger)}
+          procedures={procedures}
           own={awaits === 'viewer'}
           onlyChanges
           testId="trigger-proposal-summary"
@@ -555,6 +570,7 @@ function WaitingProposal({
           http={http}
           trigger={trigger}
           proposal={proposal}
+          procedures={procedures}
           viewerId={viewerId}
           onDone={onDone}
         />
