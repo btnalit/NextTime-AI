@@ -392,16 +392,19 @@ interface ResolvedStepTarget {
 
 /** What publishing records of each `operation` step ({@link PinnedOperation}), or `null` when there
  *  is none. A definition too broken to read has no digest and gets no pin: the Procedure is still
- *  followed by hand, and makes no goal. */
+ *  followed by hand, and makes no goal — of another reason than one published before this was
+ *  recorded, so a list without it, not `null`. */
 function pinsOf(targets: readonly ResolvedStepTarget[]): readonly PinnedOperation[] | null {
   const pins: PinnedOperation[] = [];
+  let calls = false;
   for (const { stepIndex, operation } of targets) {
     if (!operation) continue;
+    calls = true;
     const digest = operationRecordDigestOrNull(operation);
     if (digest === null) continue;
     pins.push({ stepIndex, version: operation.version, mode: operation.operation.mode, digest });
   }
-  return pins.length > 0 ? pins : null;
+  return calls ? pins : null;
 }
 
 /** Why a `worker` step naming a WorkerDefinition of `kind` cannot run (legacy 486). */

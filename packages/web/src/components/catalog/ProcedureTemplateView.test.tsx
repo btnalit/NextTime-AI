@@ -93,11 +93,11 @@ describe('ProcedureTemplateView (S11 GO5d-2)', () => {
     expect(within(confirm).getByTestId('procedure-template-confirm').textContent).toMatch(
       /由请求人确认/,
     );
-    // No key of its own: step-<its place>; waits for the Worker step before it.
+    // No key of its own: step-<its place>; waits for the plan step before it.
     expect(within(apply).getByTestId('procedure-template-step-key').textContent).toMatch(
       /^计划里的步骤名 step-3$/,
     );
-    expect(apply.textContent).toContain('等上一个 Worker 步骤 fetch 完成后开始');
+    expect(apply.textContent).toContain('等上一步 fetch 完成后开始');
     expect(within(apply).getByTestId('procedure-template-binding').textContent).toMatch(
       /^输入 hosts 来自步骤 fetch 输出的 hosts$/,
     );

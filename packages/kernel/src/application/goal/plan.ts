@@ -723,7 +723,7 @@ function bindingProblems(
       problems.push(`${where}: takes from step "${binding.from}", which is not in the plan`);
     } else if (!dependsOn.has(binding.from)) {
       problems.push(
-        `${where}: takes from step "${binding.from}", which this step does not depend on — add it to dependsOn`,
+        `${where}: takes from step "${binding.from}", which this step does not depend on — add it to dependsOn, beside every other step this one has to wait for: a step that says dependsOn waits for those alone`,
       );
     } else if (!reported) {
       problems.push(
@@ -1604,7 +1604,11 @@ async function pinnedOperation(
   const published = await getPublishedOperation(client, workspaceId, gatekeeperId, name);
   if (!published) return { problem: `${named} is not a published Operation of its Gatekeeper` };
   const live = operationRecordDigestOrNull(published);
-  if (live === null) return { problem: `the published definition of ${named} is unreadable` };
+  if (live === null) {
+    return {
+      problem: `the published definition of ${named} cannot be read — publish a corrected definition of the Operation`,
+    };
+  }
   if (digest !== undefined && digest !== live) {
     return {
       problem: options.fromProcedure

@@ -63,6 +63,10 @@ function problemsOf(fn: () => unknown): readonly string[] {
   throw new Error('expected a GoalPlanValidationError');
 }
 
+/** How a plan's check refuses a binding from a step that is in the plan but not waited for. */
+const NOT_WAITED =
+  'which this step does not depend on — add it to dependsOn, beside every other step this one has to wait for: a step that says dependsOn waits for those alone';
+
 describe('expandProcedure (S11 GO5d-2)', () => {
   it('makes a plan of the worker steps, one after another, keyed by their place', () => {
     const plan = expandProcedure(
@@ -114,6 +118,40 @@ describe('expandProcedure (S11 GO5d-2)', () => {
     ]);
     expect(plan.steps[0]?.outputSchema).toEqual(HOSTS);
     expect(plan.steps[2]?.bindings).toEqual([{ to: 'target.hosts', from: 'fetch', path: 'hosts' }]);
+    expect(() => parsePlan(plan)).not.toThrow();
+  });
+
+  it('a step that says no dependsOn waits for the step before it, then the earlier ones it takes from (GO19b-4)', () => {
+    const plan = expandProcedure(
+      template(
+        [
+          worker({ key: 'scan', outputSchema: HOSTS }),
+          worker({ key: 'audit', outputSchema: HOSTS }),
+          worker({ key: 'fetch', outputSchema: HOSTS }),
+          worker({
+            key: 'apply',
+            bindings: [
+              { to: 'site', from: '$params', path: 'site' },
+              { to: 'audited', from: 'audit', path: 'hosts' },
+              { to: 'hosts', from: 'scan', path: 'hosts' },
+              { to: 'fetched', from: 'fetch', path: 'hosts' },
+              { to: 'first', from: 'scan', path: 'hosts[0]' },
+            ],
+          }),
+          // What it says stands, whatever it takes from.
+          worker({ key: 'check', dependsOn: ['scan', 'apply'] }),
+        ],
+        SITE,
+      ),
+      { site: 'main' },
+    ) as { steps: Record<string, unknown>[] };
+    expect(plan.steps.map((step) => step.dependsOn)).toEqual([
+      undefined,
+      ['scan'],
+      ['audit'],
+      ['fetch', 'audit', 'scan'],
+      ['scan', 'apply'],
+    ]);
     expect(() => parsePlan(plan)).not.toThrow();
   });
 
@@ -417,14 +455,32 @@ describe('procedureTemplateProblems (S11 GO5d-2)', () => {
     expect(
       procedureTemplateProblems(
         template([
-          worker({ key: 'fetch' }),
+          worker({ key: 'fetch', outputSchema: HOSTS }),
           worker({ dependsOn: ['missing'] }),
-          worker({ bindings: [{ to: 'hosts', from: 'fetch', path: 'hosts' }] }),
+          worker({
+            dependsOn: ['step-2'],
+            bindings: [{ to: 'hosts', from: 'fetch', path: 'hosts' }],
+          }),
         ]),
       ),
     ).toEqual([
       'the plan it makes: step "step-2": depends on "missing", which is not in the plan',
-      'the plan it makes: step "step-3": bindings[0]: takes from step "fetch", which this step does not depend on — add it to dependsOn',
+      `the plan it makes: step "step-3": bindings[0]: takes from step "fetch", ${NOT_WAITED}`,
+    ]);
+  });
+
+  it('refuses a binding from a step that comes later, is missing or is the step itself as it did (GO19b-4)', () => {
+    const takes = (from: string) =>
+      worker({ key: 'apply', bindings: [{ to: 'hosts', from, path: 'hosts' }] });
+    const problems = (from: string) =>
+      procedureTemplateProblems(
+        template([worker(), takes(from), worker({ key: 'later', outputSchema: HOSTS })]),
+      );
+    const where = 'the plan it makes: step "apply": bindings[0]: takes from ';
+    expect(problems('later')).toEqual([`${where}step "later", ${NOT_WAITED}`]);
+    expect(problems('missing')).toEqual([`${where}step "missing", which is not in the plan`]);
+    expect(problems('apply')).toEqual([
+      `${where}this step itself — a binding takes from a step this one depends on`,
     ]);
   });
 

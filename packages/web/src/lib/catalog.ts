@@ -12,6 +12,7 @@ import {
   StepOutputSchemaSchema,
   WORKER_DERIVATION_CAPABILITY_NAMES,
   type WorkerDefinitionKind,
+  procedureDefaultDependsOn,
   workerDefinitionContentSchemaFor,
 } from '@nexttime/shared';
 import { createUidCounter } from './client-uids.js';
@@ -384,7 +385,7 @@ export interface ProcedureStepForm {
   // S11 GO5d-2 / legacy 453: what a `worker` step says of the plan step it becomes.
   /** Its key in the plan; `''`: `step-<n>` ({@link procedurePlanKey}). */
   readonly stepKey: string;
-  /** The steps it waits for; `null`: the `worker` step before it. */
+  /** The steps it waits for; `null`: the `worker` step before it and the earlier ones it takes from. */
   readonly dependsOn: readonly string[] | null;
   /** `''`: the platform's default. */
   readonly maxAttempts: string;
@@ -495,29 +496,31 @@ export function procedureWorkerKeys(
   );
 }
 
-/** The key a `worker` step waits for when it names none: the `worker` step before it. */
-export function procedurePreviousWorkerKey(
+/** The keys the `worker` step at `index` waits for when it names none (`procedureDefaultDependsOn`):
+ *  the `worker` step before it first, then the earlier ones its bindings take from. */
+export function procedureDefaultWaits(
   steps: readonly ProcedureStepForm[],
   index: number,
-): string | null {
-  const before = procedureWorkerKeys(steps).filter((worker) => worker.index < index);
-  return before.at(-1)?.key ?? null;
+): readonly string[] {
+  const step = steps[index];
+  if (step === undefined) return [];
+  return procedureDefaultDependsOn(
+    { key: procedurePlanKey(step, index), bindings: step.bindings },
+    procedureWorkerKeys(steps.slice(0, index)).map((worker) => worker.key),
+  );
 }
 
-/** UX P2-2 on #738: each `worker` step's plan key → the keys it waits for (its own list, else the
- *  `worker` step before it). */
+/** UX P2-2 on #738: each `worker` step's plan key → the keys it waits for (its own list, else
+ *  {@link procedureDefaultWaits}). */
 export function procedureWaits(
   steps: readonly ProcedureStepForm[],
 ): ReadonlyMap<string, readonly string[]> {
-  const waits = new Map<string, readonly string[]>();
-  let previous: string | null = null;
-  for (const [index, step] of steps.entries()) {
-    if (step.kind !== 'worker') continue;
-    const key = procedurePlanKey(step, index);
-    waits.set(key, step.dependsOn ?? (previous !== null ? [previous] : []));
-    previous = key;
-  }
-  return waits;
+  return new Map(
+    procedureWorkerKeys(steps).map(({ index, key }) => [
+      key,
+      steps[index]?.dependsOn ?? procedureDefaultWaits(steps, index),
+    ]),
+  );
 }
 
 /** UX P2-2 on #738: the keys of the `worker` steps that wait for `key`, directly or through

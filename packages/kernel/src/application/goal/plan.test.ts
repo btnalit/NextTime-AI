@@ -1868,7 +1868,7 @@ describe('parsePlan — output schemas and input bindings (S11 GO5d-1)', () => {
         ],
       }),
     ).toEqual([
-      'step "apply": bindings[0]: takes from step "scan", which this step does not depend on — add it to dependsOn',
+      'step "apply": bindings[0]: takes from step "scan", which this step does not depend on — add it to dependsOn, beside every other step this one has to wait for: a step that says dependsOn waits for those alone',
       'step "apply": bindings[1]: step "raw" declares no outputSchema — a binding takes only from a declared output',
     ]);
   });

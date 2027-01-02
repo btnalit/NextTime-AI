@@ -180,6 +180,23 @@ describe('a plan made of operation and approval steps (GO19b-3)', () => {
     });
   });
 
+  it('a step that takes from one before a checkpoint waits for the checkpoint too, unless it says otherwise (GO19b-4)', () => {
+    const bindings = [{ to: 'host', from: 'scan', path: 'hosts[0]' }];
+    const dependsOn = (fields: Record<string, unknown>, act = operation) => {
+      const made = template([
+        worker({ key: 'scan', outputSchema: HOSTS }),
+        approval({ key: 'seen' }),
+        act({ bindings, ...fields }),
+      ]);
+      expect(procedureTemplateProblems(made)).toEqual([]);
+      const plan = expandProcedure(made, undefined) as { steps: { dependsOn?: string[] }[] };
+      return plan.steps[2]?.dependsOn;
+    };
+    expect(dependsOn({})).toEqual(['seen', 'scan']);
+    expect(dependsOn({}, worker)).toEqual(['seen', 'scan']);
+    expect(dependsOn({ dependsOn: ['scan'] })).toEqual(['scan']);
+  });
+
   it('fills params from the parameters, and keeps what comes from an earlier step a binding', () => {
     const made = template(
       [
@@ -253,6 +270,26 @@ describe('an operation step that cannot be one of a plan (GO19b-3)', () => {
     const made = template([worker(), operation()], null, pin);
     expect(problemsOf(() => expandProcedure(made, undefined))).toEqual([problem]);
     expect(procedureMakesGoal(made)).toBe(false);
+  });
+
+  it('published while its definition could not be read: told to correct the Operation, not only the Procedure (GO19b-4)', () => {
+    const made = template([operation(), operation({ operationName: 'cert.reload' })]);
+    const pinnedOperations = made.pinnedOperations?.slice(0, 1) ?? null;
+    expect(problemsOf(() => expandProcedure({ ...made, pinnedOperations }, undefined))).toEqual([
+      'Procedure step 2 calls "cert.reload", and this version of the Procedure records no definition of it, since the published one could not be read — publish a corrected definition of the Operation, then a new version of the Procedure',
+    ]);
+  });
+
+  it.each([
+    ['published before its definition was recorded', null],
+    ['of an Operation that only looks', { mode: 'observe' as const }],
+  ])('%s: its name is shown as every read shows it (GO19b-4)', (_name, pin) => {
+    const operationName = `cert.replace Bearer ${FAKE}`;
+    const made = template([operation({ operationName })], null, pin);
+    const [problem, ...more] = problemsOf(() => expandProcedure(made, undefined));
+    expect(more).toEqual([]);
+    expect(problem).toMatch(/^Procedure step 1 calls "cert\.replace /);
+    expect(problem).not.toContain(FAKE);
   });
 
   it('is still published for following by hand, unless it says something of the plan', () => {

@@ -949,7 +949,10 @@ describe('ProcedureEditor (S6-A A2)', () => {
           steps: [
             worker('scan', { bindings: [{ to: 'n', from: 'recount', path: 'n' }] }),
             worker('recount'),
-            worker('report', { bindings: [{ to: 'n', from: 'scan', path: 'n' }] }),
+            worker('report', {
+              dependsOn: ['recount'],
+              bindings: [{ to: 'n', from: 'scan', path: 'n' }],
+            }),
           ],
         }}
         onProposed={vi.fn()}
@@ -975,7 +978,7 @@ describe('ProcedureEditor (S6-A A2)', () => {
     expect(waits.map((box) => box.disabled)).toEqual([true, true]);
     expect(within(scan).getAllByTestId('procedure-step-depends-loops')).toHaveLength(2);
 
-    // report waits for recount only: taking from scan says so, and one click adds the wait.
+    // report says it waits for recount only: taking from scan says so, and one click adds the wait.
     expect(within(report).getByTestId('procedure-step-binding-issue').textContent).toMatch(
       /^这一步不等步骤 scan 完成.*「什么时候开始」/,
     );
@@ -988,6 +991,57 @@ describe('ProcedureEditor (S6-A A2)', () => {
     ) as HTMLInputElement[];
     expect(reportWaits.map((box) => box.checked)).toEqual([true, true]);
     expect(within(report).queryByTestId('procedure-step-binding-issue')).toBeNull();
+  });
+
+  it('a step that names none waits for the steps it takes from too; choosing starts from those (GO19b-4)', () => {
+    const { caller } = http({});
+    const worker = (key: string, extra: Record<string, unknown> = {}) => ({
+      kind: 'worker',
+      definitionId: 'wd-1',
+      version: 1,
+      key,
+      outputSchema: { type: 'object', properties: { n: { type: 'integer' } } },
+      ...extra,
+    });
+    render(
+      <ProcedureEditor
+        http={caller}
+        copyOf={{
+          id: 'pr-1',
+          version: 1,
+          status: 'published',
+          name: 'Three',
+          description: 'Three steps',
+          steps: [
+            worker('scan'),
+            worker('recount'),
+            worker('report', { bindings: [{ to: 'n', from: 'scan', path: 'n' }] }),
+          ],
+        }}
+        onProposed={vi.fn()}
+        onDone={vi.fn()}
+      />,
+    );
+    const [scan, , report] = screen.getAllByTestId('procedure-step') as [
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+    ];
+    expect(within(report).getByTestId('procedure-step-depends').textContent).toContain(
+      '按顺序：等上一步 recount 和它取值的步骤 scan 完成',
+    );
+    expect(within(report).queryByTestId('procedure-step-binding-issue')).toBeNull();
+    fireEvent.click(within(report).getByTestId('procedure-step-depends-own'));
+    const chosen = within(report).getAllByTestId('procedure-step-depends-on') as HTMLInputElement[];
+    expect(chosen.map((box) => [box.dataset.depKey, box.checked])).toEqual([
+      ['scan', true],
+      ['recount', true],
+    ]);
+    // report waits for scan that way too: scan cannot wait for report.
+    const sources = within(scan).queryAllByTestId('procedure-step-depends-loops');
+    expect(sources).toHaveLength(0);
+    fireEvent.click(within(scan).getByTestId('procedure-step-depends-own'));
+    expect(within(scan).getAllByTestId('procedure-step-depends-loops')).toHaveLength(2);
   });
 
   it('a cycle that came with the Procedure is said where it is (UX P2-2 on #738)', () => {
@@ -1049,7 +1103,10 @@ describe('ProcedureEditor (S6-A A2)', () => {
           steps: [
             worker('scan'),
             worker('recount'),
-            worker('report', { bindings: [{ to: 'n', from: 'scan', path: 'n' }] }),
+            worker('report', {
+              dependsOn: ['recount'],
+              bindings: [{ to: 'n', from: 'scan', path: 'n' }],
+            }),
           ],
           parameters: { type: 'object', properties: { site: { type: 'string' } } },
         }}

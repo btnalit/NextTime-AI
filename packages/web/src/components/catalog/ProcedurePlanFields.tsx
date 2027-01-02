@@ -18,8 +18,8 @@ import {
   type ProcedureStepForm,
   errorsUnder,
   newProcedureBinding,
+  procedureDefaultWaits,
   procedurePlanKey,
-  procedurePreviousWorkerKey,
   procedureWaiters,
   procedureWorkerKeys,
   stepDeliverableFields,
@@ -35,6 +35,7 @@ import { infoTip } from '../../lib/info-tips.js';
 import type { ParamProblem } from '../../lib/operation-params.js';
 import {
   type ProcedurePlanPlace,
+  defaultWaitText,
   procedureBindingIssue,
   procedureWorkersByKey,
 } from '../../lib/procedure-template.js';
@@ -142,7 +143,7 @@ export function WorkerPlanFields({
   const [open, setOpen] = useState(() => saysAnything(step));
   const [keyAtFocus, setKeyAtFocus] = useState<string | null>(null);
   const ownKey = procedurePlanKey(step, index);
-  const previous = procedurePreviousWorkerKey(steps, index);
+  const defaultDeps = procedureDefaultWaits(steps, index);
   const others = procedureWorkerKeys(steps).filter((worker) => worker.index !== index);
   const otherKeys = others.map((worker) => worker.key);
   // A dependency or a binding source no step has (any more) stays listed, so it can be taken out.
@@ -161,7 +162,7 @@ export function WorkerPlanFields({
   // UX P2-2 on #738: the steps that wait for this one (directly or not) — it must not wait for, or
   // take from, any of them. This step among them: it already is in a cycle.
   const waiters = procedureWaiters(steps, ownKey);
-  const ownDeps = step.dependsOn ?? (previous !== null ? [previous] : []);
+  const ownDeps = step.dependsOn ?? defaultDeps;
   const cycleThrough = ownDeps.filter((key) => waiters.has(key));
   // UX P3-5 on #738: a control its own change takes away hands focus on, not to <body>.
   const root = useRef<HTMLDetailsElement>(null);
@@ -275,14 +276,14 @@ export function WorkerPlanFields({
               data-testid="procedure-step-depends-default"
             />
             <span>
-              {previous === null
+              {defaultDeps.length === 0
                 ? t(
                     '按顺序：它是第一个 Worker 步骤，最先开始',
                     'In order: the first Worker step, starting first',
                   )
                 : t(
-                    `按顺序：等上一个 Worker 步骤 ${previous} 完成`,
-                    `In order: once the Worker step before it, ${previous}, is done`,
+                    `按顺序：等${defaultWaitText(defaultDeps, t)}完成`,
+                    `In order: once ${defaultWaitText(defaultDeps, t)} done`,
                   )}
             </span>
           </label>
@@ -291,11 +292,16 @@ export function WorkerPlanFields({
               type="radio"
               name={`${id}-depends`}
               checked={step.dependsOn !== null}
-              onChange={() => onChange({ dependsOn: previous === null ? [] : [previous] })}
+              onChange={() => onChange({ dependsOn: defaultDeps })}
               disabled={busy}
               data-testid="procedure-step-depends-own"
             />
-            <span>{t('自己选要等的步骤', 'Choose the steps it waits for')}</span>
+            <span>
+              {t(
+                '自己选要等的步骤：只等选中的，不再自动等上一步',
+                'Choose the steps it waits for: those alone, no longer the step before it by itself',
+              )}
+            </span>
           </label>
           {step.dependsOn !== null ? (
             <div className="stack-s">

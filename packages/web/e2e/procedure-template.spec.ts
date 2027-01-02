@@ -234,7 +234,7 @@ test.describe('S11 GO5d-2: a Procedure as a goal plan template (stand-in reads)'
         '输入 target.site 来自启动参数的 site',
         '输入 target.hosts 来自步骤 fetch 输出的 hosts',
       ]);
-      await expect(steps.nth(2)).toContainText('等上一个 Worker 步骤 fetch 完成后开始');
+      await expect(steps.nth(2)).toContainText('等上一步 fetch 完成后开始');
       await expect(page.getByTestId('procedure-template-confirm')).toHaveCount(1);
       await expect(page.getByTestId('procedure-template-check')).toContainText('cert-gate');
       await expect(page.getByTestId('procedure-template-parameters')).toContainText('site');
