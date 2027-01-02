@@ -431,6 +431,7 @@ export async function createGoalRun(
   const plan = await validatePlan(client, workspaceId, written, input.requesterId, {
     ...(input.modelCatalog ? { modelCatalog: input.modelCatalog } : {}),
     readOnly,
+    fromProcedure: source !== null,
   });
   const acting = await actingStepKeys(client, workspaceId, plan, { readOnly });
   const hints = planHints(plan, { acts: acting.length > 0 });
@@ -599,9 +600,20 @@ async function readProposalStatus(
   client: PoolClient,
   workspaceId: string,
   goalRunId: string,
-): Promise<{ readonly id: string; readonly status: string; readonly plan: unknown } | null> {
-  const revision = await client.query<{ id: string; status: string; plan: unknown }>(
-    `select id, status, plan from plan_revisions
+): Promise<{
+  readonly id: string;
+  readonly status: string;
+  readonly plan: unknown;
+  readonly fromProcedure: boolean;
+} | null> {
+  const revision = await client.query<{
+    id: string;
+    status: string;
+    plan: unknown;
+    fromProcedure: boolean;
+  }>(
+    `select id, status, plan, source_procedure_id is not null as "fromProcedure"
+       from plan_revisions
       where workspace_id = $1 and goal_run_id = $2 and revision = 1`,
     [workspaceId, goalRunId],
   );
@@ -633,6 +645,7 @@ export async function confirmGoalRun(
   const plan = await validatePlan(client, workspaceId, stored.plan, goal.onBehalfOf, {
     ...(input.modelCatalog ? { modelCatalog: input.modelCatalog } : {}),
     readOnly: goal.readOnly,
+    fromProcedure: stored.fromProcedure,
   });
 
   await client.query(

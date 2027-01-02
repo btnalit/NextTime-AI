@@ -10556,6 +10556,7 @@
                     {
                       "enum": [
                         "plan_refused",
+                        "operation_changed",
                         "internal_error"
                       ],
                       "type": "string"
@@ -13294,6 +13295,7 @@
                     {
                       "enum": [
                         "plan_refused",
+                        "operation_changed",
                         "internal_error"
                       ],
                       "type": "string"
@@ -14868,6 +14870,7 @@
                     {
                       "enum": [
                         "plan_refused",
+                        "operation_changed",
                         "internal_error"
                       ],
                       "type": "string"
@@ -15195,6 +15198,27 @@
       "properties": {
         "id": {
           "type": "string"
+        },
+        "operations": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "operationVersion": {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              "stepIndex": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "stepIndex",
+              "operationVersion"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
         "status": {
           "enum": [
@@ -48660,6 +48684,7 @@
                     {
                       "enum": [
                         "plan_refused",
+                        "operation_changed",
                         "internal_error"
                       ],
                       "type": "string"
@@ -60290,6 +60315,7 @@
                       "failure": {
                         "enum": [
                           "plan_refused",
+                          "operation_changed",
                           "internal_error"
                         ],
                         "type": "string"
@@ -69256,6 +69282,7 @@
                   {
                     "enum": [
                       "plan_refused",
+                      "operation_changed",
                       "internal_error"
                     ],
                     "type": "string"
@@ -69556,6 +69583,7 @@
                           {
                             "enum": [
                               "plan_refused",
+                              "operation_changed",
                               "internal_error"
                             ],
                             "type": "string"
@@ -71808,6 +71836,7 @@
                     {
                       "enum": [
                         "plan_refused",
+                        "operation_changed",
                         "internal_error"
                       ],
                       "type": "string"
@@ -86649,6 +86678,7 @@
                         {
                           "enum": [
                             "plan_refused",
+                            "operation_changed",
                             "internal_error"
                           ],
                           "type": "string"
@@ -87755,6 +87785,27 @@
       "properties": {
         "id": {
           "type": "string"
+        },
+        "operations": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "operationVersion": {
+                "exclusiveMinimum": 0,
+                "type": "integer"
+              },
+              "stepIndex": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "stepIndex",
+              "operationVersion"
+            ],
+            "type": "object"
+          },
+          "type": "array"
         },
         "status": {
           "enum": [
@@ -92036,6 +92087,7 @@
                     {
                       "enum": [
                         "plan_refused",
+                        "operation_changed",
                         "internal_error"
                       ],
                       "type": "string"
@@ -92631,6 +92683,7 @@
                     {
                       "enum": [
                         "plan_refused",
+                        "operation_changed",
                         "internal_error"
                       ],
                       "type": "string"
@@ -97113,6 +97166,7 @@
                     {
                       "enum": [
                         "plan_refused",
+                        "operation_changed",
                         "internal_error"
                       ],
                       "type": "string"
@@ -101090,6 +101144,7 @@
             {
               "enum": [
                 "plan_refused",
+                "operation_changed",
                 "internal_error"
               ],
               "type": "string"
@@ -109096,6 +109151,7 @@
                     {
                       "enum": [
                         "plan_refused",
+                        "operation_changed",
                         "internal_error"
                       ],
                       "type": "string"

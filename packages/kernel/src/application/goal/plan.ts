@@ -263,11 +263,15 @@ export type RunnablePlan = Omit<GoalPlan, 'steps'> & { readonly steps: RunnableP
 
 export class GoalPlanValidationError extends Error {
   readonly problems: readonly string[];
+  /** GO19b-3: the operation steps, by key, refused because their Operation is now published in
+   *  another definition than the one they name (I-G13) — each has its problem above. */
+  readonly changedOperations: readonly string[];
 
-  constructor(problems: readonly string[]) {
+  constructor(problems: readonly string[], changedOperations: readonly string[] = []) {
     super(`goal plan: ${problems.join('; ')}`);
     this.name = 'GoalPlanValidationError';
     this.problems = problems;
+    this.changedOperations = changedOperations;
   }
 }
 
@@ -1411,6 +1415,9 @@ export interface PlanValidationOptions extends PlanReferenceSources {
   readonly readOnly?: boolean;
   /** The plan in force, when this one revises it. */
   readonly base?: GoalPlan;
+  /** GO19b-3: a Procedure made the plan, so its operation steps name the definitions that version was
+   *  published with: what the refusal of a changed one tells to do about it. */
+  readonly fromProcedure?: boolean;
 }
 
 /** {@link parsePlan}, then every approval step's gate must be there, every operation step's Operation
@@ -1440,9 +1447,10 @@ export async function validatePlan(
   requester: string,
   options: PlanValidationOptions = {},
 ): Promise<RunnablePlan> {
-  const { readOnly = false, base, ...sources } = options;
+  const { readOnly = false, base, fromProcedure = false, ...sources } = options;
   const parsed = parsePlan(plan);
   const problems: string[] = [];
+  const changedOperations: string[] = [];
   const steps: RunnablePlanStep[] = [];
   /** Steps whose definition is not there for the requester: nothing else is said of it. */
   const unseen = new Set<string>();
@@ -1476,9 +1484,11 @@ export async function validatePlan(
       const pinned =
         base !== undefined && samePlanEntry(base, parsed, step.key)
           ? { operation: step.operation }
-          : await pinnedOperation(client, workspaceId, step.operation);
-      if ('problem' in pinned) problems.push(`${where}: operation: ${pinned.problem}`);
-      else steps.push({ ...step, operation: pinned.operation });
+          : await pinnedOperation(client, workspaceId, step.operation, { fromProcedure });
+      if ('problem' in pinned) {
+        problems.push(`${where}: operation: ${pinned.problem}`);
+        if (pinned.changed) changedOperations.push(step.key);
+      } else steps.push({ ...step, operation: pinned.operation });
       if (step.reconcile) {
         for (const problem of await observationCheckProblems(
           client,
@@ -1545,7 +1555,7 @@ export async function validatePlan(
       acting.filter((key) => !unseen.has(key)),
     ),
   );
-  if (problems.length > 0) throw new GoalPlanValidationError(problems);
+  if (problems.length > 0) throw new GoalPlanValidationError(problems, changedOperations);
   return { ...parsed, steps };
 }
 
@@ -1573,14 +1583,19 @@ async function stepAcceptanceProblems(
 
 /** GO19b (I-G13): the Operation an operation step calls, with the definition published now — or why it
  *  cannot be one: its gate not enabled, no published Operation of that name, one the platform cut
- *  off or one that only observes, or the entry names a definition that is not the published one. What
+ *  off or one that only observes, or the entry names a definition that is not the published one
+ *  (`changed`: said before what the published one is, which is not what the entry means to call). What
  *  the requester may do on the gate is theirs to lose at any time, and is asked when the step starts
  *  (`raiseGovernedRequest`). */
 async function pinnedOperation(
   client: PoolClient,
   workspaceId: string,
   operation: OperationPlanStep['operation'],
-): Promise<{ readonly operation: OperationPlanStep['operation'] } | { readonly problem: string }> {
+  options: { readonly fromProcedure: boolean },
+): Promise<
+  | { readonly operation: OperationPlanStep['operation'] }
+  | { readonly problem: string; readonly changed?: true }
+> {
   const { gatekeeperId, name, digest } = operation;
   const named = JSON.stringify(name);
   if (!(await getGatekeeper(client, workspaceId, gatekeeperId))) {
@@ -1588,6 +1603,16 @@ async function pinnedOperation(
   }
   const published = await getPublishedOperation(client, workspaceId, gatekeeperId, name);
   if (!published) return { problem: `${named} is not a published Operation of its Gatekeeper` };
+  const live = operationRecordDigestOrNull(published);
+  if (live === null) return { problem: `the published definition of ${named} is unreadable` };
+  if (digest !== undefined && digest !== live) {
+    return {
+      problem: options.fromProcedure
+        ? `${named} is no longer published in the definition this version of the Procedure was published with — publish a new version of the Procedure to call the one published now`
+        : `${named} is not published in the definition the step names (digest) — leave digest out to take the one published now`,
+      changed: true,
+    };
+  }
   const { mode } = published.operation;
   if (mode !== 'execute') {
     return {
@@ -1602,13 +1627,6 @@ async function pinnedOperation(
         cutOff.reason === 'gatekeeper_detached'
           ? `${named}: its Gatekeeper is detached from this workspace`
           : `${named} is disabled by the platform`,
-    };
-  }
-  const live = operationRecordDigestOrNull(published);
-  if (live === null) return { problem: `the published definition of ${named} is unreadable` };
-  if (digest !== undefined && digest !== live) {
-    return {
-      problem: `${named} is not published in the definition the step names (digest) — leave digest out to take the one published now`,
     };
   }
   return { operation: { ...operation, digest: live } };

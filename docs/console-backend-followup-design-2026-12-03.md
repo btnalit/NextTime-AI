@@ -652,7 +652,7 @@ TR1 只合契约：shared 的枚举、wire、14 个能力、两种推送、提�
 | 并发令牌 | `update_trigger` 带读到的 `revision`（生效中的修订号），不另设版本号；已不是生效中的那一版返回 409 `trigger_changed`，带 `details.revision` | 每次改动本来就产生新修订（I-T4），修订号就是版本 |
 | Trigger 状态 | 在 5.6 之外加 `discarded`：提议被拒或过期。和 `deleted` 分开 | 一个从没生效过，一个生效过；列表默认都不显示 |
 | 修订状态 | `proposed`、`confirmed`、`rejected`、`expired`；作者 `person` 或 `entry_agent` | 人直接改的修订建出即 `confirmed` |
-| TriggerRun | `cause`：`schedule`、`catch_up`（I-T7 的补跑）、`manual`。`outcome`：`started`、`skipped`、`failed`。`skipReason`：`paused`、`owner_ineligible`、`target_unpublished`、`overlap`、`daily_cap_unset`、`budget`、`agents_paused`、`missed`。`failure`：`plan_refused`、`internal_error` | 5.8 发起前核对的每一条各有一个跳过原因；`missed` 是错过超过一个周期只记不跑的那种 |
+| TriggerRun | `cause`：`schedule`、`catch_up`（I-T7 的补跑）、`manual`。`outcome`：`started`、`skipped`、`failed`。`skipReason`：`paused`、`owner_ineligible`、`target_unpublished`、`overlap`、`daily_cap_unset`、`budget`、`agents_paused`、`missed`。`failure`：`plan_refused`、`operation_changed`（GO19b-3 加：流程里的操作在流程发布后换了定义）、`internal_error` | 5.8 发起前核对的每一条各有一个跳过原因；`missed` 是错过超过一个周期只记不跑的那种 |
 | 错误码 | 404 `not_found`（看不见的与不存在的一样）、403 `forbidden`、400 `invalid_params`（带 `details.problems`）、400 `credentials_in_text`、409 `illegal_transition`、`trigger_changed`、`active_trigger_limit`、`daily_cost_cap_unset`、`no_read_only_worker`、`triggers_disabled`、`trigger_proposal_pending` | 每个都写进了对应能力的说明 |
 | 审计「经由」 | wire 现在加 `trigger`，不带会话，`actingName` 是 Trigger 的名字；库里的 CHECK（core 0054）在 TR3 写第一行时一起改 | 契约先行，库跟着第一个写它的 PR 改 |
 | 通知种类 | 自动暂停、运行被跳过、运行失败三种放到 TR3 | 要改 linkage 0004 的种类 CHECK，跟写它们的代码一起改 |

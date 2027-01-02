@@ -213,7 +213,8 @@ export async function resolvePromptAction(
  * The Procedure action as a run would start it: the version it names (else the latest published
  * one) expanded with its parameters, the plan that makes held to everything a written plan is —
  * `propose_goal`'s `fromProcedure` checks, with each problem placed under `action`. `readOnly`: its
- * runs only observe, which a plan's checks are judged by (RS2, `validatePlan`).
+ * runs only observe, which a plan's checks are judged by (RS2, `validatePlan`) — and a Procedure
+ * with an operation step cannot be one's (GO19b-3).
  */
 export async function resolveProcedureAction(
   client: PoolClient,
@@ -236,6 +237,7 @@ export async function resolveProcedureAction(
   await validatePlan(client, workspaceId, made.plan, requester, {
     ...(options.modelCatalog ? { modelCatalog: options.modelCatalog } : {}),
     readOnly: options.readOnly,
+    fromProcedure: true,
   });
   return {
     kind: 'procedure',

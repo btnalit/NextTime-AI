@@ -3,15 +3,20 @@ import {
   type GoalFromProcedure,
   type OutputSchema,
   PROCEDURE_PARAMS_SOURCE,
+  type ProcedureApprovalStep,
   type ProcedureBinding,
+  type ProcedureOperationStep,
   type ProcedureStep,
+  type ProcedureWorkerStep,
   type StepBinding,
+  saysPlanFields,
   validateOutput,
 } from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import {
   RedactedTextSubmittedError,
   TextCarriesCredentialsError,
+  quotedName,
   redactedPathsIn,
   shownFreeText,
 } from '../../governance/redaction/index.js';
@@ -20,8 +25,9 @@ import {
   bindingSchemaProblems,
   selectPath,
 } from '../../substrate/epistemic/index.js';
-import { getPublishedProcedure } from '../worker/index.js';
+import { type PinnedOperation, getPublishedProcedure } from '../worker/index.js';
 import { placeAt } from './bindings.js';
+import { procedureStepIsOpen } from './open-procedure-steps.js';
 import {
   GoalPlanValidationError,
   MAX_REFUSAL_PATHS,
@@ -44,7 +50,7 @@ import {
  * What a Procedure makes, step by step (`@nexttime/shared` `procedure.ts`):
  *   - a `worker` step is a plan step: its `key` (else `step-<n>`, n its 1-based place among the
  *     Procedure's steps), its Worker, `input`, `outputSchema`, `maxAttempts`, and `dependsOn` —
- *     else the `worker` step before it, so a Procedure without template fields runs its steps one
+ *     else the plan step before it, so a Procedure without template fields runs its steps one
  *     after another. A binding from another step stays a binding of the plan step; one from
  *     {@link PROCEDURE_PARAMS_SOURCE} is filled in now: its `path` selects a value of the
  *     parameters the goal is proposed with, which is put in the step's input at `to`, so the plan
@@ -54,14 +60,25 @@ import {
  *   - a `verify` step is an acceptance check of the goal: its `check`, which the platform makes, or
  *     — without one — what the requester confirms. A plan has at most one check the requester
  *     confirms, so every such step goes into one (key `verify`), its descriptions numbered;
- *   - an `operation` or `approval` step is not taken into a plan made from a Procedure yet (GO19b-3): a
- *     Procedure with one makes no plan, though a plan written out may hold a checkpoint.
+ *   - an `operation` step (GO19b-3, design §11) is a plan step the platform runs itself: `key` and
+ *     `dependsOn` as a `worker` step's, `bindings` too, which fill its `params`; `reconcile`,
+ *     `acceptance` and `maxAttempts` as they are. The definition it calls is the one this version of
+ *     the Procedure was published with ({@link PinnedOperation}, I-G13), written into the plan step:
+ *     `validatePlan` refuses the plan once another is published, until the Procedure has a new
+ *     version. A version published before pins were recorded has none, and an Operation that only
+ *     looks is no step of a goal: either makes no plan;
+ *   - an `approval` step is a checkpoint: its `description` is the question, `approver` the requester
+ *     unless it names one;
+ *   - which of these kinds are open yet is `open-procedure-steps.ts`'s: a Procedure with a step of
+ *     another kind makes no plan.
  *
  * The parameters are checked against the Procedure's `parameters` schema with the rules a step's
  * output is (`validateOutput`, places under `fromProcedure.parameters`). Publishing a Procedure
  * that says anything of the plan it makes checks that plan without parameters
  * ({@link procedureTemplateProblems}: the `$params` bindings against the schema instead), so a
- * Procedure that could never make a plan is refused when it is published, not when it is used.
+ * Procedure that could never make a plan is refused when it is published, not when it is used. A
+ * step that cannot be one of a plan and says nothing of one does not stop it: the Procedure is still
+ * followed by hand.
  */
 
 /** What a plan is made from: a Procedure version's content. */
@@ -71,10 +88,12 @@ export interface ProcedureTemplate {
   readonly name: string;
   readonly steps: readonly ProcedureStep[];
   readonly parameters: OutputSchema | null;
+  /** The definitions its operation steps were published with; `null`: none are recorded. */
+  readonly pinnedOperations: readonly PinnedOperation[] | null;
 }
 
 /** What of a Procedure decides the plan it makes. */
-type PlanContent = Pick<ProcedureTemplate, 'steps' | 'parameters'>;
+type PlanContent = Pick<ProcedureTemplate, 'steps' | 'parameters' | 'pinnedOperations'>;
 
 /** The key of the one acceptance check the requester confirms for a Procedure's `verify` steps
  *  without a check of their own. */
@@ -100,17 +119,26 @@ interface Built {
   readonly bindingPositions: ReadonlyMap<string, readonly number[]>;
 }
 
-/** One Procedure `worker` step as the plan step it makes — see the module comment. */
-function workerStep(
+/** What a step's bindings make of the value they fill. */
+interface Filled {
+  /** What the step writes, with the value of each binding from the parameters put in. */
+  readonly value: unknown;
+  /** The bindings from other steps: the plan step keeps them. */
+  readonly bindings: readonly StepBinding[];
+}
+
+/** Fills what `step` passes on — a `worker` step's `input`, an `operation` step's `params`, named
+ *  `field` in the problems — from the parameters, and sets its bindings from other steps aside. */
+function fillFromParameters(
   template: PlanContent,
-  step: Extract<ProcedureStep, { kind: 'worker' }>,
+  step: Pick<ProcedureWorkerStep | ProcedureOperationStep, 'bindings'>,
   key: string,
-  previous: string | null,
+  passed: { readonly field: 'input' | 'params'; readonly value: unknown },
   parameters: Parameters,
   problems: string[],
   bindingPositions: Map<string, readonly number[]>,
-): Record<string, unknown> {
-  let input = step.input;
+): Filled {
+  let { value } = passed;
   const fromSteps: StepBinding[] = [];
   const fromParameters: [number, ProcedureBinding][] = [];
   const kept: number[] = [];
@@ -122,17 +150,12 @@ function workerStep(
     }
   }
   bindingPositions.set(key, kept);
-  if (step.acceptance !== undefined) {
-    problems.push(
-      `step "${key}": acceptance: this version makes no plan of a Procedure whose worker step says its own`,
-    );
-  }
-  if (fromParameters.length > 0 && input !== undefined && !isRecord(input)) {
+  if (fromParameters.length > 0 && value !== undefined && !isRecord(value)) {
     problems.push(
       `step "${key}": the input must be an object when the step has bindings — a binding fills a field of it`,
     );
   }
-  const written = isRecord(input) ? input : null;
+  const written = isRecord(value) ? value : null;
   for (const [position, [index, binding]] of fromParameters.entries()) {
     const where = `step "${key}": bindings[${index}]`;
     const before = problems.length;
@@ -168,8 +191,9 @@ function workerStep(
     }
     const at = written ? writtenValueAt(written, binding.to) : null;
     if (at !== null) {
+      const { field } = passed;
       problems.push(
-        `${where}: the input already has a value at "${at}" — take it out of the input, or bind another field`,
+        `${where}: the ${field} already ${field === 'params' ? 'have' : 'has'} a value at "${at}" — take it out of the ${field}, or bind another field`,
       );
     }
     if (parameters.kind === 'lint' || problems.length > before) continue;
@@ -180,25 +204,145 @@ function workerStep(
       );
       continue;
     }
-    input = placeAt(isRecord(input) ? input : {}, binding.to.split('.'), selected.value);
+    value = placeAt(isRecord(value) ? value : {}, binding.to.split('.'), selected.value);
   }
+  return { value, bindings: fromSteps };
+}
+
+/** What a plan step waits for: what the Procedure step says, else the plan step before it. */
+function dependencyOf(
+  step: { readonly dependsOn?: string[] | undefined },
+  previous: string | null,
+): { readonly dependsOn?: string[] } {
   const dependsOn = step.dependsOn ?? (previous !== null ? [previous] : undefined);
+  return dependsOn !== undefined ? { dependsOn } : {};
+}
+
+/** One Procedure `worker` step as the plan step it makes — see the module comment. */
+function workerStep(
+  template: PlanContent,
+  step: ProcedureWorkerStep,
+  key: string,
+  previous: string | null,
+  parameters: Parameters,
+  problems: string[],
+  bindingPositions: Map<string, readonly number[]>,
+): Record<string, unknown> {
+  if (step.acceptance !== undefined) {
+    problems.push(
+      `step "${key}": acceptance: this version makes no plan of a Procedure whose worker step says its own`,
+    );
+  }
+  const { value: input, bindings } = fillFromParameters(
+    template,
+    step,
+    key,
+    { field: 'input', value: step.input },
+    parameters,
+    problems,
+    bindingPositions,
+  );
   return {
     key,
     worker: { definitionId: step.definitionId, version: step.version },
     ...(input !== undefined ? { input } : {}),
-    ...(dependsOn !== undefined ? { dependsOn } : {}),
+    ...dependencyOf(step, previous),
     ...(step.maxAttempts !== undefined ? { maxAttempts: step.maxAttempts } : {}),
     ...(step.outputSchema !== undefined ? { outputSchema: step.outputSchema } : {}),
-    ...(fromSteps.length > 0 ? { bindings: fromSteps } : {}),
+    ...(bindings.length > 0 ? { bindings } : {}),
   };
 }
 
-/** Whether a Procedure step has a place in the plan of a goal made from it — see the module comment. */
-function stepInGoalPlan(
-  step: ProcedureStep,
-): step is Extract<ProcedureStep, { kind: 'worker' | 'verify' }> {
-  return step.kind === 'worker' || step.kind === 'verify';
+/** One Procedure `operation` step as the plan step it makes, calling `pinned` — see the module
+ *  comment. */
+function operationStep(
+  template: PlanContent,
+  step: ProcedureOperationStep,
+  pinned: PinnedOperation,
+  key: string,
+  previous: string | null,
+  parameters: Parameters,
+  problems: string[],
+  bindingPositions: Map<string, readonly number[]>,
+): Record<string, unknown> {
+  const { value: params, bindings } = fillFromParameters(
+    template,
+    step,
+    key,
+    { field: 'params', value: step.params },
+    parameters,
+    problems,
+    bindingPositions,
+  );
+  return {
+    key,
+    kind: 'operation',
+    operation: {
+      gatekeeperId: step.gatekeeperId,
+      name: step.operationName,
+      digest: pinned.digest,
+    },
+    ...(params !== undefined ? { params } : {}),
+    ...dependencyOf(step, previous),
+    ...(step.maxAttempts !== undefined ? { maxAttempts: step.maxAttempts } : {}),
+    ...(bindings.length > 0 ? { bindings } : {}),
+    ...(step.reconcile !== undefined ? { reconcile: step.reconcile } : {}),
+    ...(step.acceptance !== undefined ? { acceptance: step.acceptance } : {}),
+  };
+}
+
+/** One Procedure `approval` step as the checkpoint it makes — see the module comment. */
+function approvalStep(
+  step: ProcedureApprovalStep,
+  key: string,
+  previous: string | null,
+): Record<string, unknown> {
+  return {
+    key,
+    kind: 'approval',
+    prompt: step.description,
+    approver: step.approver ?? { kind: 'requester' },
+    ...dependencyOf(step, previous),
+    ...(step.timeoutSeconds !== undefined ? { timeoutSeconds: step.timeoutSeconds } : {}),
+  };
+}
+
+/** What `step`, the `index`th of `template`, is in a goal's plan: nothing it can be (`refused`:
+ *  why), or itself — an operation step with the definition it calls. */
+type Place =
+  | { readonly refused: string }
+  | {
+      readonly refused?: undefined;
+      readonly pinned?: undefined;
+      readonly step: Exclude<ProcedureStep, ProcedureOperationStep>;
+    }
+  | {
+      readonly refused?: undefined;
+      readonly pinned: PinnedOperation;
+      readonly step: ProcedureOperationStep;
+    };
+
+function placeInPlan(template: PlanContent, step: ProcedureStep, index: number): Place {
+  const n = index + 1;
+  if (!procedureStepIsOpen(step)) {
+    return {
+      refused: `Procedure step ${n} is an ${step.kind} step — the plan a Procedure makes runs Workers and checks their work, so a Procedure with an ${step.kind} step makes no plan`,
+    };
+  }
+  if (step.kind !== 'operation') return { step };
+  const called = `Procedure step ${n} calls ${quotedName(step.operationName)}`;
+  const pinned = template.pinnedOperations?.find((pin) => pin.stepIndex === index);
+  if (!pinned) {
+    return {
+      refused: `${called}, and this version of the Procedure does not record which definition of it — publish a new version of the Procedure`,
+    };
+  }
+  if (pinned.mode !== 'execute') {
+    return {
+      refused: `${called}, which is ${pinned.mode}-class — an operation step acts; what only looks is the check of a verify step, or a worker step's`,
+    };
+  }
+  return { step, pinned };
 }
 
 function buildPlan(template: PlanContent, parameters: Parameters): Built {
@@ -207,27 +351,55 @@ function buildPlan(template: PlanContent, parameters: Parameters): Built {
   const steps: unknown[] = [];
   const acceptance: unknown[] = [];
   const confirms: string[] = [];
+  let works = false;
   let deliverable: GoalDeliverable | null = null;
   let previous: string | null = null;
-  for (const [index, step] of template.steps.entries()) {
+  for (const [index, procedureStep] of template.steps.entries()) {
     const n = index + 1;
-    if (!stepInGoalPlan(step)) {
-      // Publishing keeps such a Procedure: it is still followed by hand (record_procedure_followed).
-      if (parameters.kind === 'values') {
-        problems.push(
-          `Procedure step ${n} is an ${step.kind} step — the plan a Procedure makes runs Workers and checks their work, so a Procedure with an ${step.kind} step makes no plan`,
-        );
+    const place = placeInPlan(template, procedureStep, index);
+    if (place.refused !== undefined) {
+      // Publishing keeps a Procedure with a step that says nothing of a plan: it is still followed
+      // by hand (record_procedure_followed).
+      if (parameters.kind === 'values' || saysPlanFields(procedureStep)) {
+        problems.push(place.refused);
+        // Not besides "no worker step": what is wrong with the one it has is said.
+        if (procedureStepIsOpen(procedureStep)) works = true;
       }
       continue;
     }
+    if (place.pinned !== undefined) {
+      const key = place.step.key ?? `step-${n}`;
+      steps.push(
+        operationStep(
+          template,
+          place.step,
+          place.pinned,
+          key,
+          previous,
+          parameters,
+          problems,
+          bindingPositions,
+        ),
+      );
+      previous = key;
+      works = true;
+      continue;
+    }
+    const { step } = place;
     if (step.kind === 'verify') {
       if (step.check) acceptance.push(step.check);
       else confirms.push(step.description);
       continue;
     }
     const key = step.key ?? `step-${n}`;
+    if (step.kind === 'approval') {
+      steps.push(approvalStep(step, key, previous));
+      previous = key;
+      continue;
+    }
     steps.push(workerStep(template, step, key, previous, parameters, problems, bindingPositions));
     previous = key;
+    works = true;
     if (step.deliverable === undefined) continue;
     if (deliverable !== null) {
       problems.push(
@@ -237,7 +409,7 @@ function buildPlan(template: PlanContent, parameters: Parameters): Built {
     }
     deliverable = { step: key, field: step.deliverable.field };
   }
-  if (steps.length === 0) {
+  if (!works) {
     problems.push("the Procedure has no worker step — a goal's plan runs at least one Worker");
   }
   if (confirms.length > 0) {
@@ -334,7 +506,11 @@ export function procedureTemplateProblems(template: PlanContent): readonly strin
  *  `find_procedures` says of a result (`makesGoal`), so its reader knows before it proposes. A
  *  Procedure followed by hand is published all the same, so publishing does not say it. */
 export function procedureMakesGoal(template: PlanContent): boolean {
-  return template.steps.every(stepInGoalPlan) && procedureTemplateProblems(template).length === 0;
+  return (
+    template.steps.every(
+      (step, index) => placeInPlan(template, step, index).refused === undefined,
+    ) && procedureTemplateProblems(template).length === 0
+  );
 }
 
 /** A plan problem about a step's `bindings[i]` (and the `bindings[j]` it clashes with) with each

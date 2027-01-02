@@ -1975,6 +1975,7 @@
                     "failure": {
                       "enum": [
                         "plan_refused",
+                        "operation_changed",
                         "internal_error"
                       ],
                       "type": "string"
@@ -2441,6 +2442,7 @@
                         {
                           "enum": [
                             "plan_refused",
+                            "operation_changed",
                             "internal_error"
                           ],
                           "type": "string"
@@ -2708,6 +2710,7 @@
                 {
                   "enum": [
                     "plan_refused",
+                    "operation_changed",
                     "internal_error"
                   ],
                   "type": "string"
