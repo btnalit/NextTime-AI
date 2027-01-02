@@ -25,15 +25,21 @@ import {
 import { Button } from '../kit/button.js';
 import { EmptyState } from '../kit/empty-state.js';
 import { ErrorBanner } from '../kit/error-banner.js';
-import { KeyValue, type KeyValueItem } from '../kit/key-value.js';
-import { List, ListRow } from '../kit/list-row.js';
+import type { KeyValueItem } from '../kit/key-value.js';
+import { List } from '../kit/list-row.js';
 import { MasterDetail, nothingToPick } from '../kit/master-detail.js';
 import { RefChip } from '../kit/ref-chip.js';
-import { StatusChip } from '../kit/status-chip.js';
 // `useToast` stays on `components/ui/Toast` — `App.tsx` mounts that provider (not `kit/toast`'s
 // own, separate context), so `kit/toast`'s hook would make this page's publish/deprecate/discard
 // toasts a silent no-op (same reason `ApprovalQueuePage.tsx`/`TasksPage.tsx` keep it).
 import { useToast } from '../ui/Toast.js';
+import {
+  CATALOG_LIST,
+  CatalogDetailHead,
+  CatalogRow,
+  CatalogSection,
+  CatalogWrittenBy,
+} from './CatalogLayout.js';
 import { DraftExpiryNote, type EditorState } from './CatalogShared.js';
 import {
   type CatalogTabProps,
@@ -50,12 +56,14 @@ import {
   catalogSectionTab,
   familyVersionLine,
   isOwnDraftOrUnknown,
+  listedCount,
   listedKey,
   offersReject,
   proposerItem,
   proposerOnlyFor,
   useCatalogTabFocusFallback,
   useCloseRetiredFamily,
+  useReportCount,
 } from './CatalogTabParts.js';
 import { AgentDraftMark, draftOriginItem } from './DraftOrigin.js';
 import { ProcedureEditorHost } from './ProcedureEditorHost.js';
@@ -241,7 +249,7 @@ function ProcedureDetailView({
   readonly onReject: (reason: string) => Promise<void>;
 }) {
   const t = useT();
-  const titleRef = useRef<HTMLElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a new request moves focus.
   useEffect(() => {
     if (!focusTitle) return;
@@ -249,28 +257,64 @@ function ProcedureDetailView({
     onTitleFocused();
   }, [focusTitle]);
   return (
-    <div className="stack" data-testid="procedure-detail" data-procedure-id={row.id}>
-      <header className="stack-s">
-        <div className="row-wrap">
-          <StatusChip machine="publishable" status={row.status} size="s" />
-          <strong ref={titleRef} tabIndex={-1} className="catalog-detail-title wrap-anywhere">
+    <div className="catalog-detail" data-testid="procedure-detail" data-procedure-id={row.id}>
+      <CatalogDetailHead
+        version={row.version}
+        status={row.status}
+        // S11 W1a E2-0: as the Skill detail's — same id, next version; a draft only copies.
+        tools={
+          <>
+            {' '}
+            {canPropose && row.status === 'published' ? (
+              <Button
+                variant="secondary"
+                size="s"
+                onClick={onEditAsNewVersion}
+                data-testid="catalog-edit-as-draft"
+              >
+                {t('编辑（新版本草稿）', 'Edit as new draft version')}
+              </Button>
+            ) : null}
+            {canPropose && row.status !== 'draft' ? (
+              <Button
+                variant="ghost"
+                size="s"
+                onClick={onSaveAsNew}
+                data-testid="catalog-save-as-new"
+              >
+                {t('另存为新的流程', 'Save as a new Procedure')}
+              </Button>
+            ) : null}
+            {canDeprecate && row.status === 'published' ? (
+              <DeprecateConfirm
+                busy={busy}
+                target={row.name}
+                onConfirm={onDeprecate}
+                testId={`procedure-deprecate-confirm-${row.id}`}
+              />
+            ) : null}
+          </>
+        }
+        title={
+          <h2 ref={titleRef} tabIndex={-1} className="catalog-detail-title wrap-anywhere">
             {row.name}
-          </strong>
-          <span className="text-3 text-small">v{row.version}</span>
-          {row.steps ? (
-            <span className="tag">
-              {row.steps.length} {t('步', 'steps')}
-            </span>
-          ) : null}
-        </div>
+          </h2>
+        }
+        line={row.steps ? t(`${row.steps.length} 步`, `${row.steps.length} steps`) : undefined}
+      />
+      {row.status === 'draft' ? (
         <PublishableStepper status={row.status} testId="procedure-detail-stepper" />
-      </header>
+      ) : null}
 
       {versionNote}
 
-      <KeyValue
+      <CatalogSection title={t('做什么', 'What it does')}>
+        <p className="catalog-detail-text">{row.description}</p>
+      </CatalogSection>
+
+      <CatalogWrittenBy
+        status={row.status}
         items={[
-          { key: 'description', label: t('描述', 'Description'), value: row.description },
           ...(row.proposedBy
             ? [proposerItem(http, row.proposedBy, t, 'procedure-detail-proposer')]
             : []),
@@ -278,6 +322,7 @@ function ProcedureDetailView({
             (item): item is KeyValueItem => item !== null,
           ),
         ]}
+        testId="procedure-detail-written"
       />
 
       {/* S11 GO5d-2: the steps as the goal plan made from them reads them; JSON one click away. */}
@@ -314,22 +359,6 @@ function ProcedureDetailView({
         />
       ) : null}
       <div className="row-wrap">
-        {/* S11 W1a E2-0: as the Skill detail's — same id, next version; a draft only copies. */}
-        {canPropose && row.status === 'published' ? (
-          <Button
-            variant="ghost"
-            size="s"
-            onClick={onEditAsNewVersion}
-            data-testid="catalog-edit-as-draft"
-          >
-            {t('编辑（新版本草稿）', 'Edit as new draft version')}
-          </Button>
-        ) : null}
-        {canPropose ? (
-          <Button variant="ghost" size="s" onClick={onSaveAsNew} data-testid="catalog-save-as-new">
-            {t('另存为新的流程', 'Save as a new Procedure')}
-          </Button>
-        ) : null}
         {canPublish && row.status === 'draft' ? (
           <Button
             variant="primary"
@@ -340,15 +369,13 @@ function ProcedureDetailView({
           >
             {t('发布', 'Publish')}
           </Button>
-        ) : canDeprecate && row.status === 'published' ? (
-          <DeprecateConfirm
-            busy={busy}
-            target={row.name}
-            onConfirm={onDeprecate}
-            testId={`procedure-deprecate-confirm-${row.id}`}
-          />
         ) : proposerOnly !== null ? (
           <ProposerOnlyHint action={proposerOnly} />
+        ) : null}
+        {canPropose && row.status === 'draft' ? (
+          <Button variant="ghost" size="s" onClick={onSaveAsNew} data-testid="catalog-save-as-new">
+            {t('另存为新的流程', 'Save as a new Procedure')}
+          </Button>
         ) : null}
         {canDiscard && row.status === 'draft' ? (
           <DiscardDraftConfirm
@@ -373,7 +400,7 @@ function ProcedureDetailView({
   );
 }
 
-export function ProceduresTab({ http, itemId, onSelectItem }: CatalogTabProps) {
+export function ProceduresTab({ http, itemId, onSelectItem, onCount }: CatalogTabProps) {
   const t = useT();
   const permissions = usePermissions();
   const can = useRoleCan(http);
@@ -396,6 +423,7 @@ export function ProceduresTab({ http, itemId, onSelectItem }: CatalogTabProps) {
   } | null>(null);
 
   const rows = procedures.state.status === 'ready' ? procedures.state.data.items : [];
+  useReportCount(onCount, listedCount(procedures.state));
   useCatalogTabFocusFallback(
     procedures.state.status === 'ready'
       ? listedKey(itemId, rows, (row: ProcedureRow) => row.id)
@@ -614,62 +642,60 @@ export function ProceduresTab({ http, itemId, onSelectItem }: CatalogTabProps) {
     </div>
   ) : null;
 
+  const toolbar =
+    procedures.state.status === 'ready' ? (
+      <DraftToolbar
+        canPropose={canPropose}
+        onNewDraft={() => openEditor({ kind: 'new' })}
+        onRefresh={refresh}
+        refreshing={procedures.state.refreshing}
+        testId="procedures-new-draft"
+        nothingYet={rows.length === 0 && itemId === undefined}
+      />
+    ) : null;
+
   const list =
     procedures.state.status !== 'ready' ? (
       <DegradedList
         status={procedures.state.status === 'loading' ? 'loading' : 'error'}
         error={procedures.state.status === 'error' ? procedures.state.error : undefined}
         reload={() => void procedures.reload()}
-        capabilityLabel="list_procedures"
+        what={t('流程', 'Procedures')}
       />
     ) : (
       <div className="stack-s">
-        <DraftToolbar
-          canPropose={canPropose}
-          onNewDraft={() => openEditor({ kind: 'new' })}
-          onRefresh={refresh}
-          refreshing={procedures.state.refreshing}
-          testId="procedures-new-draft"
-          nothingYet={rows.length === 0 && itemId === undefined}
-        />
         <DraftExpiryNote testId="procedures-draft-expiry-note" />
         {rows.length === 0 ? (
           <EmptyState
             title={t('还没有流程', 'No Procedures yet')}
             body={t(
               '用「新建草稿」写第一条有序步骤，或让 Worker 从成功的任务里蒸馏。',
-              'Write the first one with New draft, or let a Worker distil one from a successful Task.',
+              'Write the first one with New draft, or let a Worker distil one from a successful task.',
             )}
             testId="catalog-empty"
           />
         ) : (
-          <List ariaLabel="Procedures" testId="catalog-list">
+          <List ariaLabel="Procedures" testId="catalog-list" className={CATALOG_LIST}>
             {rows.map((row) => (
-              <ListRow
+              <CatalogRow
                 key={row.id}
                 testId="catalog-row"
                 selected={row.id === itemId}
                 onSelect={() => selectRow(row.id)}
-              >
-                <span
-                  className="row"
-                  style={{ justifyContent: 'space-between', alignItems: 'flex-start', minWidth: 0 }}
-                >
-                  <span className="row-wrap grow">
-                    <span className="wrap-anywhere">{row.name}</span>
-                    {row.steps ? (
-                      <span className="tag">
-                        {row.steps.length} {t('步', 'steps')}
-                      </span>
-                    ) : null}
-                    <AgentDraftMark origin={row.origin} status={row.status} />
+                name={row.name}
+                status={row.status}
+                mark={<AgentDraftMark origin={row.origin} status={row.status} />}
+                line={
+                  <span>
+                    {familyVersionLine(row, t)}
+                    {row.steps
+                      ? t(` · ${row.steps.length} 步`, ` · ${row.steps.length} steps`)
+                      : null}
+                    {' · '}
+                    {row.description}
                   </span>
-                  <StatusChip machine="publishable" status={row.status} size="s" />
-                </span>
-                <span className="truncate text-3">
-                  {familyVersionLine(row, t)} · {row.description}
-                </span>
-              </ListRow>
+                }
+              />
             ))}
           </List>
         )}
@@ -790,6 +816,7 @@ export function ProceduresTab({ http, itemId, onSelectItem }: CatalogTabProps) {
 
   return (
     <MasterDetail
+      filters={toolbar}
       list={list}
       autoSelect={{ firstId: rows[0]?.id, selectedId: itemId, select: onSelectItem }}
       detail={

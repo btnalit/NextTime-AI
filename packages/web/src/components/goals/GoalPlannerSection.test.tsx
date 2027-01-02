@@ -1085,7 +1085,7 @@ describe('the planner card after the UX review of #866', () => {
       ).toEqual([
         '改了目标的验收',
         '新增或改动的步骤能执行动作，或能让别的 Worker 替它做事（步骤 fetch-other；执行类能力：发起动作请求）',
-        '新增或改动的步骤用到了原来这一步没有的 gate，哪怕只是读取（步骤 fetch-other；gate：cert-gate）',
+        '新增或改动的步骤用到了原来这一步没有的门，哪怕只是读取（步骤 fetch-other；门：cert-gate）',
       ]),
     );
     const diff = await screen.findByTestId('goal-planner-acceptance-diff');
@@ -1448,6 +1448,48 @@ describe('what a proposal changes in each step, and what admission says of it (S
     );
     expect(admission('apply').dataset.verdict).toBe('refused');
     expect(admission('apply').textContent).toBe('准入：现在不会开始（理由：模型不允许）');
+  });
+
+  it('a proposed step that writes no facts says so, its Worker’s list as its own (legacy 1186)', async () => {
+    const detail = proposedDetail();
+    renderPage(
+      scriptedHttp(
+        handlers(detail, workspace('p-alice', 'member'), {
+          // One that sets nothing (`fetch-other`), one that sets its model (`apply`).
+          get_goal_revision: () => ({
+            ...revised(detail),
+            plan: {
+              ...revised(detail).plan,
+              steps: revised(detail).plan.steps.map((step) =>
+                step.key === 'fetch-other'
+                  ? { key: step.key, worker: { definitionId: OTHER_WORKER, version: 1 } }
+                  : step,
+              ),
+            },
+          }),
+          get_worker_definition: (params) => ({
+            ...(params as object),
+            kind: 'worker',
+            status: 'published',
+            definition: { capabilities: ['get_object'] },
+          }),
+        }),
+      ),
+    );
+    const proposal = await screen.findByTestId('goal-planner-proposal');
+    await waitFor(() =>
+      expect(
+        within(proposal)
+          .getAllByTestId('goal-planner-step')
+          .map((row) => [
+            row.dataset.stepKey,
+            within(row).queryByTestId('goal-step-facts')?.textContent,
+          ]),
+      ).toEqual([
+        ['fetch-other', expect.stringMatching(/^这一步不写事实：/)],
+        ['apply', expect.stringMatching(/^这一步不写事实：/)],
+      ]),
+    );
   });
 
   it('a proposal the read did not check says no verdict', async () => {

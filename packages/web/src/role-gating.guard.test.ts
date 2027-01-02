@@ -817,7 +817,8 @@ const AUDIT_PICKER_IMPORTERS: Readonly<Record<string, string>> = {
   'components/audit/AuditAdvanced.tsx': 'the audit route',
   'components/audit/AuditFilters.tsx': 'the audit route',
   'components/audit/ProvenanceToolsSection.tsx': 'the audit route',
-  'components/platform/PlatformAuditPage.tsx': 'only the static platformAuditActionSuggestions()',
+  'components/platform/audit/PlatformAuditFilters.tsx':
+    'only the static platformAuditActionSuggestions()',
   'lib/audit-id-picker.tsx': 'the picker component: types and optionMatches, no loader',
 };
 
@@ -845,6 +846,10 @@ const WRITE_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
   'components/PrincipalDetail.tsx': {
     names: ['disable_principal', 'rotate_api_key'],
     why: 'MembersPage hands it canManage; the page needs list_principals',
+  },
+  'components/members/AddMemberBack.tsx': {
+    names: ['add_member'],
+    why: 'C-010: PrincipalDetail shows it on a removed person, behind canManage (create_principal)',
   },
   'components/members/RolePicker.tsx': {
     names: ['set_principal_role'],
@@ -934,6 +939,10 @@ const WRITE_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
     names: ['publish_manifest', 'rotate_connection_secret'],
     why: 'SystemsPage hands it canPublish / canManage',
   },
+  'components/systems/DisconnectSystem.tsx': {
+    names: ['detach_gatekeeper', 'reattach_gatekeeper'],
+    why: "C-011: SystemsPage hands SystemAccessDetail can('detach_gatekeeper') / can('reattach_gatekeeper'), which render 「断开…」 and 「重新接回…」",
+  },
   'components/systems/GateAddressChangeSheet.tsx': {
     names: [
       'mint_connection_secret',
@@ -971,6 +980,10 @@ const WRITE_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
 /** Files that read something some role may not, without a `can('<name>')` of their own: each is
  *  only reached by the roles that may read it — where is the reason. Only ever shrinks. */
 const READ_GATED_AT_ENTRY: Readonly<Record<string, AllowedNames>> = {
+  'components/systems/DisconnectSystem.tsx': {
+    names: ['preview_gatekeeper_detach'],
+    why: 'C-011: read in the sheet DisconnectSystemSection opens, behind canDisconnect (same role)',
+  },
   'components/systems/GateAddressChangeSheet.tsx': {
     names: ['preview_gate_address_change'],
     why: 'legacy 701: run from the move-address sheet, which SystemAccessDetail opens on its address tab, behind canManage',
@@ -1039,6 +1052,7 @@ const ROUTE_LINK_ALLOWED: Readonly<Record<string, string>> = {
   'lib/nav.ts': "the sidebar's items; Sidebar filters them with roleMayOpen",
   'lib/graph-route.ts': 'builds auditHrefForNode; its callers render it through the table',
   'lib/platform-workspaces.ts': 'builds the residue href for the platform pages',
+  'lib/platform-audit.ts': "builds 平台审计's filtered links for that page",
   'components/platform/PlatformOverviewPage.tsx':
     'a platform page (requireAdmin): every platform route is open to its reader',
   'components/platform/PlatformModelsPage.tsx': 'a platform page, as above',
@@ -1063,6 +1077,8 @@ const ROUTE_LINK_ALLOWED: Readonly<Record<string, string>> = {
   'components/AuditPage.tsx':
     'its own filters and drawers in its own URL, on the route its reader already opened (batch 9d)',
   'components/audit/ExplainResultView.tsx': 'an in-page re-explain on the audit route, as above',
+  'components/systems/DisconnectSystem.tsx':
+    'C-011: the items of the impact lists; ImpactGroup renders each href as a `RouteLink`',
   'components/audit/SavedAuditFilters.tsx': 'the audit page as filtered now, on that page',
   'lib/saved-audit-filters.ts': 'the audit page’s own filters, kept as its address',
   'session/useSessionMachine.ts':

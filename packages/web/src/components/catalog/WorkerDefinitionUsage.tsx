@@ -40,7 +40,7 @@ import {
  *     or with one goal step's adjustments, named by the fields they set and a number (`specRef`:
  *     the same number is the same adjustments, whichever goal they came from; a number that is no
  *     fingerprint is the page's own, for adjustments that ran only in goals the reader cannot
- *     see) — with a note that the two cut the same Tasks, so they are not added;
+ *     see) — with a note that the two cut the same tasks, so they are not added;
  *   - failed Tasks grouped by version × combination × failure category × what refused them.
  */
 export function WorkerDefinitionUsageSection({
@@ -102,8 +102,8 @@ function UsageBody({
     return (
       <span className="text-3" data-testid="worker-usage-empty">
         {t(
-          '这个 Worker 的任何版本都还没有接过 Task（评测和规划的 Task 不算）。',
-          'No version of this Worker has taken a Task yet (evaluation and planning Tasks are not counted).',
+          '这个 Worker 的任何版本都还没有接过任务（评测和规划的任务不算）。',
+          'No version of this Worker has taken a task yet (evaluation and planning tasks are not counted).',
         )}
       </span>
     );
@@ -112,8 +112,8 @@ function UsageBody({
     <div className="stack">
       <span className="text-3 text-small" data-testid="worker-usage-attribution">
         {t(
-          '统计整个工作区的 Task，评测和规划的不算。达成率是联合归因：记的是 Task 所在的对话轮、目标步骤或目标被判达成，不是这个 Worker 让它达成；只算请求人确认和平台验收检查。',
-          'Counted over the workspace’s Tasks, evaluation and planning ones aside. Attainment is joint: it records that the conversation turn, goal step or goal a Task ran in was judged achieved, not that this Worker achieved it; only the requester’s word and the platform’s checks count.',
+          '统计整个工作区的任务，评测和规划的不算。达成率是联合归因：记的是任务所在的对话轮、目标步骤或目标被判达成，不是这个 Worker 让它达成；只算请求人确认和平台验收检查，不到 10 个结果时只写个数。',
+          'Counted over the workspace’s tasks, evaluation and planning ones aside. Attainment is joint: it records that the conversation turn, goal step or goal a task ran in was judged achieved, not that this Worker achieved it; only the requester’s word and the platform’s checks count, and below 10 outcomes it is given in counts only.',
         )}
       </span>
       {used.map((version) => (
@@ -127,8 +127,8 @@ function UsageBody({
       {unused.length > 0 ? (
         <span className="text-3 text-small" data-testid="worker-usage-unused">
           {t(
-            `${versionList(unused, t)} 还没有接过 Task。`,
-            `${versionList(unused, t)}: no Task yet.`,
+            `${versionList(unused, t)} 还没有接过任务。`,
+            `${versionList(unused, t)}: no task yet.`,
           )}
         </span>
       ) : null}
@@ -208,8 +208,8 @@ function VersionBlock({
           <div className="disclosure-body stack">
             <span className="text-3 text-small" data-testid={`${testId}-combinations-note`}>
               {t(
-                '组合是这个 Worker 原样跑，或带着某个目标步骤的调整跑。按运行环境和按组合是同一批 Task 的两种分法，数字不要相加。',
-                'A combination is this Worker as defined, or with one goal step’s adjustments. By run environment and by combination split the same Tasks two ways: do not add them up.',
+                '组合是这个 Worker 原样跑，或带着某个目标步骤的调整跑。按运行环境和按组合是同一批任务的两种分法，数字不要相加。',
+                'A combination is this Worker as defined, or with one goal step’s adjustments. By run environment and by combination split the same tasks two ways: do not add them up.',
               )}
             </span>
             {asDefinedFirst(version.combinations).map((combination) => (
@@ -294,7 +294,7 @@ function combinationLabel(combination: CombinationNaming, t: Translate): string 
 function combinationTitle(combination: CombinationNaming, t: Translate): string {
   if (combination.specRef === null) {
     return t(
-      '不是目标步骤的 Task，或所在步骤没有对 Worker 做调整',
+      '不是目标步骤的任务，或所在步骤没有对 Worker 做调整',
       'Tasks that are no goal step’s, or whose step adjusts nothing of the Worker',
     );
   }
@@ -373,7 +373,7 @@ function FailureGroups({
         <strong>{t('失败分组', 'Failure groups')}</strong>
       </span>
       {groups.length === 0 ? (
-        <span className="text-3 text-small">{t('没有失败的 Task。', 'No failed Tasks.')}</span>
+        <span className="text-3 text-small">{t('没有失败的任务。', 'No failed tasks.')}</span>
       ) : (
         <ul className="stack-s">
           {groups.map((group) => {
@@ -390,7 +390,7 @@ function FailureGroups({
               >
                 <span className="wrap-anywhere">
                   {t(
-                    `v${group.definitionVersion} · ${combination} · ${group.tasks} 个 Task · 最近一次 ${formatRelative(group.lastFailedAt, t)}`,
+                    `v${group.definitionVersion} · ${combination} · ${group.tasks} 个任务 · 最近一次 ${formatRelative(group.lastFailedAt, t)}`,
                     `v${group.definitionVersion} · ${combination} · ${group.tasks} Task(s) · last failed ${formatRelative(group.lastFailedAt, t)}`,
                   )}
                 </span>

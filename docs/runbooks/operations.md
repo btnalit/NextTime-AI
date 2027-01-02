@@ -245,6 +245,7 @@ exporter/collector 接入（`packages/kernel/src` 下没有 `prom-client`/`opent
 | ActionRequest 终态分布 | `select status, count(*) from action_requests where workspace_id = '<ws>' group by status;`（`get_operation_stats{gatekeeperId?, days?}` 是一个更窄的、只覆盖 execute 类 Operation 的聚合读能力，见 `docs/runbooks/web-console.md` 已知缺口第 12 条） |
 | open Conflict 数 | `select count(*) from conflicts where status = 'open' and workspace_id = '<ws>';`（也可用 `list_conflicts` capability，`status:'open'`；handler 自 S3.2 起已挂，S3.7 "无 handler"清单已过时；这里直接查表只是不依赖内核在线） |
 | 每 Task 的 token 成本 | `select id, tokens_used, tokens_counted, token_budget from tasks where workspace_id = '<ws>' order by created_at desc;`（`tokens_used` 是全额，`tokens_counted` 是计入预算的量，cache read 按十分之一，遗留 967 阶段 2）；更细的 `llm_usage` 表按 provider/model 记录每次调用的 token、`counted_tokens` 与估算成本 |
+| 记忆学习花了多少 | `select (started_at at time zone 'utc')::date as day, count(*) filter (where status <> 'refused') as calls, sum(cost_usd) as cost_usd from llm_usage where workspace_id = '<ws>' and purpose = 'memory' group by 1 order by 1 desc;`（llm-usage/0006，E4-1b）。入口 agent 在后台整理长期记忆时的模型调用，不归任何 Turn（`turn_id` 为空），照常计入每日 token 与成本上限；控制台「用量趋势」有这种调用时单列「其中记忆学习」。记忆没打开时正常没有这种行；有的话，是入口容器自己在请求里带了这个标签（它只影响记在哪一栏，不影响额度与上限） |
 | 带交接的上报判没判到线 | `select task_id, reported_at, judged_at, near_line, reason, token_budget, tokens_counted, recent_counted from task_handoff_judgments where workspace_id = '<ws>' order by reported_at desc;`（遗留 967 阶段 3 W3-1）。只有带未完成事项、不是子 Task、没有 `purpose` 的上报才有一行；上报后约 10 秒判一次，判过不再改。`judged_at` 为空超过一分钟说明出站事件没被消费，看 kernel 日志里有没有 `outbox delivery failed: TaskHandoffReported`。重试用完、不会再投的（死信）：`select id, created_at, attempts, payload->>'taskId' as task_id from outbox where workspace_id = '<ws>' and event_type = 'TaskHandoffReported' and dispatched_at is null and attempts >= 10;`（10 是 `OUTBOX_MAX_ATTEMPTS`），有行就说明这些 Task 的判定一直失败、不会再判，按日志里同一事件的错误查原因。这一版只记录，不续作 |
 | 续作链为什么没再续 | `select resource_id as task_id, created_at, payload->>'reason' as reason, payload->>'detail' as detail, payload->'progress' as progress from audit_records where workspace_id = '<ws>' and action = 'task.not_continued' order by created_at desc;`（遗留 967 阶段 3）。`reason` 取值：`continuations`、`same_unfinished`、`no_progress`、`authority`、`quota`、`concurrency`；`authority` 时 `detail` 说是哪一种（`disabled`、`role`、`definition_not_enabled`、`caller_revoked`、`api_key_revoked`、`no_previous_scope`）；`progress` 是门调用数、其中新的、观察事实数、其中新的。`same_unfinished` 和 `no_progress` 会给请求人和所有者发 `task_no_progress` 通知（W3-3c），没收到就查出站事件：`select id, attempts, dispatched_at from outbox where workspace_id = '<ws>' and event_type = 'TaskNotContinued' order by id desc;`，看 kernel 日志里有没有 `outbox delivery failed: TaskNotContinued`。重试用完、不会再投的（死信）：`select id, created_at, attempts, payload->>'taskId' as task_id from outbox where workspace_id = '<ws>' and event_type = 'TaskNotContinued' and dispatched_at is null and attempts >= 10;`（10 是 `OUTBOX_MAX_ATTEMPTS`）。 |
 | 入口 agent 重启次数 | `docker compose exec -T worker-supervisor node -e "fetch('http://localhost:8081/resident/<principalId>', {headers:{authorization:'Bearer '+require('fs').readFileSync('/run/secrets/internal_token','utf8').trim()}}).then(r=>r.json()).then(b=>console.log(b.restarts))"`（见 `docs/runbooks/host-worker-runtime.md` §9） |
@@ -823,12 +824,12 @@ Skill / Worker 文件与跨清单规则）：目录名就是包名和版本号�
 
 - 平台页「模块」（`#/platform/modules`，仅管理员）列出本部署带的模块、装到了几个工作区、哪些工作区有新版可用，
   并设「默认模块」（新建工作区自动装哪些）。
-- 工作区 owner 在侧栏「能力 → 能力包」的「可安装」页签（`#/govern/catalog/packs`；旧链接
-  `#/govern/catalog/modules` 仍落到这里；控制台重构第 4b 批之前它是「能力目录」的一个页签）安装 / 升级：先在确认框里审阅（`preview_pack_install`：每个本体新增、修改、去掉哪些类型，经过
+- 工作区 owner 在侧栏「能力 → 能力包」安装 / 升级：没装过的在「可安装」页签（`#/govern/catalog/packs`；旧链接
+  `#/govern/catalog/modules` 仍落到这里），装过的在「已安装」页签（默认打开，能升级的写着「可升级到 vN」）。先在确认框里审阅（`preview_pack_install`：每个本体新增、修改、去掉哪些类型，经过
   哪些版本、有没有不兼容升级，工作区里有多少对象 / 关系用到要去掉的类型），会改变权限边界的项逐项勾选后，
   `install_pack` 带着审阅过的摘要（`reviewedDigest`）安装；审阅之后内容或工作区变了一律不装（409
-  `version_changed` / `change_plan_changed`），确认框自动换成现在的样子。每次安装是「安装历史」里的一条
-  安装记录，可以整条撤销。
+  `version_changed` / `change_plan_changed`），确认框自动换成现在的样子。每次安装在「安装记录」页签里
+  留一条，可以整条撤销。
 
 **这与 `add-domain-pack.md` 的关系**：那份手册讲的 `seed-domain-pack` CLI（主机 `config/ontology/`，
 `DOMAIN_PACK_DIR`）是操作员手动往**某一个**工作区塞一个领域包的旁路，不经过 `packs/`，也不留安装记录；
@@ -839,7 +840,7 @@ owner 在控制台里审阅后「安装 / 升级」的内容，都必须走本�
 **"已安装版本" 怎么判定**：内核不存安装状态，每次调用都现算——每个组成部分：把各版本里该族的定义文件（或
 Skill / Worker 文件）按发布时相同的解析路径读出，规范化 JSON 后 sha256（`contentDigest`，`sha256:` 前缀），与工作区
 当前发布的内容比（本体族比当前发布的定义，Skill / Worker 比最新发布的那一版）；整个包：一个版本的所有族都对上（该版本还没有的族必须在工作区里也没有）才算装的是这个版本。对上最新版
-是「已是最新」，对上更早的是「有新版」，都对不上是「已定制」（只装了一部分，或在能力包之外发布 / 改过）。
+是「已是最新」，对上更早的是「可升级到 vN」，都对不上是「已定制」（只装了一部分，或在能力包之外发布 / 改过）。
 这意味着**改一个已发布版本对应的文件内容，等价于让所有装着这个版本的工作区立刻变成「已定制」**——不要这样做；
 要改内容，发布成新版本。
 
@@ -899,9 +900,9 @@ docker compose up -d kernel   # 无新迁移；等 healthy（§4.1）
 # 1. packs/ 与哈希对得上（本机跑单测，不需要数据库）
 pnpm --filter @nexttime/kernel exec vitest run src/application/packs/registry.test.ts src/application/platform/modules.test.ts
 
-# 2. 控制台：平台页「模块」能看到新版本 + notes + breaking 标记；某工作区「能力包 → 可安装」里这个包
-#    显示「有新版」，点「升级到 vN…」：确认框列出经过的版本、每个本体的类型变化；有不兼容升级或「已定制」
-#    会黄字提示，有改变权限边界的项要逐项勾选后才能升级；装好后「查看安装记录」打开安装历史里的这一条
+# 2. 控制台：平台页「模块」能看到新版本 + notes + breaking 标记；某工作区「能力包 → 已安装」里这个包
+#    显示「可升级到 vN」，打开它点「升级到 vN…」：确认框列出经过的版本、每个本体的类型变化；有不兼容升级或「已定制」
+#    会黄字提示，有改变权限边界的项要逐项勾选后才能升级；装好后「查看安装记录」打开安装记录里的这一条
 ```
 
 ### 14.4 常见问题
@@ -912,7 +913,7 @@ pnpm --filter @nexttime/kernel exec vitest run src/application/packs/registry.te
 | 「能力包」页、「模块」页都报「内核出错」，设了默认模块时新建工作区也失败 | `packs/` 整体校验不过（清单字段错、版本跳号、目录名与清单不一致、一个族出现在两个包、后一版丢了前一版的族、`domainPack` 文件不存在）——整份注册表一起拒绝，不会半装 | 内核日志里有具体是哪个文件哪条规则；修正后按 §14.1 第 3 步本机校验再重建。仓库里的 `packs/` 由 CI 的同一组测试把关，正常发布的镜像不会出现 |
 | `install_module`/`upgrade_module` 返回 400 `module_confirm_required` | 该工作区当前是「已定制」，或从当前已装版本到最新版本之间（含最新版本本身）存在 `breaking: true` 的版本 | 控制台走「能力包」页的审阅即可；CLI/脚本自己带上 `confirm: true` 重试 |
 | `install_module`/`upgrade_module` 返回 400 `change_confirmation_required` | 这一版会改变权限边界（例如新增、去掉或放宽动作类型），要逐项确认，这两个能力做不到 | 改用控制台「能力包」页（或 `preview_pack_install` + `install_pack` 带 `confirmedOrdinals`）；只有人能确认，服务账号带确认会 403 |
-| 服务账号（API key）调 `install_pack` / `install_module` / `upgrade_module` / `roll_back_change_segment` / `verify_change_segment` 返回 403 `forbidden` | 这五个能力只能由人执行（遗留 407）：安装、升级、撤销、核验都要落到一个人的名下，服务 Principal 的 key 不再能代替 | 改用人的会话：控制台「能力包」页 / 「安装历史」，或 owner 自己的会话调用 |
+| 服务账号（API key）调 `install_pack` / `install_module` / `upgrade_module` / `roll_back_change_segment` / `verify_change_segment` 返回 403 `forbidden` | 这五个能力只能由人执行（遗留 407）：安装、升级、撤销、核验都要落到一个人的名下，服务 Principal 的 key 不再能代替 | 改用人的会话：控制台「能力包」页 / 「安装记录」，或 owner 自己的会话调用 |
 | 升级后版本号（`installedVersion`）没变 | 目标（最新）版本文件内容与当前已装内容完全一致（哈希相同），不新增 `ontology_versions` 行，也不留安装记录 | 预期行为，不是 bug；要真正推进，改文件内容后发布成新版本 |
 | 一个工作区显示「已定制」 | 有人绕过 `install_module`/`upgrade_module`，直接用 `propose_ontology_change`/`publish_ontology_version` 发到了这个模块 family 的 id（`deriveOntologyPackId(name)`），或同一索引版本的内容被重复发布导致 `ontology_versions.version`（DB 发布计数）与索引版本号不再一一对应——两者本来就是两套编号，见 §14 开头 | 预期能检测到的情况，不是错误；「已装版本」显示的是按哈希匹配到的**索引**版本（匹配不上就是 `null`/已定制），不是 `ontology_versions` 的行号；owner 升级时会被要求 confirm |
 | 安装 / 升级返回 409 `skill_name_conflict`，控制台说「这个能力包里有一个 Skill 和工作区里另一个已发布的 Skill 同名」 | 工作区里已经有一个不是这个包装的、同名且已发布的 Skill（Worker 按名字挂载 Skill，已发布的 Skill 名在工作区内唯一；包里的 Skill 有自己固定的 id，和手建的那个不是同一个）；`details.skillName` 是哪个名字 | 先在「能力目录 → Skill」里停用那个 Skill，再回来安装；不想动它就别装这个包 |
@@ -986,7 +987,7 @@ requires:
 
 **不阻止安装**：没接好也能装，审阅框会说明；装完会马上核验一次。
 
-**核验**（`verify_change_segment`，只有 owner 本人——服务账号的 key 返回 403 `forbidden`；控制台「安装历史」每条记录底部「核验」/「再核验一次」）检查四件事，
+**核验**（`verify_change_segment`，只有 owner 本人——服务账号的 key 返回 403 `forbidden`；控制台「安装记录」每条记录底部「核验」/「再核验一次」）检查四件事，
 都满足才算通过，记录变成「已核验」，否则「核验未通过」：
 1. 这次写入的每一项都还在生效（没被后来的改动替换、没被撤销）；
 2. 记录对应的能力包版本还在这个部署里（找不到就不知道它要哪些系统，判不通过）；
@@ -1009,10 +1010,10 @@ Worker 多了 `systems`，内容变了，已装 v1 / v2 的工作区会看到升
 （调用方式、参数、ssh 的影响级等进门定义摘要的字段）一律不能改，有未发布的修订草稿时也不能改。往收紧方向改
 不用确认；改为可自动批准、不再等审批结果、影响级调低、读取或写入的资源变多，都算改变权限边界，要逐项勾选。
 撤销把上一版的审批设置作为新的一版重新发布（不是重新启用旧版本）；之后又有人改过这个 Operation，就先撤销后来的那条。
-在「Operation」页原地改过说明（或平台刷新过治理字段）的，这一项也算「之后被改过」，但不属于任何一条安装记录，这里不再撤销——
+在「动作」页原地改过说明（或平台刷新过治理字段）的，这一项也算「之后被改过」，但不属于任何一条安装记录，这里不再撤销——
 撤销会把那次修改盖掉。改说明和撤销同时发生时，改说明会等撤销完成，再落到撤销发布的那一版上，不会写到已退役的版本。
 
-目前还没有能力包带 Operation（清单里没有这类组成部分）；这一项先在改动计划内核和控制台「安装历史」里就位，
+目前还没有能力包带 Operation（清单里没有这类组成部分）；这一项先在改动计划内核和控制台「安装记录」里就位，
 控制台按「是否可自动批准：否 → 是」这样逐个字段显示改了什么。
 
 ### 14.8 Worker 接入的系统（S11 P1-E2）
@@ -1047,7 +1048,7 @@ systems:
 **能看出来自哪个包**：Skill 和 Worker 的详情里写「来自能力包 ops-base v3」（链接到能力包页）；内容在包之外
 改过的，写明它对不上包的任何一个版本。Worker 只在它的发布版那一行显示。
 
-**刷新**：在能力包页装完，或在「安装历史」撤销之后，能力目录顶部的就绪提示（「能不能跑」卡片）马上重新读取，不用刷新页面。
+**刷新**：在能力包页装完，或在「安装记录」撤销之后，能力目录顶部的就绪提示（「能不能跑」卡片）马上重新读取，不用刷新页面。
 
 ### 14.9 依赖的能力包与 knowledge 包（S11 P1-F）
 
@@ -1154,14 +1155,14 @@ rm -r .incoming
 `config/packs/` 下的路径写，疑似凭证的值打码），和内核日志里每个原因一行 `{"event":"extra_pack_skipped", ...}`
 （每个进程每个原因只记一次）。改好文件后不用做别的，下次调用就会重新读。
 
-**附加包永远不是模块**：不出现在平台「模块」页，不能设成默认模块，工作区里只在「能力包 → 可安装」里出现，
+**附加包永远不是模块**：不出现在平台「模块」页，不能设成默认模块，工作区里只在「能力包」里出现（没装时在「可安装」），
 `list_packs` 里 `source: "extra"`（自带的是 `"builtin"`）。安装、审阅、安装记录、撤销、核验和自带包完全一样。
 
 **版本规矩和自带包一样**：已经放进去的版本不要改，要改内容就加一个新版本目录（§14.1）。改了已有版本的文件，
 装着这个版本的工作区会立刻变成「已定制」，之前的安装记录再核验也会不通过。
 
 **撤掉一个附加包**：把它的目录移出 `config/packs/`。之后它不再出现在能力包列表里，也不能再装；已经装进工作区的内容
-留着，安装记录照样能在「安装历史」里撤销，只是再核验会因为「这个部署里已经没有这个版本」而不通过。要恢复，把目录移回来。
+留着，安装记录照样能在「安装记录」里撤销，只是再核验会因为「这个部署里已经没有这个版本」而不通过。要恢复，把目录移回来。
 
 **备份**：`config/packs/` 在 `config/` 里，跟着备份走（`backup-restore.md`）。
 

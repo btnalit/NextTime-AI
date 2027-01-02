@@ -37,16 +37,18 @@ export function RouteLink({
   const t = useT();
   const canOpen = useCanOpen();
   if (canOpen(href) === false) {
+    // Text that goes nowhere does not wear a link's underline.
+    const className = anchor.className?.replace(/\blink-inline\b/, '').trim() || undefined;
     if (refused !== undefined) {
       return (
-        <span className={anchor.className} data-testid={testId} data-route-refused="true">
+        <span className={className} data-testid={testId} data-route-refused="true">
           {refused}
         </span>
       );
     }
     if (whenRefused === 'hide') return null;
     return (
-      <span className={anchor.className} data-testid={testId} data-route-refused="true">
+      <span className={className} data-testid={testId} data-route-refused="true">
         {children}
         {whenRefused === 'text' ? (
           <span className="text-3">

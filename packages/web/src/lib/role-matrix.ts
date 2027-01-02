@@ -74,6 +74,8 @@ const ROW_OF_CAPABILITY: Readonly<Partial<Record<CapabilityName, RoleMatrixRowId
   list_action_requests: 'approve',
   set_auto_approved_action_kind: 'approve',
   request_action: 'use_systems',
+  // C-017: following one's own requests is using a system, not approving.
+  list_my_action_requests: 'use_systems',
   execution_readiness: 'use_systems',
   assert_fact: 'graph',
   supersede_fact: 'graph',
@@ -92,7 +94,7 @@ function rowLabels(t: Translate): readonly (readonly [RoleMatrixRowId, string])[
   return [
     ['chat', t('和自己的智能体对话', 'Chat with their own agent')],
     ['goals', t('目标、任务与定时任务', 'Goals, tasks and scheduled tasks')],
-    ['approve', t('批准、驳回动作', 'Approve and reject actions')],
+    ['approve', t('批准、拒绝动作', 'Approve and reject actions')],
     ['use_systems', t('用已接入的系统，申请接入', 'Use systems, request a connection')],
     ['graph', t('图谱：查询、核实、裁决冲突', 'Graph: query, verify, settle conflicts')],
     ['catalog', t('写和发布 Skill、流程、Worker', 'Write and publish Skills, procedures, Workers')],

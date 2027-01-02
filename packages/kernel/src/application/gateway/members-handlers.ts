@@ -90,6 +90,9 @@ export interface PrincipalDetailRow {
   readonly workerDefinitionId: string | null;
   readonly hasApiKey: boolean;
   readonly disabledAt: Date | null;
+  /** A platform user is behind it (`user_id`): never for a service or agent Principal, and no
+   *  longer for a removed membership that was let go (identity/memberships.ts). */
+  readonly hasUser: boolean;
 }
 
 interface PrincipalDetailDbRow {
@@ -101,6 +104,7 @@ interface PrincipalDetailDbRow {
   worker_definition_id: string | null;
   has_api_key: boolean;
   disabled_at: Date | null;
+  has_user: boolean;
 }
 
 // S8 W4 (audit S15 "同一个人三个名字"): a human Principal's own `display_name` column is only the
@@ -115,7 +119,7 @@ interface PrincipalDetailDbRow {
 // ("A workspace transaction may read the users who are members of *its* workspace — the members
 // page shows login / display name").
 const PRINCIPAL_DETAIL_COLUMNS =
-  'p.id, p.kind, p.role, coalesce(u.display_name, p.display_name) as display_name, p.created_at, p.worker_definition_id, (p.api_key_hash is not null) as has_api_key, p.disabled_at';
+  'p.id, p.kind, p.role, coalesce(u.display_name, p.display_name) as display_name, p.created_at, p.worker_definition_id, (p.api_key_hash is not null) as has_api_key, p.disabled_at, (p.user_id is not null) as has_user';
 
 const PRINCIPAL_DETAIL_FROM = 'principals p left join users u on u.id = p.user_id';
 
@@ -129,6 +133,7 @@ function mapPrincipalDetailRow(row: PrincipalDetailDbRow): PrincipalDetailRow {
     workerDefinitionId: row.worker_definition_id,
     hasApiKey: row.has_api_key,
     disabledAt: row.disabled_at,
+    hasUser: row.has_user,
   };
 }
 
@@ -307,6 +312,7 @@ function toWirePrincipal(row: PrincipalDetailRow) {
     hasApiKey: row.hasApiKey,
     disabledAt: row.disabledAt ? row.disabledAt.toISOString() : null,
     internal: isInternalPrincipal(row),
+    ...(row.kind === 'human' && row.disabledAt !== null ? { canBeAddedBack: row.hasUser } : {}),
   };
 }
 
@@ -368,6 +374,7 @@ export const createPrincipalHandler: CapabilityHandler = async (client, workspac
     workerDefinitionId: null,
     hasApiKey: true,
     disabledAt: null,
+    hasUser: false,
   };
 
   return {
@@ -386,9 +393,20 @@ const SetPrincipalRoleParams = (params: unknown) => params as { principalId: str
  * may otherwise only see users who are *already* members (`users_workspace_members` policy);
  * the function returns id / display name / status and nothing else. The membership Principal
  * carries no API key — it is a person, not an automation credential.
+ *
+ * C-010: `principalId` instead of `login` names the removed membership the owner wants the person
+ * back from. It only finds the person ({@link loginOfRemovedMember}); what follows is the same call:
+ * a new membership with the role asked for, never the removed Principal enabled again — its
+ * sessions, Handles and key are gone for good, and the grants, approval rules and records kept
+ * under its id must not act for anyone again (identity/memberships.ts).
  */
 export const addMemberHandler: CapabilityHandler = async (client, workspaceId, params) => {
-  const { login, role } = params as { login: string; role: Role };
+  const input = params as { login?: string; principalId?: string; role: Role };
+  const { role } = input;
+  const login =
+    input.principalId !== undefined
+      ? await loginOfRemovedMember(client, workspaceId, input.principalId)
+      : (input.login as string);
   const normalized = login.trim().toLowerCase();
   const lookUp = async () =>
     (
@@ -412,6 +430,12 @@ export const addMemberHandler: CapabilityHandler = async (client, workspaceId, p
   // removed one's drafts and goals stay in the workspace under it, the person starts afresh.
   const slot = await freeMembershipSlot(client, { workspaceId, userId: user.id });
   if (slot.state === 'held') throw new AlreadyMemberError(login);
+  // C-010: read again under the locks. The removed membership named is the one this call just let
+  // go of; anything else (added back and removed again, merged away meanwhile) is refused, and the
+  // rollback undoes the letting go.
+  if (input.principalId !== undefined && slot.released?.principalId !== input.principalId) {
+    throw notAddableBack(input.principalId);
+  }
   const inserted = await client.query<{ id: string; created_at: Date }>(
     `insert into principals (workspace_id, kind, role, display_name, user_id)
      values ($1, 'human', $2, $3, $4)
@@ -429,6 +453,7 @@ export const addMemberHandler: CapabilityHandler = async (client, workspaceId, p
     workerDefinitionId: null,
     hasApiKey: false,
     disabledAt: null,
+    hasUser: true,
   };
   return {
     result: toWirePrincipal(principal),
@@ -452,6 +477,34 @@ export const addMemberHandler: CapabilityHandler = async (client, workspaceId, p
       : {}),
   };
 };
+
+/** C-010: the login of the person whose membership `principalId` is. An active one is theirs too:
+ *  the caller then finds the slot held and answers `already_member`. */
+async function loginOfRemovedMember(
+  client: PoolClient,
+  workspaceId: string,
+  principalId: string,
+): Promise<string> {
+  const target = await getPrincipalDetailed(client, workspaceId, principalId);
+  if (!target) throw new PrincipalNotFoundError(workspaceId, principalId);
+  // `users_workspace_members` (core 0021): a workspace transaction reads the users its own
+  // memberships, removed ones included, belong to.
+  const user = await client.query<{ login: string }>(
+    `select u.login from principals p join users u on u.id = p.user_id
+      where p.workspace_id = $1 and p.id = $2 and p.kind = 'human'`,
+    [workspaceId, principalId],
+  );
+  const login = user.rows[0]?.login;
+  if (login === undefined) throw notAddableBack(principalId);
+  return login;
+}
+
+function notAddableBack(principalId: string): PrincipalOperationRefusedError {
+  return new PrincipalOperationRefusedError(
+    'not_addable_back',
+    `add_member: principal ${principalId} is not a removed membership that still belongs to a person — add them by login instead`,
+  );
+}
 
 /**
  * `lookup_users` (legacy 150, #517 field inventory): the owner's side of `add_member` — the users

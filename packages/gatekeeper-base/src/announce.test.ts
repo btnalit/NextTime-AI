@@ -124,6 +124,80 @@ describe('gatekeeper-base announce (P-B1 self-registration)', () => {
     ]);
   });
 
+  it('sends the log scope next to the change scope, and once more without it when the kernel refuses it (legacy 1164)', async () => {
+    const logs: string[] = [];
+    const refused = { status: 400, body: { ok: false, error: { code: 'invalid_params' } } };
+    const { impl, calls } = fakeFetch([
+      { status: 200, body: { ok: true } },
+      refused,
+      { status: 200, body: { ok: true } },
+      refused,
+      refused,
+      { status: 503, body: { ok: false, error: { code: 'unavailable' } } },
+    ]);
+    const changeScope = { kind: 'compose_project', platform: 'nexttime-ai', available: ['app'] };
+    const logScope = { kind: 'compose_service', available: ['kernel'] };
+    const announcer = createAnnouncer({
+      env: baseEnv,
+      manifest,
+      fetchImpl: impl,
+      changeScope: async () => changeScope as never,
+      logScope: async () => logScope as never,
+      log: (l) => logs.push(l),
+    });
+    const sent = () =>
+      calls
+        .splice(0)
+        .map((c) => JSON.parse(String(c.init.body)) as Record<string, unknown>)
+        .map(({ operations: _operations, ...body }) => body);
+
+    // A kernel that knows the field: one announcement.
+    expect(await announcer.announceOnce()).toBe(true);
+    const whole = sent();
+    expect(whole).toEqual([expect.objectContaining({ gateId: 'gate-a', changeScope, logScope })]);
+    expect(logs).toEqual([]);
+
+    // One that does not: the same heartbeat arrives without that one field, and says so.
+    expect(await announcer.announceOnce()).toBe(true);
+    const { logScope: _logScope, ...rest } = whole[0] as Record<string, unknown>;
+    expect(sent()).toEqual([whole[0], rest]);
+    expect(logs.splice(0).map((l) => JSON.parse(l) as Record<string, unknown>)).toEqual([
+      expect.objectContaining({
+        level: 'warn',
+        msg: expect.stringContaining('once more without it'),
+        status: 400,
+        code: 'invalid_params',
+      }),
+    ]);
+
+    // Refused for something else as well: no third attempt.
+    expect(await announcer.announceOnce()).toBe(false);
+    expect(sent()).toHaveLength(2);
+    expect(logs.splice(0)).toHaveLength(2);
+
+    // Any other status is not about the field.
+    expect(await announcer.announceOnce()).toBe(false);
+    expect(sent()).toHaveLength(1);
+  });
+
+  it('sends the Operations its configuration refuses, and no such field when there are none (legacy 1185)', async () => {
+    const { impl, calls } = fakeFetch([
+      { status: 200, body: { ok: true } },
+      { status: 200, body: { ok: true } },
+    ]);
+    for (const unusableOperations of [['host.uptime'], []]) {
+      await createAnnouncer({
+        env: baseEnv,
+        manifest,
+        fetchImpl: impl,
+        unusableOperations,
+      }).announceOnce();
+    }
+    const bodies = calls.map((c) => JSON.parse(String(c.init.body)) as Record<string, unknown>);
+    expect(bodies[0]?.unusableOperations).toEqual(['host.uptime']);
+    expect(Object.keys(bodies[1] ?? {})).not.toContain('unusableOperations');
+  });
+
   it('backs off until the first success, then heartbeats at the interval', async () => {
     const scheduled: Array<{ fn: () => void; ms: number }> = [];
     const setTimeoutImpl = ((fn: () => void, ms: number) => {

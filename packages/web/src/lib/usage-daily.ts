@@ -105,18 +105,24 @@ export function windowTotals(read: UsageDailyWire): LlmUsageFiguresWire {
     outputTokens: 0,
     costUsd: 0,
     unpricedCalls: 0,
+    memoryCalls: 0,
+    memoryCostUsd: 0,
   };
   let costMicro = 0;
+  let memoryCostMicro = 0;
   for (const day of read.days) {
     totals.calls += day.calls;
     totals.refusedCalls += day.refusedCalls;
     totals.inputTokens += day.inputTokens;
     totals.outputTokens += day.outputTokens;
     totals.unpricedCalls += day.unpricedCalls;
+    totals.memoryCalls += day.memoryCalls;
     // In micro-dollars, as the kernel adds them, so thirty days of cents do not drift.
     costMicro += Math.round(day.costUsd * 1_000_000);
+    memoryCostMicro += Math.round(day.memoryCostUsd * 1_000_000);
   }
   totals.costUsd = costMicro / 1_000_000;
+  totals.memoryCostUsd = memoryCostMicro / 1_000_000;
   return totals;
 }
 

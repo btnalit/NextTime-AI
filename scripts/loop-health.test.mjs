@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { lintJourneys } from './guards/journeys.mjs';
+import { READINGS } from './guards/loop-changes.mjs';
 import { parseLegacyTable } from './guards/loop-ledger.mjs';
 import { lintStage } from './guards/stage-ledger.mjs';
 import {
@@ -19,11 +20,13 @@ import {
   gateStates,
   hasCountedVerdict,
   hostWaitingPastUpgrade,
+  jobMinutes,
   legacyCounts,
   legacyFlow,
   median,
   outsidePulls,
   parkedAges,
+  processFiles,
   redWorkflows,
   registeredTopics,
   releasesAhead,
@@ -32,6 +35,7 @@ import {
   repeatedTopics,
   reviewNoteTopics,
   reviewRounds,
+  saveReadings,
   saveActs,
   softJobRun,
   softJobsFailed,
@@ -58,6 +62,7 @@ const cfg = {
   },
   docBudgets: { 'docs/STATUS.md': { ceiling: 1000, target: 500 } },
   goals: { speedDays: 7, qualityDays: 14 },
+  usage: { contextLine: 150_000, overLineHours: 20, loopSharePercentMax: 5, itemOverMedianPercent: null, residentRoles: ['seat:pi'], allocation: {} },
   legacy: { tierRequiredFromId: 821, foundRequiredFromId: 1189, inStageWipCap: 2, weeklyNewP3Soft: 2, parkedExpiryDays: 30, grandfathered: {} },
 };
 const NOW = Date.parse('2026-11-27T06:00:00Z');
@@ -92,6 +97,25 @@ const SMALL_JOURNEYS = {
   ],
 };
 
+/** A row of docs/state/loop-changes.json that is due on NOW's day (2026-11-27), and the readings it names. */
+const CHANGE = {
+  id: 'LC-001',
+  what: '席位少看一遍',
+  pr: 50,
+  tier: 'T2',
+  approvedBy: '维护者 2026-11-13',
+  expects: [{ reading: 'review-rounds', field: 'again-per-pull', baseline: 3, direction: 'down' }],
+  guardrails: [
+    { reading: 'goal-speed', field: 'minutes', limit: 90 },
+    { reading: 'merged-without-review-gate', field: 'pulls', limit: 1 },
+  ],
+  baselineWindow: ['2026-11-06', '2026-11-13'],
+  evaluateAfter: { date: '2026-11-27', minSamples: 1 },
+  revert: 'revert #50',
+  state: 'active',
+};
+const changesOf = (...changes) => ({ schema: 1, since: '2026-11-20', changes, withoutRow: [{ pr: 51, why: '只改措辞' }] });
+
 /** A quiet week: host on the latest tag, documents under target, nothing new registered. */
 function quiet(overrides = {}) {
   const legacy = rows(row(900, '开放（挂起 2026-11-20：只是排版）'));
@@ -106,6 +130,8 @@ function quiet(overrides = {}) {
     commits: commits(['feat(kernel): a', 'fix(web): b', 'fix(kernel): c', 'docs(status): d']),
     stage: SMALL_STAGE,
     journeys: SMALL_JOURNEYS,
+    changes: changesOf({ ...CHANGE, evaluateAfter: { date: '2026-12-01', minSamples: 1 } }),
+    processMerges: [],
     ...overrides,
   };
 }
@@ -216,7 +242,7 @@ test('assess: a quiet week has nothing to act on', () => {
     findings.filter((f) => f.level !== 'ok'),
     [],
   );
-  assert.match(render(findings), /合计：该处理 0，无样本 0，留意 0，正常 13/);
+  assert.match(render(findings), /合计：该处理 0，无样本 0，留意 0，正常 14/);
 });
 
 test('assess: host lag acts on the release count or on days with a release waiting', () => {
@@ -1380,4 +1406,174 @@ test('goal-quality: rows that do not say where they were found give no number', 
   assert.equal(line({ legacy: undefined }).level, 'no-sample');
   assert.equal(line({ legacyClosed: undefined }).level, 'no-sample');
   assert.match(line({ legacyClosed: undefined }).message, /读不到/);
+});
+
+/** The report with the ledger `rows`, on a week whose readings are 1 head again per pull request, 60 minutes and no gate missed. */
+const withChanges = (rowsOf, over = {}) =>
+  withPulls([], [mergedAt(7, 'feat(goal): a', '2026-11-26T00:00:00Z')], {
+    reviewRounds: new Map([[7, { heads: 2, again: 1, most: 2 }]]),
+    mergeGate: { days: 7, merged: [{ number: 7, title: 'x', head: 'abcdef1234', then: 'success', now: 'success' }] },
+    changes: changesOf(...rowsOf),
+    processMerges: [],
+    ...over,
+  });
+const merge = (pr, over = {}) => ({ sha: `${pr}aaaaaaaaaaa`, at: '2026-11-25T00:00:00.000Z', pr, files: ['docs/state/loop.json'], loosened: [], ...over });
+
+test('loop-changes: what waits for its look back is listed with its day, and not judged before it', () => {
+  const findings = withChanges([{ ...CHANGE, evaluateAfter: { date: '2026-11-28', minSamples: 1 } }]);
+  assert.equal(find(findings, 'loop-change:LC-001'), undefined);
+  const f = find(findings, 'loop-changes');
+  assert.deepEqual([f.level, f.message], ['ok', '流程改动账本：1 项，0 项有了结论；等回看的：LC-001（#50，2026-11-28）']);
+});
+
+test('loop-changes: on the day the readings of this report give the conclusion, and what to do with it', () => {
+  const of = (over = {}, row = {}) => find(withChanges([{ ...CHANGE, ...row }], over), 'loop-change:LC-001');
+  const kept = of();
+  assert.deepEqual([kept.level, kept.owner], ['act', '协调线程']);
+  assert.match(kept.message, /LC-001（#50，2026-11-27）到了回看的日子，结论 kept：席位少看一遍；每个 PR 重看的 head 数 3 → 1（预期降，达到）；护栏 .*60（线 90，没过线）；护栏 .* 0（线 1，没过线）；样本 1（至少 1）/);
+  assert.match(kept.action, /^留下：.*state 改成 kept/);
+
+  const back = of({ reviewRounds: new Map([[7, { heads: 4, again: 3, most: 4 }]]) });
+  assert.match(back.message, /结论 reverted/);
+  assert.match(back.action, /^撤回（revert #50）：开撤回 PR/);
+  // A gate missed counts whether the verdicts came later or not.
+  const missed = (now) => ({ number: 8, title: 'x', head: 'abcdef1234', then: 'pending', now });
+  assert.match(of({ mergeGate: { days: 7, merged: [missed('success'), missed('pending')] } }).message, /结论 reverted.* 2（线 1，变差）/);
+
+  const few = { evaluateAfter: { date: '2026-11-27', minSamples: 2 } };
+  assert.match(of({}, few).message, /结论 inconclusive/);
+  assert.match(of({}, few).action, /延一次/);
+  const review = { on: '2026-11-20', said: '样本不够' };
+  assert.match(of({}, { ...few, state: 'inconclusive', review }).action, /已经延过一次：由你定留还是撤/);
+  assert.equal(of({}, { state: 'kept', review }), undefined); // concluded
+});
+
+test('loop-changes: a reading that was not read is no conclusion', () => {
+  for (const over of [{ mergeGate: undefined, mergeGateUnread: true }, { mergedPulls: undefined, mergedPullsUnread: true }, { mergeGate: undefined }]) {
+    const f = find(withChanges([CHANGE], over), 'loop-change:LC-001');
+    assert.deepEqual([f.level, f.action], ['no-sample', '']);
+    assert.match(f.message, /这次下不了结论.*读不到/);
+  }
+});
+
+const USAGE = ['2026-11-24', '2026-11-25', '2026-11-26']
+  .map((day, i) => JSON.stringify({ at: `${day}T10:00Z`, role: 'seat:pi', session: 's1', since: '2026-11-23T10:00Z', model: 'm', effort: 'high', cache_read: 1000 * (i + 1), cache_write: 0, input: 0, output: 0, context_used: 5 }))
+  .join('\n');
+test('loop-changes: every reading a row can name is one this report gives numbers for', () => {
+  const found = '| 1190 | x（发现于 主机 2026-11-25） | P2 | lane | 开放 |';
+  const findings = withChanges([CHANGE], { ciMinutes: [60, 50], legacy: rows(found), usageSnapshots: USAGE, verdictTimes: [{ seat: 'pi', at: '2026-11-25T12:00:00Z' }] });
+  const given = (reading) => findings.find((f) => f.key === reading)?.values ?? {};
+  for (const [reading, fields] of Object.entries(READINGS).filter(([r]) => r !== 'loop-changes')) {
+    assert.deepEqual(Object.keys(given(reading)).sort(), [...Object.keys(fields), 'samples'].sort(), reading);
+  }
+  // The ledger's own reading is not a finding with values: a row that names it is judged by it.
+  const own = (limit) => ({
+    ...CHANGE,
+    id: 'LC-002',
+    pr: 52,
+    expects: [{ reading: 'loop-changes', field: 'concluded', baseline: 0, direction: 'up' }],
+    guardrails: [{ reading: 'loop-changes', field: 'missing', limit }],
+  });
+  const done = { ...CHANGE, state: 'kept', review: { on: '2026-11-27', said: 'x' } };
+  const of = (...args) => find(withChanges(...args), 'loop-change:LC-002').message;
+  assert.match(of([done, own(0)]), /结论 kept.*0 → 1（预期升，达到）.* 0（线 0，没过线）；样本 2/);
+  assert.match(of([CHANGE, own(0)]), /结论 reverted.*0 → 0（预期升，落空）/); // nothing was concluded yet
+  assert.match(of([done, own(0)], { processMerges: [merge(60)] }), /结论 reverted.* 1（线 0，变差）/);
+  const today = merge(60, { at: new Date(NOW - 3_600_000).toISOString() }); // no batch of records since
+  assert.match(of([done, own(0)], { processMerges: [today] }), /结论 kept/);
+  assert.match(of([done, own(0)], { processMerges: undefined }), /读不到 loop-changes/);
+});
+
+test('loop-change-missing: a merge that changed the loop and is not in the ledger is asked for, one that is listed or older is not', () => {
+  const of = (...processMerges) => find(withChanges([CHANGE], { processMerges }), 'loop-change-missing');
+  assert.equal(of(), undefined);
+  const f = of(merge(60, { files: ['docs/state/loop.json', 'scripts/pr-gate.mjs'] }), merge(undefined, { sha: '123456789abc' }));
+  assert.deepEqual([f.level, f.owner], ['act', '合并线程']);
+  assert.match(f.message, /2 个 PR .*没有：#60（loop\.json、pr-gate\.mjs）、12345678（loop\.json）$/);
+  assert.equal(of(merge(50), merge(51)), undefined); // a row, and withoutRow
+  assert.equal(of(merge(60, { files: [] })), undefined); // nothing of it was a change to the loop
+  assert.equal(of(merge(60, { at: '2026-11-19T23:59:00.000Z' })), undefined); // before the ledger
+  const unread = find(withChanges([CHANGE], { processMerges: undefined }), 'loop-change-missing');
+  assert.equal(unread.level, 'no-sample');
+});
+
+test('gate-loosened: a merge that made a gate looser is named every time, with who allowed it', () => {
+  const loosened = ['docs/state/loop.json: guards is no longer a required check'];
+  const of = (m) => find(withChanges([CHANGE], { processMerges: [m] }), `gate-loosened:#${m.pr}`);
+  assert.equal(of(merge(50)), undefined);
+  assert.equal(of(merge(50, { loosened })).level, 'watch');
+  assert.match(of(merge(50, { loosened })).message, /批准：维护者 2026-11-13）：docs\/state\/loop\.json: guards/);
+  assert.match(of(merge(51, { loosened })).message, /批准：账本里没有写/);
+  assert.equal(of(merge(51, { loosened, at: '2026-11-19T00:00:00.000Z' })), undefined);
+});
+
+test('loop-changes: a ledger that is broken or missing is said, not passed over', () => {
+  const of = (over) => find(withChanges([CHANGE], over), 'loop-changes');
+  assert.equal(of({ changes: undefined }).level, 'watch');
+  assert.deepEqual([of({ changes: { ...changesOf(CHANGE), schema: 2 } }).level, of({ changes: undefined, changesUnreadable: 'Unexpected token' }).level], ['act', 'act']);
+});
+
+test('processFiles: records and lines that only register a check say nothing about the loop', () => {
+  const of = (file, { patch = '', sides = ['{}', '{}'] } = {}) => processFiles([file], { patch: () => patch, sides: () => sides }).length === 1;
+  const loop = (o) => JSON.stringify({ host: { version: 'v1' }, release: {}, cadence: { days: 1 }, ...o });
+  assert.equal(of('docs/state/loop.json', { sides: [loop(), loop({ host: { version: 'v2' }, release: { freeze: {} } })] }), false);
+  assert.equal(of('docs/state/loop.json', { sides: [loop(), loop({ host: { version: 'v2' }, cadence: { days: 2 } })] }), true);
+  assert.equal(of('.github/workflows/ci.yml', { patch: '@@ -1 +1,2 @@\n a\n+          scripts/x.test.mjs' }), false);
+  assert.equal(of('.github/workflows/ci.yml', { patch: '@@ -1 +1,2 @@\n a\n+        if: false' }), true);
+  assert.equal(of('.github/workflows/staging.yml'), false);
+  for (const file of ['.github/workflows/e2e.yml', 'scripts/pr-gate.mjs', 'docs/runbooks/dev-loop.md', 'docs/state/review-map.json']) assert.equal(of(file), true, file);
+});
+
+test('ci-minutes: how long the jobs ran that CI can leave out; the others, skipped ones and other apps do not count', () => {
+  const check = (name, minutes, conclusion = 'success', slug = 'github-actions') => ({
+    name,
+    conclusion,
+    app: { slug },
+    started_at: '2026-11-26T10:00:00Z',
+    completed_at: new Date(Date.parse('2026-11-26T10:00:00Z') + minutes * 60_000).toISOString(),
+  });
+  const checks = [check('quality', 4), check('test-kernel (1)', 10), check('test-kernel (2)', 9.5), check('web-e2e-part', 8, 'skipped'), check('quality', 3, 'success', 'other'), check('write-review-status', 1), check('test', 1)];
+  assert.equal(jobMinutes(checks, ['quality', 'test-kernel', 'web-e2e-part']), 23.5);
+  const line = (over) => find(assess(quiet(over)), 'ci-minutes');
+  assert.match(line({ ciMinutes: [60, 50, 47] }).message, /3 个代码 PR，合入的 head 上可按改动选跑的作业平均跑了 52\.3 分钟/);
+  assert.deepEqual(line({ ciMinutes: [] }).values, { samples: 0, 'per-pull': undefined });
+  assert.equal(line({ ciMinutesUnread: true }).level, 'no-sample');
+  assert.equal(line({}), undefined);
+});
+
+test('usage: what was merged and judged between the two snapshots is what the tokens are divided by', () => {
+  const verdictTimes = ['2026-11-24T10:00:00Z', '2026-11-24T10:01:00Z', '2026-11-26T10:00:00Z', '2026-11-26T10:01:00Z'].map((at) => ({ seat: 'pi', at }));
+  const of = (key, over) => find(withChanges([CHANGE], { usageSnapshots: USAGE, verdictTimes, ...over }), key);
+  assert.deepEqual(of('usage-verdict').values, { samples: 2, tokens: 1000 });
+  assert.equal(of('usage-verdict', { noteTopicsTruncated: true }).level, 'no-sample');
+  assert.equal(of('usage-item', { mergedPulls: undefined }).level, 'no-sample');
+  assert.equal(of('usage-item', { mergedPullsReach: Date.parse('2026-11-26T00:00:00Z') }).level, 'no-sample'); // the list begins after the first snapshot
+  assert.equal(of('usage', { usageSnapshots: null }).level, 'no-sample');
+  assert.equal(of('usage-item', { usageSnapshots: undefined }), undefined); // not asked for
+});
+
+test('stage-scope: work that comes back claims its standing id', () => {
+  const pull = (number, body) => ({ number, title: 'fix(ci): x', body, user: { type: 'User' } });
+  const open = [pull(70, '认领：weekly-maintenance'), pull(71, '认领：deps-security'), pull(72, '认领：something-else')];
+  const of = (standingWork) => assess(quiet({ openPulls: open, cfg: { ...cfg, standingWork } })).filter((f) => f.key.startsWith('stage-scope:')).map((f) => f.key);
+  assert.deepEqual(of(['weekly-maintenance', 'deps-security']), ['stage-scope:72']);
+  assert.deepEqual(of(undefined), ['stage-scope:70', 'stage-scope:71', 'stage-scope:72']);
+});
+
+test('saveReadings: a day has one entry, the days stay in order, and a file that is something else is left alone', () => {
+  const file = path.join(mkdtempSync(path.join(tmpdir(), 'readings-')), 'readings.json');
+  const findings = (samples) => [{ key: 'goal-speed', values: { samples, minutes: undefined } }, { key: 'merged-without-review-gate:9', values: { pulls: 1 } }, { key: 'docs' }];
+  saveReadings(file, '2026-11-27', findings(1));
+  saveReadings(file, '2026-11-26', findings(2));
+  saveReadings(file, '2026-11-27', findings(3));
+  const read = () => JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual(read(), [
+    { day: '2026-11-26', readings: { 'goal-speed': { samples: 2 }, 'merged-without-review-gate': { pulls: 1 } } },
+    { day: '2026-11-27', readings: { 'goal-speed': { samples: 3 }, 'merged-without-review-gate': { pulls: 1 } } },
+  ]);
+  for (const other of ['{"acts":{}}', '[1]', 'not json']) {
+    writeFileSync(file, other);
+    assert.throws(() => saveReadings(file, '2026-11-28', findings(1)));
+    assert.equal(readFileSync(file, 'utf8'), other);
+  }
 });

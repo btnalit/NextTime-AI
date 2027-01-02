@@ -142,11 +142,16 @@ module.exports = {
         'follows that same condition and legitimately lands on `src/index.ts` for a plain package-root ' +
         'import, which is exempted below. A deeper path (`@nexttime/<pkg>/src/...`) is not published in ' +
         '`exports` at all and cannot resolve there through package resolution, so anything that does ' +
-        "land elsewhere under another package's `src/` only got there via a forbidden deep import.",
+        "land elsewhere under another package's `src/` only got there via a forbidden deep import. " +
+        "The one other published entry is `@nexttime/shared/redaction` (the package's own doc " +
+        'comment says why it is apart).',
       from: { path: '^packages/([^/]+)/src/' },
       to: {
         path: '^packages/(?!$1/)[^/]+/src/',
-        pathNot: '^packages/(?!$1/)[^/]+/src/index\\.ts$',
+        pathNot: [
+          '^packages/(?!$1/)[^/]+/src/index\\.ts$',
+          '^packages/shared/src/redaction/index\\.ts$',
+        ],
       },
     },
   ],

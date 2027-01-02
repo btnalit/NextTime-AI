@@ -16,10 +16,13 @@ import type {
   EnableGateInstanceResultWire,
   ExecutionReadinessWire,
   ExternalRuntimeWire,
+  GateInstanceTestResultWire,
   GateInstanceWire,
+  GatekeeperDetailWire,
   ListEnvelope,
   Operation,
   OperationSummaryWire,
+  PlatformStatusWire,
   PreviewGateInstanceEnableResultWire,
   RefreshOperationGovernanceResultWire,
   Role,
@@ -27,6 +30,7 @@ import type {
 } from '@nexttime/shared';
 import {
   ExecutionReadinessWireSchema,
+  GateInstanceWireSchema,
   GatekeeperDetailWireSchema,
   internalAuthorizationHeader,
   sessionShortId,
@@ -35,7 +39,7 @@ import type { FastifyInstance } from 'fastify';
 import { generateKeyPair } from 'jose';
 import type { CryptoKey } from 'jose';
 import type { Pool, PoolClient } from 'pg';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { withPlatform } from '../../adapters/db/platform-context.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
@@ -4688,6 +4692,370 @@ describe.runIf(DATABASE_URL !== undefined)(
           credentialMode: 'shared',
         });
         expect((await readAsGate('scoped-hosted')).statusCode).toBe(404);
+      });
+    });
+
+    // Legacy 1164: which of the platform's own services a gate may read the log of — announced by the
+    // gate, set by a platform administrator, read by the gate before every such log. Kept next to the
+    // change scope and apart from it (I-DG8). Own gate id / connector.
+    describe('legacy 1164 log scope', () => {
+      const LOGGED_GATE = 'logged-fixture-gate';
+      const changeScope = { kind: 'compose_project', platform: 'nexttime-ai', available: ['app'] };
+      const logScope = { kind: 'compose_service', available: ['kernel', 'postgres'] };
+      const loggedBody = {
+        ...announceBody,
+        gateId: LOGGED_GATE,
+        connector: 'logged-fixture',
+        endpoint: 'http://127.0.0.1:5',
+        displayName: 'Logged fixture',
+        changeScope,
+      };
+
+      const instance = (gateId = LOGGED_GATE) =>
+        callAsAdmin<GateInstanceWire>('get_gate_instance', { gateId });
+      const name = (logScopeAllowed: readonly string[]) =>
+        callAsAdmin<GateInstanceWire>('update_gate_instance', {
+          gateId: LOGGED_GATE,
+          logScopeAllowed,
+        });
+
+      /** One of the two lists as the gate reads it, `caller` being the credential it presents. */
+      function readAsGate(
+        gateId: string,
+        caller: 'gate' | 'gate-host' | 'llm-proxy' = 'gate',
+        list: 'log-scope' | 'change-scope' = 'log-scope',
+      ) {
+        return app().inject({
+          method: 'GET',
+          url: `/internal/gates/${gateId}/${list}`,
+          headers: {
+            authorization: internalAuthorizationHeader(
+              deriveInternalCredential(INTERNAL_TOKEN, caller),
+            ),
+          },
+        });
+      }
+
+      it('a gate that announces none holds to none: no list can be set for it', async () => {
+        expect((await announce(loggedBody)).statusCode).toBe(200);
+        expect((await instance()).logScope).toBeNull();
+        await expectPlatformError(() => name(['kernel']), 'log_scope_not_applicable');
+        expect((await readAsGate(LOGGED_GATE)).json()).toEqual({
+          ok: true,
+          result: { gateId: LOGGED_GATE, allowed: null },
+        });
+      });
+
+      it('an announced scope is stored as not set, and follows every heartbeat of a decided gate', async () => {
+        const first = { ...logScope, available: null };
+        await announce({ ...loggedBody, logScope: first });
+        expect((await instance()).logScope).toEqual({ announced: first, allowed: null });
+        await callAsAdmin('update_gate_instance', { gateId: LOGGED_GATE, status: 'enabled' });
+        await announce({ ...loggedBody, logScope });
+        const seen = await instance();
+        expect(seen.logScope).toEqual({ announced: logScope, allowed: null });
+        expect(seen.pendingManifest).toBeNull();
+        // Created with one from its first announcement on, as a gate newer than the kernel is.
+        await announce({ ...loggedBody, gateId: 'logged-at-once', logScope });
+        expect((await instance('logged-at-once')).logScope).toEqual({
+          announced: logScope,
+          allowed: null,
+        });
+      });
+
+      it('an announcement under another identity changes neither half', async () => {
+        await announce({
+          ...loggedBody,
+          endpoint: 'http://127.0.0.1:6',
+          logScope: { ...logScope, available: ['other'] },
+        });
+        expect((await instance()).logScope).toEqual({ announced: logScope, allowed: null });
+        await announce({ ...loggedBody, logScope });
+      });
+
+      it('the administrator names services; the gate reads them at once; the audit has before and after', async () => {
+        // A service the gate does not report right now may be named; each is kept once, in order.
+        const set = await name(['postgres', 'later', 'kernel', 'kernel']);
+        expect(set.logScope?.allowed).toEqual(['kernel', 'later', 'postgres']);
+        expect((await readAsGate(LOGGED_GATE)).json().result.allowed).toEqual([
+          'kernel',
+          'later',
+          'postgres',
+        ]);
+        // A heartbeat never touches the list, and an update of something else leaves it.
+        await announce({ ...loggedBody, logScope });
+        await callAsAdmin('update_gate_instance', { gateId: LOGGED_GATE, displayName: 'Renamed' });
+        expect((await instance()).logScope?.allowed).toEqual(['kernel', 'later', 'postgres']);
+
+        await name([]);
+        expect((await readAsGate(LOGGED_GATE)).json().result.allowed).toEqual([]);
+        const audits = await withAdminClient(pool, async (client) => {
+          const result = await client.query<{ payload: Record<string, unknown>; who: string }>(
+            `select payload, actor_user_id as who from audit_records
+              where action = 'update_gate_instance' and workspace_id is null
+                and payload->>'resourceRef' = $1 and payload ? 'logScope'
+              order by created_at`,
+            [LOGGED_GATE],
+          );
+          return result.rows;
+        });
+        expect(audits.map((row) => row.payload.logScope)).toEqual([
+          { before: null, after: ['kernel', 'later', 'postgres'] },
+          { before: ['kernel', 'later', 'postgres'], after: [] },
+        ]);
+        expect(audits.map((row) => row.who)).toEqual([admin.id, admin.id]);
+        expect(audits.some((row) => 'changeScope' in row.payload)).toBe(false);
+      });
+
+      it('the two lists do not touch: setting either leaves the other as it was', async () => {
+        const both = async () => {
+          const { changeScope: change, logScope: log } = await instance();
+          const asRead = await Promise.all(
+            (['change-scope', 'log-scope'] as const).map(
+              async (list) =>
+                (await readAsGate(LOGGED_GATE, 'gate', list)).json().result.allowed as unknown,
+            ),
+          );
+          expect([change?.allowed, log?.allowed]).toEqual(asRead);
+          return asRead;
+        };
+        await name(['kernel']);
+        expect(await both()).toEqual([null, ['kernel']]);
+        await callAsAdmin('update_gate_instance', {
+          gateId: LOGGED_GATE,
+          changeScopeAllowed: ['app'],
+        });
+        expect(await both()).toEqual([['app'], ['kernel']]);
+        await name([]);
+        expect(await both()).toEqual([['app'], []]);
+      });
+
+      it('a list or an announcement with anything but plain service names is refused', async () => {
+        for (const bad of ['*', 'kern*', '', 'a b', '-x', 'x'.repeat(129)]) {
+          await expect(name([bad]), JSON.stringify(bad)).rejects.toThrow();
+        }
+        const refused = await announce({ ...loggedBody, logScope: { ...logScope, extra: 1 } });
+        expect(refused.statusCode).toBe(400);
+        expect((await instance()).logScope).toEqual({ announced: logScope, allowed: [] });
+      });
+
+      it('a gate that stops announcing one (an older image) checks no list: names come off it, none go on', async () => {
+        await name(['kernel', 'postgres']);
+        await announce(loggedBody);
+        const older = await instance();
+        // The list is kept and shown, with nobody keeping to it; the change scope is as it was.
+        expect(older.logScope).toEqual({ announced: null, allowed: ['kernel', 'postgres'] });
+        expect(older.changeScope).toEqual({ ...changeScope, allowed: ['app'] });
+        await expectPlatformError(() => name(['kernel', 'caddy']), 'log_scope_not_applicable');
+        expect((await instance()).logScope?.allowed).toEqual(['kernel', 'postgres']);
+        expect((await name(['kernel'])).logScope).toEqual({ announced: null, allowed: ['kernel'] });
+        await expectPlatformError(() => name(['kernel', 'postgres']), 'log_scope_not_applicable');
+        expect((await name([])).logScope).toEqual({ announced: null, allowed: [] });
+        await announce({ ...loggedBody, logScope });
+        await name(['kernel']);
+        expect((await instance()).logScope).toEqual({ announced: logScope, allowed: ['kernel'] });
+        // One nobody has enabled yet, with no list set, has nothing left of it.
+        expect((await instance('logged-at-once')).logScope?.announced).toEqual(logScope);
+        await announce({ ...loggedBody, gateId: 'logged-at-once' });
+        expect((await instance('logged-at-once')).logScope).toBeNull();
+      });
+
+      it('only a packaged gate reads it, and only of a packaged instance', async () => {
+        expect((await readAsGate(LOGGED_GATE, 'gate-host')).statusCode).toBe(401);
+        expect((await readAsGate(LOGGED_GATE, 'llm-proxy')).statusCode).toBe(401);
+        expect((await app().inject(`/internal/gates/${LOGGED_GATE}/log-scope`)).statusCode).toBe(
+          401,
+        );
+        await callAsAdmin('create_gate_instance', {
+          gateId: 'logged-hosted',
+          transportKind: 'mcp',
+          target: 'http://hosted.example.invalid/mcp',
+          credentialMode: 'shared',
+        });
+        for (const unknown of ['no-such-gate', 'Bad%00Id', 'logged-hosted']) {
+          const answer = await readAsGate(unknown);
+          expect(answer.statusCode, unknown).toBe(404);
+          expect(answer.json().error.code).toBe('gate_not_found');
+        }
+      });
+
+      it('a workspace neither sets it nor sees it, its owner included', async () => {
+        await expect(
+          callAsOwner('update_gate_instance', { gateId: LOGGED_GATE, logScopeAllowed: ['kernel'] }),
+        ).rejects.toThrow();
+        await expect(callAsOwner('get_gate_instance', { gateId: LOGGED_GATE })).rejects.toThrow();
+        const listed = await callAsOwner<{ items: { gateId: string }[] }>(
+          'list_available_gate_instances',
+        );
+        const shown = listed.items.find((item) => item.gateId === LOGGED_GATE);
+        expect(shown).toBeDefined();
+        expect(JSON.stringify(shown)).not.toMatch(/logScope|log_scope|postgres/);
+        expect((await instance()).logScope?.allowed).toEqual(['kernel']);
+      });
+    });
+
+    describe('legacy 1185 a gate whose own configuration refuses some of its Operations', () => {
+      const PARTIAL_GATE = 'partial-fixture-gate';
+      const partialBody = {
+        ...announceBody,
+        gateId: PARTIAL_GATE,
+        connector: 'partial-fixture',
+        endpoint: 'http://127.0.0.1:7',
+        displayName: 'Partial fixture',
+      };
+      const refusing = { ...partialBody, unusableOperations: [OBSERVE_OP.name] };
+      const misconfigured = {
+        health: 'misconfigured',
+        unusableOperations: [OBSERVE_OP.name],
+      };
+      const NIL = {
+        workspaceId: '00000000-0000-0000-0000-000000000000',
+        principalId: '00000000-0000-0000-0000-000000000000',
+      };
+
+      async function shown() {
+        const instance = await callAsAdmin<GateInstanceWire>('get_gate_instance', {
+          gateId: PARTIAL_GATE,
+        });
+        expect(GateInstanceWireSchema.parse(instance)).toEqual(instance);
+        const { health, unusableOperations } = instance;
+        return unusableOperations === undefined ? { health } : { health, unusableOperations };
+      }
+      const answerHealth = (answer: Record<string, unknown>) =>
+        setGatekeeperReadHandlerDeps({
+          gatekeeperClient: {
+            health: async () => answer,
+            describeOperations: async () => ({ operations: [OBSERVE_OP, EXECUTE_OP] }),
+          } as unknown as GatekeeperClient,
+        });
+      afterEach(() => setGatekeeperReadHandlerDeps({}));
+
+      it('its heartbeats say so, before and after an administrator decides on it, until it is put right', async () => {
+        expect((await announce(refusing)).statusCode).toBe(200);
+        expect(await shown()).toEqual(misconfigured);
+        await announce(partialBody);
+        expect(await shown()).toEqual({ health: 'ok' });
+        await announce(refusing);
+        expect(await shown()).toEqual(misconfigured);
+
+        // The administrator may still enable it: its other Operations work.
+        await callAsAdmin('update_gate_instance', { gateId: PARTIAL_GATE, status: 'enabled' });
+        await announce(partialBody);
+        expect(await shown()).toEqual({ health: 'ok' });
+        await announce(refusing);
+        expect(await shown()).toEqual(misconfigured);
+        // Its policy was changed and now refuses another one: the names are the latest it said.
+        await announce({ ...partialBody, unusableOperations: [EXECUTE_OP.name] });
+        expect(await shown()).toEqual({ ...misconfigured, unusableOperations: [EXECUTE_OP.name] });
+        await announce(refusing);
+        expect(await shown()).toEqual(misconfigured);
+        const instance = await callAsAdmin<GateInstanceWire>('get_gate_instance', {
+          gateId: PARTIAL_GATE,
+        });
+        expect(instance).toMatchObject({ status: 'enabled', pendingManifest: null });
+      });
+
+      it('a name it does not list does not count', async () => {
+        await announce({ ...partialBody, unusableOperations: ['not.listed'] });
+        expect(await shown()).toEqual({ health: 'ok' });
+        await announce({ ...partialBody, unusableOperations: ['not.listed', OBSERVE_OP.name] });
+        expect(await shown()).toEqual(misconfigured);
+      });
+
+      it('an announcement under another identity changes no name; the health is unknown as for any gate', async () => {
+        await announce({ ...partialBody, endpoint: 'http://127.0.0.1:8' });
+        expect(await shown()).toEqual({ health: 'unknown' });
+        await announce(refusing);
+        expect(await shown()).toEqual(misconfigured);
+      });
+
+      it('platform_status counts it as degraded, not as up', async () => {
+        const status = await callAsAdmin<PlatformStatusWire>('platform_status');
+        expect(status.health.filter((entry) => entry.service === 'gate:Partial fixture')).toEqual([
+          expect.objectContaining({
+            status: 'degraded',
+            // Why, as far as a status line says it: the instance names the Operations.
+            detail: expect.stringMatching(/^health=misconfigured; refusedOperations=1\/2; trust=/),
+          }),
+        ]);
+      });
+
+      it('test_gate_instance records what the gate says now, and still counts what it describes', async () => {
+        const test = () =>
+          callAsAdmin<GateInstanceTestResultWire>('test_gate_instance', { gateId: PARTIAL_GATE });
+        answerHealth({ status: 'ok' });
+        expect(await test()).toMatchObject({ health: 'ok', describedOperationCount: 2 });
+        expect(await shown()).toEqual({ health: 'ok' });
+
+        answerHealth({ status: 'degraded', unusableOperations: [EXECUTE_OP.name] });
+        expect(await test()).toMatchObject({
+          health: 'misconfigured',
+          unusableOperations: [EXECUTE_OP.name],
+          describedOperationCount: 2,
+        });
+        expect(await shown()).toEqual({
+          health: 'misconfigured',
+          unusableOperations: [EXECUTE_OP.name],
+        });
+
+        // As in a heartbeat, a name it does not list does not count.
+        answerHealth({
+          status: 'degraded',
+          unusableOperations: ['not.listed', EXECUTE_OP.name],
+        });
+        expect(await test()).toMatchObject({ unusableOperations: [EXECUTE_OP.name] });
+        // None left: it still said it is not well, as when it names none.
+        answerHealth({ status: 'degraded', unusableOperations: ['not.listed'] });
+        expect(await test()).toMatchObject({ health: 'unreachable' });
+        expect(await shown()).toEqual({ health: 'unreachable' });
+
+        answerHealth({ status: 'degraded', detail: 'slow' });
+        expect(await test()).toMatchObject({
+          health: 'unreachable',
+          describedOperationCount: null,
+        });
+        expect(await shown()).toEqual({ health: 'unreachable' });
+        await announce(refusing);
+      });
+
+      it('get_gatekeeper gives a workspace the same, naming the Operations it shows', async () => {
+        const { gatekeeperId } = await previewThenEnable(PARTIAL_GATE);
+        answerHealth({
+          status: 'degraded',
+          unusableOperations: [OBSERVE_OP.name, 'not.in.this.workspace'],
+        });
+        const read = async () => {
+          const got = await callAsOwner<GatekeeperDetailWire>('get_gatekeeper', { gatekeeperId });
+          expect(GatekeeperDetailWireSchema.parse(got)).toEqual(got);
+          return got;
+        };
+        expect(await read()).toMatchObject(misconfigured);
+        const listed = await callAsOwner<ListEnvelope<AvailableGateInstanceWire>>(
+          'list_available_gate_instances',
+        );
+        expect(listed.items.find((i) => i.gateId === PARTIAL_GATE)?.health).toBe('misconfigured');
+
+        answerHealth({ status: 'ok' });
+        expect(await read()).not.toHaveProperty('unusableOperations');
+      });
+
+      it('the database refuses misconfigured without a name, and takes what the previous release writes', async () => {
+        const write = (set: string) =>
+          withWorkspace(
+            pool,
+            NIL,
+            (client) =>
+              client.query(`update gate_instances set ${set} where gate_id = $1`, [PARTIAL_GATE]),
+            { skipRoleSwitch: true },
+          );
+        await expect(
+          write(`health = 'misconfigured', unusable_operations = '{}'`),
+        ).rejects.toMatchObject({ constraint: 'gate_instances_misconfigured_names_operations' });
+        await expect(write(`health = 'broken'`)).rejects.toMatchObject({
+          constraint: 'gate_instances_health_check',
+        });
+        await write(`health = 'ok'`);
+        expect(await shown()).toEqual({ health: 'ok' });
       });
     });
 

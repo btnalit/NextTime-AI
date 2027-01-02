@@ -73,4 +73,9 @@ export interface Transport {
   /** Transport-level health check (e.g. a lightweight ping to the target system). Optional —
    *  GatekeeperBase reports `ok` when a transport has none. */
   health?(): Promise<{ status: 'ok' | 'degraded' | 'down'; detail?: string }>;
+
+  /** Legacy 1185: the names of the Operations this transport's own configuration refuses whatever
+   *  their params are, found without contacting the target — only what is certain. Optional: a
+   *  transport that holds calls to nothing of its own has none. */
+  unusableOperations?(operations: readonly Operation[]): string[];
 }

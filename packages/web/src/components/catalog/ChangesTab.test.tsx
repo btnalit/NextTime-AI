@@ -6,6 +6,7 @@ import type {
   ChangeSegmentDetailWire,
   ChangeSegmentWire,
   ChangeVerificationWire,
+  PackWire,
 } from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
@@ -15,6 +16,7 @@ import type { CapabilityCaller } from '../../lib/clients.js';
 import { HttpError } from '../../lib/http-client.js';
 import { useT } from '../../lib/i18n.js';
 import { ChangesTab, typeNamesText, wideningText } from './ChangesTab.js';
+import { PacksPage } from './PacksPage.js';
 
 afterEach(cleanup);
 
@@ -156,7 +158,7 @@ function renderTab(http: CapabilityCaller, initialItemId?: string) {
   );
 }
 
-describe('ChangesTab (能力包 · 安装历史, S11 P1-B)', () => {
+describe('ChangesTab (能力包 · 安装记录, S11 P1-B)', () => {
   it('lists install records; a record shows what it changed and names the record that replaced it', async () => {
     const http = scriptedHttp({
       get_workspace: () => OWNER_WORKSPACE,
@@ -278,6 +280,54 @@ describe('ChangesTab (能力包 · 安装历史, S11 P1-B)', () => {
     const done = screen.getByTestId('catalog-change-rolled-back');
     expect(done.closest('output')).not.toBeNull();
     expect(done.textContent).toContain('已有的对象和事实都保留着');
+  });
+
+  it('batch 14b: a roll-back reads the packs again, so 已安装 and 可安装 stop counting it as installed', async () => {
+    let installed = true;
+    const pack = (): PackWire => ({
+      name: 'ops-assets',
+      source: 'builtin',
+      summary: 'Hosts',
+      latestVersion: 1,
+      versions: [],
+      status: installed ? 'up_to_date' : 'not_installed',
+      installedVersion: installed ? 1 : null,
+      components: [],
+      requirements: [],
+      dependencies: [],
+    });
+    const http = scriptedHttp({
+      get_workspace: () => OWNER_WORKSPACE,
+      list_packs: () => ({ items: [pack()] }),
+      list_change_segments: () => ({ items: [segment(FIRST)] }),
+      get_change_segment: () => detail(FIRST),
+      preview_roll_back_change_segment: () => preview(FIRST),
+      roll_back_change_segment: () => {
+        installed = false;
+        return segment(FIRST, { status: 'rolled_back' });
+      },
+    });
+    render(
+      <PermissionsProvider>
+        <PacksPage
+          http={http}
+          tab="changes"
+          itemId={FIRST}
+          onTabChange={() => {}}
+          onSelectItem={() => {}}
+        />
+      </PermissionsProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('packs-tab-installed').textContent).toBe('已安装1'),
+    );
+    fireEvent.click(await screen.findByTestId('catalog-change-rollback-trigger'));
+    await screen.findByTestId('catalog-change-preview');
+    fireEvent.click(screen.getByRole('button', { name: '撤销' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('packs-tab-installed').textContent).toBe('已安装0'),
+    );
+    expect(screen.getByTestId('packs-tab-packs').textContent).toBe('可安装1');
   });
 
   it('legacy 303: a rollback that would leave a link type pointing at no declared object type says why and names each end; nothing is called', async () => {
@@ -525,15 +575,18 @@ describe('ChangesTab (能力包 · 安装历史, S11 P1-B)', () => {
       '本体 ops-assets已被后来的改动替换',
     );
     const docker = within(result).getByTestId('catalog-change-requirement-docker');
-    expect(docker.textContent).toMatch(/docker已接入但没有一个能连通/);
+    expect(docker.textContent).toMatch(/docker已接入但没有一个确认能用/);
     expect(
       within(docker)
         .getByTestId('catalog-change-requirement-docker-gate-gk-1')
         .getAttribute('href'),
     ).toBe('#/govern/systems/gk-1');
-    expect(docker.textContent).toMatch(/docker-a不可达/);
+    // Legacy 1185: a run keeps `unreachable` also for a gate that answered that it refuses some of
+    // its own Operations, so the page does not call the gate unreachable.
+    expect(docker.textContent).toMatch(/docker-a没确认能用/);
+    expect(result.textContent).not.toContain('不可达');
     expect(within(result).getByTestId('catalog-change-requirement-ragflow').textContent).toMatch(
-      /待启用平台已经提供，工作区还没启用。去能力包页启用/,
+      /待启用平台已经提供，工作区还没启用，或者启用后断开了。去能力包页处理/,
     );
     // S11 P1-F: a pack it builds on, rolled back below the version it needs since the install.
     const dependency = within(result).getByTestId('catalog-change-dependency-ops-assets');
@@ -627,19 +680,19 @@ describe('ChangesTab (能力包 · 安装历史, S11 P1-B)', () => {
     );
     const result = await screen.findByTestId('catalog-change-verification-result');
     expect(within(result).getByTestId('catalog-change-requirements').textContent).toMatch(
-      /^写入的改动项经过的系统和门（每个门都要能连通）：/,
+      /^写入的改动项经过的系统和门（每个门都要确认能用）：/,
     );
     // UX on #1478: a proposal's record was applied, not installed.
     expect(result.textContent).toContain('应用后自动核验（记在 Owner 名下）');
     const tickets = within(result).getByTestId('catalog-change-requirement-tickets');
-    expect(tickets.textContent).toMatch(/tickets已接入但有门连不通/);
+    expect(tickets.textContent).toMatch(/tickets已接入但有门没确认能用/);
     expect(tickets.textContent).toMatch(/tickets-a健康/);
-    expect(tickets.textContent).toMatch(/tickets-b不可达/);
+    expect(tickets.textContent).toMatch(/tickets-b没确认能用/);
     unmount();
 
     renderTab(withRequirements([]), FIRST);
     expect((await screen.findByTestId('catalog-change-verification-result')).textContent).toContain(
-      '这个提案写入的改动项都不经过门（没有 Operation，也没有带门的 Worker），只核验改动项是否还在生效。',
+      '这个提案写入的改动项都不经过门（没有动作，也没有带门的 Worker），只核验改动项是否还在生效。',
     );
     expect(screen.queryByTestId('catalog-change-requirements')).toBeNull();
   });
@@ -761,21 +814,19 @@ describe('ChangesTab (能力包 · 安装历史, S11 P1-B)', () => {
     renderTab(http, FIRST);
 
     const item = await screen.findByTestId('catalog-change-item-1');
-    expect(item.textContent).toContain('Operation container.restart（门 docker-a）');
+    expect(item.textContent).toContain('动作 container.restart（门 docker-a）');
     expect(item.textContent).toContain(
-      '能力包 v2 带来的 Operation 版本（与能力包版本分开编号）：第 1 版 → 第 2 版',
+      '能力包 v2 带来的动作版本（与能力包版本分开编号）：第 1 版 → 第 2 版',
     );
     expect(screen.getByTestId('catalog-change-item-1-fields').textContent).toBe(
-      '是否可自动批准：否 → 是影响级：高影响 → 中影响写入的资源：Container → 无',
+      '是否可自动批准：否 → 是影响级别：高影响 → 中影响写入的资源：Container → 无',
     );
-    expect(item.textContent).toMatch(
-      /改变了权限边界：Operation 改为可自动批准（Owner 已逐项确认）/,
-    );
+    expect(item.textContent).toMatch(/改变了权限边界：动作改为可自动批准（Owner 已逐项确认）/);
 
     fireEvent.click(screen.getByTestId('catalog-change-rollback-trigger'));
     const preview = await screen.findByTestId('catalog-change-preview-1');
     expect(preview.textContent).toBe(
-      'Operation container.restart（门 docker-a）：第 2 版 → 第 1 版撤销会把第 1 版的审批设置作为新的一版重新发布；停用的版本不会再启用。',
+      '动作 container.restart（门 docker-a）：第 2 版 → 第 1 版撤销会把第 1 版的审批设置作为新的一版重新发布；停用的版本不会再启用。',
     );
   });
 
@@ -882,11 +933,11 @@ describe('ChangesTab (能力包 · 安装历史, S11 P1-B)', () => {
     renderTab(http, FIRST);
 
     expect((await screen.findByTestId('catalog-change-item-1-replaced')).textContent).toBe(
-      '之后在安装记录之外被改过（例如在「Operation」页改了说明，或直接发布了新版本），这里没有它的记录。',
+      '之后在安装记录之外被改过（例如在「动作」页改了说明，或直接发布了新版本），这里没有它的记录。',
     );
     fireEvent.click(screen.getByTestId('catalog-change-rollback-trigger'));
     expect((await screen.findByTestId('catalog-change-preview-1')).textContent).toContain(
-      '后来的改动不在任何安装记录里（例如在「Operation」页改了说明），这里撤销不了。',
+      '后来的改动不在任何安装记录里（例如在「动作」页改了说明），这里撤销不了。',
     );
   });
 
@@ -986,7 +1037,7 @@ describe('ChangesTab (能力包 · 安装历史, S11 P1-B)', () => {
     });
     renderTab(http);
     expect((await screen.findByTestId('catalog-changes-empty')).textContent).toContain(
-      '在「可安装」里安装或升级一个能力包后',
+      '安装或升级一个能力包后',
     );
   });
 });
@@ -1053,7 +1104,7 @@ describe('typeNamesText', () => {
     }
     render(<Probe />);
     expect(screen.getByTestId('probe').textContent).toBe(
-      '新增这个 Skill：挂载它的 Worker 会读到它的全文 | Skill 正文有改动 | Worker 挂载的 Skill 增加 | Worker 禁止访问的地址减少 | Worker Token 预算增加 | Worker Token 预算有改动 | Worker 字段 extra：无法识别 | 新增这个 Operation：助手可以请求调用它 | Operation 不再等审批结果 | Operation 说明有改动 | Operation 模式放宽',
+      '新增这个 Skill：挂载它的 Worker 会读到它的全文 | Skill 正文有改动 | Worker 挂载的 Skill 增加 | Worker 禁止访问的地址减少 | Worker Token 预算增加 | Worker Token 预算有改动 | Worker 字段 extra：无法识别 | 新增这个动作：智能体可以请求调用它 | 动作不再等审批结果 | 动作说明有改动 | 动作模式放宽',
     );
   });
 });

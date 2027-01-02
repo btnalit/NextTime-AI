@@ -1,0 +1,102 @@
+{
+  "schema": 1,
+  "about": "流程改动账本：每项流程改动一行，合入时写下预期哪个读数往哪动、哪些数不许变差、哪天回看；到期由 scripts/loop-health.mjs 只按读数下结论。格式和状态见 scripts/guards/loop-changes.mjs，规则见 docs/runbooks/dev-loop.md §9。护栏的 limit 是事先定的最差可接受值：近六周里代码 PR 从开到合入的周中位时间在 56 到 197 分钟之间跳，和上一周比大小分不出变差还是波动；合入之后才发现的 P1、P2 从 12-23 才开始记层，到 12-31 的 9 天里 11 条，按 14 天折成 17。",
+  "since": "2027-01-01",
+  "changes": [
+    {
+      "id": "LC-001",
+      "what": "席位通过之后的提交没改到它的文件的，合并门不再要它重给裁定",
+      "pr": 2013,
+      "tier": "T2",
+      "approvedBy": "维护者 2026-12-31（决定卡）",
+      "expects": [{ "reading": "review-rounds", "field": "again-per-pull", "baseline": 1.4, "direction": "down" }],
+      "guardrails": [
+        { "reading": "goal-quality", "field": "escapes", "limit": 17 },
+        { "reading": "goal-speed", "field": "minutes", "limit": 300 },
+        { "reading": "merged-without-review-gate", "field": "pulls", "limit": 5 }
+      ],
+      "baselineWindow": ["2026-12-24", "2026-12-31"],
+      "evaluateAfter": { "date": "2027-01-14", "minSamples": 40 },
+      "revert": "revert #2013",
+      "state": "active"
+    },
+    {
+      "id": "LC-002",
+      "what": "常驻会话过了轮换线就在任务边界换新线程，评审席位按批新开，巡检每次新开。每条裁定的基线 332 万：五个席位量到 17.73 亿 token、490 条；文档席位窗口内的用量分不出来，按它新会话的每条 145 万估 79 条",
+      "pr": null,
+      "tier": "T1",
+      "approvedBy": "协调线程 2026-12-31",
+      "expects": [
+        { "reading": "usage-verdict", "field": "tokens", "baseline": 3320000, "direction": "down" },
+        { "reading": "usage-context", "field": "over-line", "baseline": 9, "direction": "down" }
+      ],
+      "guardrails": [
+        { "reading": "goal-quality", "field": "escapes", "limit": 17 },
+        { "reading": "merged-without-review-gate", "field": "pulls", "limit": 5 }
+      ],
+      "baselineWindow": ["2026-12-21", "2026-12-31"],
+      "evaluateAfter": { "date": "2027-01-14", "minSamples": 7 },
+      "revert": "常驻线程不按线轮换，继续用旧线程",
+      "state": "active"
+    },
+    {
+      "id": "LC-003",
+      "what": "流程改动记进账本，到期由巡检按读数下结论（这套回路自己也是一项流程改动）",
+      "pr": 2033,
+      "tier": "T2",
+      "approvedBy": "维护者 2026-12-31（决定卡：分步开工，先量两周）",
+      "expects": [{ "reading": "loop-changes", "field": "concluded", "baseline": 0, "direction": "up" }],
+      "guardrails": [
+        { "reading": "loop-changes", "field": "missing", "limit": 1 },
+        { "reading": "goal-quality", "field": "escapes", "limit": 17 },
+        { "reading": "goal-speed", "field": "minutes", "limit": 300 }
+      ],
+      "baselineWindow": ["2026-12-24", "2026-12-31"],
+      "evaluateAfter": { "date": "2027-01-28", "minSamples": 2 },
+      "revert": "revert #2033，账本文件留作记录，回到阶段关闭时回看",
+      "state": "active"
+    },
+    {
+      "id": "LC-004",
+      "what": "PR 只跑读到了改动文件的检查，推到 main 和 release PR 照旧跑全套",
+      "pr": 2017,
+      "tier": "T2",
+      "approvedBy": "维护者 2026-12-31（要求 CI 不在无关的改动上花时间）",
+      "expects": [{ "reading": "ci-minutes", "field": "per-pull", "baseline": 58.5, "direction": "down" }],
+      "guardrails": [
+        { "reading": "goal-quality", "field": "escapes", "limit": 17 },
+        { "reading": "goal-speed", "field": "minutes", "limit": 300 }
+      ],
+      "baselineWindow": ["2026-12-25", "2026-12-31"],
+      "evaluateAfter": { "date": "2027-01-15", "minSamples": 30 },
+      "revert": "revert #2017",
+      "state": "active"
+    }
+  ],
+  "withoutRow": [
+    {
+      "pr": 2018,
+      "why": "固定步骤的检查换到 CI 和 review-gate 状态里跑，新拦的只有公开了收不回来的内网地址；它防的事不出现时没有读数会动。有没有误拦看 merged-without-review-gate，转不转必过按 dev-loop §3"
+    },
+    {
+      "pr": 1995,
+      "why": "ci.yml 里只多一个测试文件要用的检查，CI 拦什么没有变，没有读数会动"
+    },
+    {
+      "pr": 2045,
+      "why": "评审路由只加严（「隔离与部署边界」多管两处路径），必过检查多一个 docker-proxy 作业，没有读数会动"
+    },
+    {
+      "pr": 2056,
+      "why": "评审路由只跟着文件搬家，新目录照旧是 R3、问凭证和内核席位，没有读数会动"
+    },
+    {
+      "pr": 2057,
+      "why": "docker-proxy 作业和升级演练多管一个代理，没有读数会动"
+    },
+    {
+      "pr": 2050,
+      "why": "只加观察：巡检多报用量读数，不改谁被叫到、什么被检查；它要量的是 LC-002 和以后省花费的改动"
+    }
+  ]
+}

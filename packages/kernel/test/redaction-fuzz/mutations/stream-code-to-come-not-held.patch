@@ -1,0 +1,12 @@
+diff --git a/packages/kernel/src/governance/redaction/secret-stream.ts b/packages/kernel/src/governance/redaction/secret-stream.ts
+--- a/packages/kernel/src/governance/redaction/secret-stream.ts
++++ b/packages/kernel/src/governance/redaction/secret-stream.ts
+@@ -638,7 +638,7 @@
+ 
+   function take(slice: string): StreamPiece {
+     const text = toCome + slice;
+-    const { codes, to } = codesSoFar(text);
++    const { codes, to } = { codes: codesIn(text), to: text.length };
+     toCome = text.slice(to);
+     const out = textOf(read(text.slice(0, to), codes));
+     if (reading.holding + toCome.length > STREAM_HOLD_MAX_CHARS) {

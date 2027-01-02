@@ -1,6 +1,6 @@
-import type { WorkerDefinitionWire, WorkerPlanStep, WorkerSpec } from '@nexttime/shared';
+import type { WorkerPlanStep, WorkerSpec } from '@nexttime/shared';
 import type { ReactNode } from 'react';
-import { useCapability } from '../../hooks/useCapability.js';
+import { useWorkerSpecBase } from '../../hooks/useWorkerSpecBase.js';
 import { actionLabel } from '../../lib/capability-labels.js';
 import { workerItemId } from '../../lib/catalog.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
@@ -14,14 +14,10 @@ import {
 } from '../../lib/goals.js';
 import type { Translate } from '../../lib/i18n.js';
 import { hrefs } from '../../lib/router.js';
-import {
-  type WorkerSpecBase,
-  inheritedBaseFields,
-  specListAgainst,
-  workerSpecBaseOf,
-} from '../../lib/worker-spec-detail.js';
+import { inheritedBaseFields, specListAgainst } from '../../lib/worker-spec-detail.js';
 import { KeyValue } from '../kit/key-value.js';
 import { RefChip } from '../kit/ref-chip.js';
+import { StepFactsLine } from './StepFactsLine.js';
 
 export interface WorkerSpecFieldsProps {
   readonly spec: WorkerSpec;
@@ -31,6 +27,9 @@ export interface WorkerSpecFieldsProps {
   readonly http: CapabilityCaller;
   /** The workspace's gatekeepers by id, where already read; the others resolve themselves. */
   readonly gateNames: ReadonlyMap<string, string>;
+  /** Legacy 1186: whether to say that the step writes no facts — not on a goal that ended, whose
+   *  steps may have run before the kernel went by this. */
+  readonly facts: boolean;
   readonly t: Translate;
 }
 
@@ -50,19 +49,15 @@ type ListField = 'skills' | 'gates' | 'capabilities';
  * — and what the step keeps of its Worker as it is. A version the reader cannot read (another's
  * draft, gone) leaves the WorkerSpec on its own, said in one line.
  */
-export function WorkerSpecFields({ spec, worker, http, gateNames, t }: WorkerSpecFieldsProps) {
-  const read = useCapability<WorkerDefinitionWire | null>(http, 'get_worker_definition', {
-    definitionId: worker.definitionId,
-    version: worker.version,
-  });
-  const definition = read.state.status === 'ready' ? read.state.data : undefined;
-  const base: WorkerSpecBase | null | undefined =
-    definition === undefined
-      ? undefined
-      : definition
-        ? workerSpecBaseOf(definition.definition)
-        : null;
-  const unreadable = read.state.status === 'error' || base === null;
+export function WorkerSpecFields({
+  spec,
+  worker,
+  http,
+  gateNames,
+  facts,
+  t,
+}: WorkerSpecFieldsProps) {
+  const base = useWorkerSpecBase(http, worker);
   const definitionHref = hrefs.catalog(
     'workers',
     workerItemId({ id: worker.definitionId, version: worker.version }),
@@ -104,8 +99,8 @@ export function WorkerSpecFields({ spec, worker, http, gateNames, t }: WorkerSpe
       return against(
         field === 'capabilities'
           ? t(
-              '定义没有列出能力（Worker 默认只有观察和提议类能力）；这一步改为上面这些',
-              'The definition lists no capabilities (by default a Worker holds observe and propose ones only); this step sets the ones above',
+              '定义没有列出能力（Worker 默认能读取、提议和写事实，不能执行动作）；这一步改为上面这些',
+              'The definition lists no capabilities (by default a Worker reads, proposes and writes facts, and takes no action); this step sets the ones above',
             )
           : field === 'skills'
             ? t(
@@ -218,13 +213,13 @@ export function WorkerSpecFields({ spec, worker, http, gateNames, t }: WorkerSpe
         return (
           <span className="stack-s">
             {(spec.observeScope ?? []).length === 0 ? (
-              <span className="text-3">{t('不读取任何门', 'Reads through no gatekeeper')}</span>
+              <span className="text-3">{t('不读取任何门', 'Reads through no gate')}</span>
             ) : (
               gateChips(spec.observeScope ?? [], 'goal-step-spec-observe-gate')
             )}
             {against(
               t(
-                'Worker 定义不限观察范围；这一步只读上面这些',
+                'Worker 定义不限读取范围；这一步只读上面这些',
                 'A Worker definition does not limit what is observed; this step reads only these',
               ),
               'observeScope',
@@ -284,7 +279,7 @@ export function WorkerSpecFields({ spec, worker, http, gateNames, t }: WorkerSpe
           )}
         </span>
       ) : null}
-      {unreadable ? (
+      {base === null ? (
         <span className="text-small text-3" data-testid="goal-step-spec-base-unreadable">
           {t(
             `读不到这一步的 Worker 定义（v${worker.version}），这里只列出这一步的调整。`,
@@ -292,6 +287,7 @@ export function WorkerSpecFields({ spec, worker, http, gateNames, t }: WorkerSpe
           )}
         </span>
       ) : null}
+      {facts ? <StepFactsLine own={spec.capabilities} base={base} t={t} /> : null}
       <span className="text-3 text-small" data-testid="goal-step-spec-combination">
         {workerSpecCombination(spec, t)}
       </span>

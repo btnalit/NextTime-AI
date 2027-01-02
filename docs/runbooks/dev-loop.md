@@ -1,7 +1,7 @@
 # Runbook：dev-loop（AI 开发闭环：角色、交接、门、巡检）
 
-对应交付物：`docs/state/loop.json`、`docs/state/stage.json`、`docs/state/journeys.json`、`docs/state/review-map.json`、`scripts/guards/loop-ledger.mjs`、
-`scripts/guards/stage-ledger.mjs`、`scripts/guards/journeys.mjs`、`scripts/loop-health.mjs`、`scripts/review-route.mjs`、`scripts/pr-gate.mjs`、`scripts/host-upgrade-brief.mjs`。
+对应交付物：`docs/state/loop.json`、`docs/state/stage.json`、`docs/state/journeys.json`、`docs/state/review-map.json`、`docs/state/loop-changes.json`、`scripts/guards/loop-ledger.mjs`、
+`scripts/guards/stage-ledger.mjs`、`scripts/guards/journeys.mjs`、`scripts/guards/loop-changes.mjs`、`scripts/guards/gate-loosened.mjs`、`scripts/loop-health.mjs`、`scripts/review-route.mjs`、`scripts/pr-gate.mjs`、`scripts/host-upgrade-brief.mjs`。
 前置阅读：`CLAUDE.md`、`docs/STATUS.md` §5、`docs/runbooks/release.md` §1。
 
 这份手册写的是「这个仓库的开发流程自己怎么转」：谁做哪一步、每次换手交什么、哪条规则由机器检查、
@@ -132,7 +132,7 @@
 换手不靠对话转述，要交的东西都在 PR 上。
 
 1. **作者**：开工前查认领、开工即开 draft PR 占号（§2.1）。PR 正文按模板写，结尾有「合入后由合并线程写入的状态」一节（合并后要记什么、关哪条遗留、
-   要登记的新发现按 §4 给出的档）。CI 绿后跑 `node scripts/review-route.mjs --base origin/main`，
+   要登记的新发现按 §4 给出的档）。改流程的 PR 在账本里加一行（§9）。CI 绿后跑 `node scripts/review-route.mjs --base origin/main`，
    把风险级和席位写进正文，然后**直接**把 PR 链接和 head 发给这些席位的线程，再转 ready。不经协调线程。
    - **一轮改完**：要的席位都对这个 head 说过话再推修复，不来一条推一次（`block` 让做法重来的，先叫还没看的席位停下）。
      推完只找 `review-gate` 状态里还缺的席位：提交没改到归它的文件的，原来的通过继续有效（第 3 条）。
@@ -336,8 +336,12 @@ merge 里碰了别的文件、或合的是别的分支，就要席位再看一�
 | 要带参照的席位的 pass 写了对照什么，认领了某份输入的任务时对照的是那份输入（§3） | `scripts/pr-gate.mjs merge` | 合并前 |
 | 任务合入了而它要补的缺口还在旅程表里；开着的缺口有几处、上主机前必须补的是哪些 | `scripts/loop-health.mjs --github` | 协调线程的定时巡检 |
 | 阶段的每条出口有负责人、核对办法和做到它的途径，出口点名的任务在某条车道的队列里；输入有任务覆盖或写明不做；队列的 id 认领得出来、依赖不成环；对 base，出口不增、不删，`what` 与 `verify` 不改写，阶段不换，带 `ratchet-raise` 标签的除外 | `scripts/guards/stage-ledger.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
+| 流程改动账本每行写明预期动哪个读数、护栏、回看日与怎么撤回，同一读数最多两行在等结论；对 base，行不删，预期、护栏和基线不改写，没到回看日不写留下、只能提前撤回，延期不超过 28 天，带 `ratchet-raise` 标签的除外（§9） | `scripts/guards/loop-changes.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
+| PR 让门槛变松（已有文件的风险级降了或少问一个席位、标签少问一个席位、必过检查少一项）时，带 `ratchet-raise` 标签，并在账本新加一行写明谁批准的 T3。先不拦合并，误报为 0 一周后再进必过的守卫。它只认这四种。从 `pr-gate.mjs` 里去掉一项检查、给 CI 作业加跳过条件，靠主机/CI 席位看；`verdictRef`、`stewardOnly`、一天的记录上限放宽，靠文档席位看 | `scripts/guards/gate-loosened.mjs` | CI `guards`，红了不拦 |
+| 流程改动到了回看日，只按读数给结论；近 `cadence.mergeAuditDays` 天改了门槛或流程文件而账本里没有的 PR；合入后门槛变松的 PR | `scripts/loop-health.mjs`，读数要 `--github` | 协调线程的定时巡检 |
 | 编号不小于 `legacy.foundRequiredFromId` 的遗留写明发现于哪一层、哪天，词在固定词表里，日期不晚于今天（§4 第 2 条） | `scripts/guards/loop-ledger.mjs` | CI `guards`（纯文档 PR 也跑）、`pnpm ci:guards` |
 | 效率、质量、完成度三个数，和评审轮数这个读数（§7） | `scripts/loop-health.mjs --github` | 协调线程的定时巡检 |
+| 每个合入的队列项、每条裁定、每次合入用了多少 token，各角色占几成；常驻会话过了轮换线、模型或 effort 和分配表不一样；巡检和每周维护自己的占比（§7） | `scripts/loop-health.mjs --usage`（`scripts/loop-usage.mjs`），线和分配表在 `loop.json` 的 `usage` | 协调线程的定时巡检 |
 | 每条出口的任务走到哪了；有任务可做的车道没有开放 PR；合入的 PR 做完的任务 `stage.json` 还没记；开着的功能与修复 PR 什么都没认领 | `scripts/loop-health.mjs --github` | 协调线程的定时巡检 |
 | 等真实模型跑一次的任务写明从哪天起、等哪一轮；等到 `cadence.awaitsRealDays` 天的报出来（没写 `awaitsReal` 的查不出，靠合并线程和评审） | `scripts/guards/stage-ledger.mjs`；`scripts/loop-health.mjs` | CI `guards`；协调线程的定时巡检 |
 | 同一条「该处理」连续报到 `cadence.actStreakDays` 天 | `scripts/loop-health.mjs --patrol-state` | 同上 |
@@ -394,13 +398,15 @@ hook 只从启动目录的 `.claude/settings.json` 读，仓库里放一份不�
 
 ```
 git fetch -q origin --tags && git fetch -q --shallow-since=<8 天前的日期> origin main; git fetch -q --deepen=1 origin main
-node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --project-files <共享文件夹> --patrol-state <状态文件>
+node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --project-files <共享文件夹> --patrol-state <状态文件> \
+  --usage <共享文件夹>/dev-loop/usage/snapshots.jsonl --usage-history <共享文件夹>/dev-loop/usage/readings.json
 ```
 
 状态文件是巡检自己写的 JSON。里面的 `waiting` 是「正在等谁」的清单，每项 `{ "on": "内核作者", "what": "等什么", "since": "2026-12-19T10:34Z" }`：
 `since` 是开始等的时间，不是这次巡检的时间，下一次巡检沿用；不用等了就删掉；没有等待项也写空列表（没有这个列表报「无样本」）。
 文件里的 `acts` 是脚本自己写的（每条「该处理」从哪天起连续报出），巡检改 `waiting` 时原样留着它；文件要先存在，脚本不创建。
-只有带 `--github`、不带 `--now` 的那一次才写回；这次有「无样本」时，没报出的旧记录先留着，不当成已经好了。
+`--usage` 的快照由巡检先取好再跑脚本，脚本只读；`--usage-history` 每天记一条当天的读数，供以后看趋势。
+只有带 `--github`、不带 `--now` 的那一次才写回这两个文件；这次有「无样本」时，没报出的旧记录先留着，不当成已经好了。
 
 报告每行一个结论，四种级别：「该处理」带着负责的角色和下一步；「留意」不用动；「正常」；
 「无样本」表示这项没读到数据（浅克隆、没有 tag），**不等于正常**，先补数据再看。`--deepen=1` 多取窗口前的一个提交：窗口开头几天 main 没有提交时（例如 2026-12-05 到 12-10 的停转），光靠 `--shallow-since` 拿不到它，7 天比较就没有样本。
@@ -417,13 +423,18 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 | 主机落后达到提醒线 | 协调线程 | 让合并线程出最新 tag 的升级简报，确认演练是绿的，提醒维护者一次；同一个版本不重复提醒 |
 | 文档到上限的 95% | 合并线程 | 归档（§6），降上限 |
 | 有任务可做的车道没有开放 PR 在做（`stage-lane`） | 协调线程 | 把队首派给作者线程；确实在等别的，在 `stage.json` 写上 `needs` 或 `needsTag` |
-| 开着的功能或修复 PR 没有认领任何遗留或队列里的任务（`stage-scope`） | 协调线程 | 没写的让作者在标题或「认领：」一行写上；写了而队列里没有的，定它进不进 `stage.json`（PR 自己加进队列的，合入后就认得） |
+| 开着的功能或修复 PR 没有认领任何遗留或队列里的任务（`stage-scope`） | 协调线程 | 反复做的工作认领 `loop.json` 的 `standingWork` 里的编号（`weekly-maintenance`、`deps-security`）。没写的让作者在标题或「认领：」一行写上；写了而队列里没有的，定它进不进 `stage.json`（PR 自己加进队列的，合入后就认得） |
 | 合入的 PR 做完的任务 `stage.json` 还没记（`stage-record`） | 合并线程 | 下一批记录里填 `mergedIn`；没做完的在那个 PR 的「认领：」行补「（未完）」 |
 | 一项任务等真实模型跑一次，等到了 `cadence.awaitsRealDays` 天（`awaits-real`） | 协调线程 | 核过余额后派它写的那一轮，或定下不跑了；合并线程删掉那一项的 `awaitsReal`，结果或理由写在同一个 PR 里（§2.2） |
 | 任务合入了，它要补的缺口还在旅程表里（`journey-gap`） | 那条车道的作者 | 补上了就在 `journeys.json` 里把那一处改成 `covered`；没补上就改写成还差什么、由哪项任务做（§2.3） |
 | 一条出口看来已经做到（`stage-exit`，「留意」） | 协调线程 | 照它的 `verify` 核对，成立就让合并线程改 `state` 并写 `evidence` |
 | 同一条「该处理」连续报到第 3 天（`act-streak`） | 协调线程 | 换处置、写成规则或删掉这条检查（见上） |
 | 合入时席位裁定没有过门（`merged-without-review-gate`） | 协调线程 | 请状态里写的席位评审合入的 head，在 PR 上给裁定行，状态变成 `success` 这一条就消失；有问题按 §4 登记并开修复 PR。席位其实都给过的是误报，交给闭环代码线程 |
+| 流程改动到了回看日（`loop-change:LC-…`） | 协调线程 | 照报告里的结论办：留下、撤回，或样本不够延一次；延过一次样本仍不够的，由协调线程定留还是撤。撤回会去掉或放宽检查的，先要维护者同意（§9）。合并线程把 `state` 和 `review` 写进账本 |
+| 常驻会话过了轮换线、满 `usage.overLineHours` 小时没换（`usage-context:<角色>`） | 协调线程 | 在它手上的任务做完时换新线程，交接页照规则写 |
+| 会话的模型或 effort 和分配表不一样（`usage-allocation`；一个角色只看现在在用的会话，作者逐个看） | 协调线程 | 换线程时改对，不在会话中途换；分配本身变了的，`loop.json` 的 `usage.allocation` 和项目说明 §9 一起改 |
+| 改了门槛或流程文件的 PR 账本里没有（`loop-change-missing`） | 合并线程 | 问作者要预期、护栏和回看日，下一批记录里加一行；不算流程改动的写进 `withoutRow` 并说明理由 |
+| 合入的 PR 让门槛变松（`gate-loosened`，「留意」） | 协调线程 | 写进给维护者的进度；没写批准的，问清是谁定的 |
 | 「阶段内处理」超上限、有开放的 P1、有「待分档」的行 | 协调线程 | 定档或重新分档；第 5 条规则（§4） |
 | 周新 P3 超软上限（「留意」） | 合并线程 | 本周其余新登记默认进挂起档（§4 第 4 条），不用另做决定 |
 | 今天或昨天的记录提交超过一天的上限（门会拦，报出来的是放行过或没经过门的） | 合并线程 | 把接下来合入的攒到下一批（§6） |
@@ -476,6 +487,11 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 同一席位看到第三个 head 的 PR 有几个。席位每多看一个 head 就是一次整段唤醒：三个数不变而它降下来，才算省了 token 而没有降门槛。
 第一条裁定早于 `cadence.reviewNoteWindowDays` 天的 PR 会少算。
 
+**用量**（`usage-*`，2027-01-01）也是读数：巡检每天给每个会话记一份累计 token 和上下文，脚本拿近 `goals.speedDays` 天里最早和最新两份相减，
+除以同一段时间合入的队列项、裁定和合入次数。只到角色，不给单个线程定额度；先只报，两周后由协调线程定异常线（`usage.itemOverMedianPercent` 在那之前是 null）。
+任何门都不看它，金额不进仓库和报告。短处：两份快照之间开了又关的会话算不进来，包括巡检自己当天那次；快照超过 36 小时没更新报「无样本」。
+轮换线在过线满 `usage.overLineHours` 小时（隔天的两份快照都过线）后才报「该处理」：新会话几小时内就可能过线（2026-12-31 新开的文档席位第一份快照就有 20 万），当场换没有用。
+
 ## 8. 上主机
 
 主机按大版本攒着升（维护者 2026-11-06），升不升、什么时候升由维护者决定。流程要保证的是：
@@ -522,8 +538,8 @@ node scripts/loop-health.mjs --github --memory-index <记忆索引文件> --proj
 
 「在记忆里记一条下次注意」不在这个列表里。
 
-改过的流程要回看效果（2026-12-31）：阶段关闭时，协调线程把这个阶段加的规则和检查过一遍，同类问题还在出、或三个数和评审轮数没有变好的，撤掉或换做法；
-从没拦住过东西的也删掉。评审和合并门的要求不由会话自己放宽，放宽由维护者定；嫌慢就去减少不过的原因。
+改流程的 PR 自己在 `docs/state/loop-changes.json` 加一行：预期动哪个读数、护栏、回看日；没有读数会动的写进 `withoutRow`。到期由巡检按读数定留还是撤（§7）。
+账本之前加的规则和检查，阶段关闭时照旧过一遍；从没拦住过东西的删掉。评审和合并门的要求不由会话自己放宽，放宽由维护者定；嫌慢就去减少不过的原因。
 
 新的判定器（守卫、门脚本里的检查、对答案脚本、评审规则）合入前要红过一次：PR 正文写明拿什么反例喂过它、它拦住了。
 只见过它通过的判定器不知道会不会拦（2026-12-23：评审给依据不全的报告打了满分；可用性清单里没有「照设计稿」这一条，照它验收一直是通过）。

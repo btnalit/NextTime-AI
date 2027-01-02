@@ -10,9 +10,10 @@ import Docker from 'dockerode';
  *
  * Connection: `DOCKER_HOST=tcp://docker-socket-proxy-collector:2375` on the `dockerapi-collector`
  * network (`docker-compose.yml`) — a THIRD `tecnativa/docker-socket-proxy` instance, dedicated to
- * this collector, with a strictly read-only allowlist (`CONTAINERS=1, IMAGES=1, NETWORKS=1,
- * VOLUMES=1, INFO=1, POST=0` — no `ALLOW_START`/`ALLOW_STOP`/`ALLOW_RESTARTS`, unlike the other two
- * proxy instances in this file, which both grant at least one write verb to their own consumers).
+ * this collector, which lets through the six requests this client sends and nothing else (legacy
+ * 1281, `deploy/docker-proxy-collector/haproxy.cfg.template`; `proxy-rules.test.ts` holds the two
+ * together). A call added here needs its path there. No API version on the client: the rule knows no
+ * /vX.Y prefix.
  * This collector's own container never bind-mounts `/var/run/docker.sock` — see that compose
  * service's own comment for the full endpoint inventory this client's calls justify. `parseDockerConnection`
  * is duplicated here rather than imported from `gatekeepers/docker`/`@nexttime/worker-supervisor`/

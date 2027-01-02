@@ -125,6 +125,44 @@ describe('ExecutionReadinessCard', () => {
     expect(screen.getAllByTestId('execution-readiness-missing-item')).toHaveLength(1);
   });
 
+  it('C-011: a system the owner disconnected is not counted; it is named only while a Worker uses it', async () => {
+    const off = { granted: false, inEntryScope: false, status: 'unreachable', reason: 'detached' };
+    const gates = [
+      gate({ gateId: 'g-1', name: 'CRM' }),
+      gate({ gateId: 'g-2', name: 'Billing', ...off } as GateWire),
+      gate({ gateId: 'g-3', name: 'Warehouse', ...off } as GateWire),
+    ];
+    const http = scriptedHttp({
+      execution_readiness: () =>
+        readiness({ gates, missing: [{ code: 'detached', gateId: 'g-3' }], workers: [OPS_RUNNER] }),
+    });
+    render(<ExecutionReadinessCard http={http} />);
+    expect((await screen.findByTestId('execution-readiness-summary')).textContent).toContain(
+      '1 / 1',
+    );
+    expect(screen.queryByTestId('execution-readiness-gates')).toBeNull();
+    const line = screen.getByTestId('execution-readiness-missing-item');
+    expect(line.textContent).toContain('工作区已断开「Warehouse」，但还有 Worker 在用它');
+    expect(line.querySelector('a')?.getAttribute('href')).toBe('#/govern/systems/g-3');
+    expect(screen.getByTestId('execution-readiness-body').textContent).not.toContain('Billing');
+  });
+
+  it('C-011: every system disconnected: the first step says so, not that there never was one', async () => {
+    const http = scriptedHttp({
+      execution_readiness: () =>
+        readiness({
+          ready: false,
+          gates: [gate({ gateId: 'g-1', name: 'CRM', status: 'unreachable', reason: 'detached' })],
+          missing: [{ code: 'no_enabled_gate' }],
+          workers: [OPS_RUNNER],
+        }),
+    });
+    render(<ExecutionReadinessCard http={http} />);
+    const step = await screen.findByTestId('execution-readiness-missing-item');
+    expect(step.textContent).toContain('工作区断开了所有系统。重新接回一个，或者接入新的。');
+    expect(step.querySelector('a')?.getAttribute('href')).toBe('#/govern/systems');
+  });
+
   it('all systems usable: the count alone, no row, no toggle, and 设置 leads to the agent', async () => {
     const http = scriptedHttp({
       execution_readiness: () =>
@@ -248,7 +286,7 @@ describe('ExecutionReadinessCard', () => {
     expect(row('g-1')?.textContent).not.toContain('可直接调用');
     expect(row('g-1')?.querySelector('a')?.getAttribute('href')).toBe('#/govern/systems/g-1');
     expect(row('g-1')?.querySelector('a')?.textContent).toBe('看门详情');
-    expect(row('g-2')?.textContent).toContain('门拒绝了平台调用它用的凭据');
+    expect(row('g-2')?.textContent).toContain('门拒绝了平台调用它用的凭证');
     expect(row('g-2')?.textContent).toContain('照常可以委派');
   });
 
@@ -398,7 +436,7 @@ describe('ExecutionReadinessCard', () => {
     const missing = screen.getByTestId('execution-readiness-missing');
     expect(missing.querySelector('a')).toBeNull();
     // Audit P1-4: reads need no grant — the no-grant line says it is about writes.
-    expect(missing.textContent).toContain('写操作授权（只读操作不需要授权');
+    expect(missing.textContent).toContain('执行类动作授权（只读动作不需要授权');
     expect(missing.textContent).toContain('。这一步要工作区所有者来做');
   });
 
@@ -546,7 +584,7 @@ describe('ExecutionReadinessCard in a trial workspace (legacy 624)', () => {
     });
     render(<ExecutionReadinessCard http={http} trialWorkspace={true} />);
     const summary = await screen.findByTestId('execution-readiness-summary');
-    expect(summary.textContent).toBe('1 / 1 个系统，入口 agent（新对话）能用');
+    expect(summary.textContent).toBe('1 / 1 个系统，智能体（新对话）能用');
   });
 
   it('elsewhere it does not name the agent', async () => {

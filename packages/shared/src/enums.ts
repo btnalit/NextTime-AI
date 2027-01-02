@@ -514,6 +514,19 @@ export const LLM_USAGE_STATUS_VALUES = ['completed', 'error', 'refused', 'client
 export type LlmUsageStatus = (typeof LLM_USAGE_STATUS_VALUES)[number];
 
 /**
+ * E4-1b: what a metered model call was for, when it was not the agent working in a Turn
+ * (`llm_usage.purpose`; llm-proxy's `LlmUsageRecord.purpose`). Absent on every other call:
+ *   - `memory`: the entry agent's long-term memory learning in the background
+ *     (docs/e4-entry-memory-plan-2026-12-10.md §5.3). It belongs to no Turn, so its `turn_id` is null.
+ *
+ * The caller names it itself (`MODEL_CALL_PURPOSE_HEADER`), so it only decides where a call is
+ * listed: budgets, allowed models and refusals never read it.
+ */
+export const LLM_USAGE_PURPOSE_VALUES = ['memory'] as const;
+export type LlmUsagePurpose = (typeof LLM_USAGE_PURPOSE_VALUES)[number];
+export const LlmUsagePurposeSchema = asEnum(LLM_USAGE_PURPOSE_VALUES);
+
+/**
  * Legacy 829: one usage record's `costUsd` is below this. `llm_usage.cost_usd` is
  * `numeric(18, 6)`, which cannot hold 10^12 USD or more, so the kernel refuses such a record on
  * its own rather than letting the insert fail its whole workspace group on every resend.
@@ -675,7 +688,9 @@ export const ProcedureStepReferenceReasonSchema = asEnum(PROCEDURE_STEP_REFERENC
  * platform service account), `human_api_key` (a person signs in with a password, not an API key),
  * `reserved_name` (a display name reserved for platform identities), `disabled` (the Principal is
  * disabled — a removed membership — and its role no longer means anything: a person who should be
- * back is added again, as a new membership, legacy 730). The console's copy is keyed by this type,
+ * back is added again, as a new membership, legacy 730), `not_addable_back` (C-010: `add_member` with
+ * a `principalId` that is no person's removed membership — a service account, or one that stopped
+ * belonging to the person since). The console's copy is keyed by this type,
  * so a new reason does not compile until it has copy. Values are only ever added.
  */
 export const PRINCIPAL_REFUSAL_REASON_VALUES = [
@@ -685,6 +700,7 @@ export const PRINCIPAL_REFUSAL_REASON_VALUES = [
   'human_api_key',
   'reserved_name',
   'disabled',
+  'not_addable_back',
 ] as const;
 export type PrincipalRefusalReason = (typeof PRINCIPAL_REFUSAL_REASON_VALUES)[number];
 export const PrincipalRefusalReasonSchema = asEnum(PRINCIPAL_REFUSAL_REASON_VALUES);
@@ -1413,7 +1429,8 @@ export const ChangeVerificationTriggerSchema = asEnum(CHANGE_VERIFICATION_TRIGGE
  * Where a system a pack needs (a connector it `requires`) stands in this workspace (S11 P1-E; S10
  * plan §3.3 I-P3: a gate is a code component, so a pack only checks it is in place):
  * `connected` — the workspace has a gate of that connector the platform has not cut off;
- * `can_enable` — the platform offers an instance of it the owner can enable here;
+ * `can_enable` — the platform offers an instance of it the owner can enable here, or the workspace's
+ *   owner detached a gate of it and can reattach it (C-011);
  * `needs_platform` — neither: a platform administrator has to add or turn on an instance first.
  * (P1-E2 dropped `can_connect`: a workspace connects only the four generic transports itself, and a
  * pack never requires one of those, so a pack's system could never be in it.)

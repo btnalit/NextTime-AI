@@ -3,6 +3,7 @@ import {
   UnstorableTextError,
   describeOutboundTargetRefusal,
   gateChangeRefusalMessage,
+  gateLogRefusalMessage,
 } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import {
@@ -96,14 +97,14 @@ describe('presentError', () => {
       });
       expect(shown.message).toContain('已被暂停');
       expect(shown.message).toContain('工作区所有者');
-      expect(shown.message).toContain('治理 → 评测');
+      expect(shown.message).toContain('评测');
       expect(shown.message).not.toContain('权限');
       for (const place of ['调用结果', '调用报错', 'Worker 启动', '系统提示词', '任务输入']) {
         expect(shown.message).not.toContain(place);
       }
       expect(shown.raw).toBe(message);
       expect(presentError(err, en).title).toBe('Agents paused');
-      expect(presentError(err, en).message).toContain('Govern → Evaluation');
+      expect(presentError(err, en).message).toContain('under Evaluation');
     }
   });
 
@@ -461,6 +462,23 @@ describe('operation_refused: the copy follows what the gate refused', () => {
     }
   });
 
+  it.each([
+    ['list_unset', '现在还一个都没点'],
+    ['not_listed', '没有点它的名'],
+    ['platform_unknown', '什么日志都不给读'],
+    ['list_unavailable', '没能从平台取到哪些平台服务的日志'],
+  ] as const)('log scope (legacy 1164), %s', (rule, says) => {
+    const reason = `operation_refused: ${gateLogRefusalMessage(rule, 'docker gate: operation "container.logs_tail" refused — container "nexttime-ai-kernel-1" is the platform\'s own service "kernel", which is not among the services named so far (named: none); no log was read')}`;
+    for (const text of [reason, JSON.stringify({ error: reason })]) {
+      const step = gateReasonNextStep(text, zh);
+      expect(step?.code).toBe('operation_refused');
+      expect(step?.message).toContain(says);
+      // The rule is for the reader of the audit, not of this line; and nothing was being changed.
+      expect(step?.message).not.toMatch(/log_scope|改动|重新发起/);
+      expect(gateReasonNextStep(text, en)?.message).toContain('nothing was read');
+    }
+  });
+
   it('a param only the gate sets: take it out of the manifest', () => {
     expect(gateReasonNextStep(`operation_refused: ${ownedParam}`, zh)?.message).toContain(
       '去掉这个参数后重新导入',
@@ -711,7 +729,7 @@ describe('legacy 700: the gate address is not an allowed target', () => {
     // Review #501: never sends the reader to the allow list (it skips every check).
     expect(general).not.toContain('允许列表');
     expect(ERROR_NEXT_STEPS.target_refused?.en).not.toContain('allow list');
-    expect(general).toContain('请平台管理员把它做成平台提供的门');
+    expect(general).toContain('需要平台管理员把它做成平台提供的门');
     expect(
       presentError(refused('platform-subnet', { reason: 'platform-subnet' }), zh).message,
     ).toBe(general);
@@ -790,7 +808,7 @@ describe('kernel codes with no console copy before', () => {
     ['runtime_unreachable', '「运行状态」'],
     ['no_previous_settings_version', '没有另一个活动镜像可以回滚'],
     ['depth_exceeded', '「派生链深度上限」'],
-    ['concurrency_exceeded', '「每用户并发 WorkerRun 数」'],
+    ['concurrency_exceeded', '「每用户并发 Worker 运行数」'],
     ['daily_cost_exceeded', '「每工作区日成本」'],
   ])('%s has a Chinese title and a next step', (code, step) => {
     const err = new HttpError('capability_error', 'kernel text in English', code);
@@ -816,9 +834,10 @@ describe('member-management refusals', () => {
     ['last_owner', '最后一位有效的所有者', '先把另一位成员设为所有者'],
     ['self_disable', '不能停用自己', '请另一位所有者来停用'],
     ['platform_managed', '由平台管理', '平台自己管理的身份'],
-    ['human_api_key', '人类用户用密码登录', '创建一个服务账号'],
+    ['human_api_key', '成员用密码登录', '创建一个服务账号'],
     ['reserved_name', '名称被保留', '换一个名字'],
-    ['disabled', '已停用', '角色和 API key 都不能再改'],
+    ['disabled', '已移出或停用', '角色和 API key 都不能再改'],
+    ['not_addable_back', '不能从这里加回来', '用「添加成员」按登录名添加'],
   ])('%s reads as its own refusal, not a generic conflict', (reason, title, step) => {
     const err = new HttpError('capability_error', 'kernel text in English', 'conflict', {
       reason,

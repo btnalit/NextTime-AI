@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import * as values from '@nexttime/shared/redaction';
 import * as records from '../../src/application/chat/tool-call-record.js';
 import * as stream from '../../src/governance/redaction/secret-stream.js';
-import * as values from '../../src/substrate/redaction/secret-values.js';
 import {
   type Reader,
   type RecordModule,
@@ -18,18 +18,26 @@ export const current: Reader = readerOf(values, stream, records as RecordModule)
 export const BASELINE_ROOT = join(import.meta.dirname, '.baseline');
 
 /** The modules' paths inside a release's sources: the three it is read with, and its frozen copy
- *  of v0.70.0's rules, which it reads every text with as well (its floor). */
-const VALUES = 'packages/kernel/src/substrate/redaction/secret-values.ts';
-const FROZEN = 'packages/kernel/src/substrate/redaction/secret-values-v0.70.0.ts';
+ *  of v0.70.0's rules, which it reads every text with as well (its floor). The rules were the
+ *  kernel's own up to v0.81.0 and are `@nexttime/shared/redaction` since. */
+const RULES = ['packages/shared/src/redaction', 'packages/kernel/src/substrate/redaction'];
+const VALUES = 'secret-values.ts';
+const FROZEN = 'secret-values-v0.70.0.ts';
 const STREAM = 'packages/kernel/src/governance/redaction/secret-stream.ts';
 const RECORDS = 'packages/kernel/src/application/chat/tool-call-record.ts';
+
+/** Where the rules are inside a release's sources in `dir`. */
+function rulesIn(dir: string): string | undefined {
+  return RULES.map((path) => join(dir, path)).find((path) => existsSync(join(path, VALUES)));
+}
 
 /** Where `tag`'s sources are, and whether they are there. */
 export function baselineAt(tag: string): { dir: string; present: boolean } {
   const dir = join(BASELINE_ROOT, tag);
   return {
     dir,
-    present: [VALUES, STREAM, RECORDS].every((path) => existsSync(join(dir, path))),
+    present:
+      rulesIn(dir) !== undefined && [STREAM, RECORDS].every((path) => existsSync(join(dir, path))),
   };
 }
 
@@ -88,16 +96,19 @@ export const releaseLessExceptions = new Map<string, number>();
  *  import there) — read without this checkout's floor exceptions (`withoutFloorExceptions`). */
 export async function released(tag: string): Promise<Reader> {
   const { dir, present } = baselineAt(tag);
-  if (!present)
+  const rules = rulesIn(dir);
+  if (!present || rules === undefined)
     throw new Error(`no sources of ${tag} under ${dir}: run test/redaction-fuzz/run.mjs`);
-  const v = (await import(join(dir, VALUES))) as ValuesModule;
+  const v = (await import(join(rules, VALUES))) as ValuesModule;
   const s = (await import(join(dir, STREAM))) as StreamModule;
   const r = (await import(join(dir, RECORDS))) as RecordModule;
   // A release before the floor (v0.70.0 itself) has no frozen copy: only its own lists.
-  const frozen = existsSync(join(dir, FROZEN)) ? ((await import(join(dir, FROZEN))) as object) : {};
+  const frozen = existsSync(join(rules, FROZEN))
+    ? ((await import(join(rules, FROZEN))) as object)
+    : {};
   for (const [list, count] of Object.entries({
-    ...withoutFloorExceptions(v, 'secret-values.ts'),
-    ...withoutFloorExceptions(frozen, 'secret-values-v0.70.0.ts'),
+    ...withoutFloorExceptions(v, VALUES),
+    ...withoutFloorExceptions(frozen, FROZEN),
   }))
     releaseLessExceptions.set(`${tag} ${list}`, count);
   return readerOf(v, s, r);

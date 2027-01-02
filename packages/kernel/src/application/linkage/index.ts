@@ -45,6 +45,9 @@
  * real target principal.
  */
 
+export { readSourceChatsOfWorkerRuns } from './chat-targets.js';
+export type { SourceChat } from './chat-targets.js';
+
 export { registerTaskUpdatedConsumer } from './task-consumer.js';
 export type { TaskUpdatedSource } from './task-consumer.js';
 

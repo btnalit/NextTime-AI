@@ -167,7 +167,7 @@ describe('TaskDetail', () => {
     // UI copy the i18n guard would otherwise flag.
     const impactText = within(confirm).getByTestId('confirm-impact').textContent;
     expect(impactText).toContain('运行中的');
-    expect(impactText).toContain('WorkerRun');
+    expect(impactText).toContain('Worker');
     expect(impactText).toContain('1');
     fireEvent.click(within(confirm).getByTestId('confirm-button'));
     await waitFor(() =>
@@ -185,17 +185,77 @@ describe('TaskDetail', () => {
       result: {
         summary: 'Restarted web-1.',
         findings: ['it was slow'],
-        factsToAssert: [{ a: 1 }],
-        evidence: [],
+        factIds: ['f-1'],
+        factsRejected: [],
         artifacts: [],
       },
     });
     expect(screen.getByText('Restarted web-1.')).toBeTruthy();
     expect(screen.getByText('it was slow')).toBeTruthy();
-    expect(screen.getByText(/1 条事实/)).toBeTruthy();
+    expect(screen.getByTestId('task-result-counts').textContent).toBe('1 条事实写进图谱');
+    expect(screen.queryByTestId('task-facts-refused')).toBeNull();
     cleanup();
     renderDetail({ status: 'completed', result: { raw: true } });
     expect(document.querySelector('.code-block')?.textContent).toContain('"raw": true');
+  });
+
+  it('says which facts of the report are not in the graph, by why, and what would have them written (legacy 1186)', () => {
+    const undeclared = { reason: 'assert_fact_not_declared', detail: 'kernel words' };
+    renderDetail({
+      status: 'completed',
+      result: {
+        summary: 'looked',
+        factIds: [],
+        factsRejected: [
+          { index: 0, linkType: 'runs_on', ...undeclared },
+          { index: 1, linkType: 'mentions', ...undeclared },
+          { index: 2, linkType: 'runs_on', ...undeclared },
+        ],
+      },
+    });
+    expect(screen.queryByTestId('task-result-counts')).toBeNull();
+    const refused = screen.getByTestId('task-facts-refused');
+    expect(refused.querySelector('summary')?.textContent).toBe('3 条事实没有写进图谱');
+    expect(refused.querySelector('summary .icon-chevron')).toBeTruthy();
+    const reasons = () =>
+      within(screen.getByTestId('task-facts-refused'))
+        .getAllByTestId('task-facts-refused-reason')
+        .map((line) => {
+          const [named = '', ...why] = (line.textContent ?? '').split('：');
+          return [`：${why.join('：')}`, named];
+        });
+    expect(reasons()).toEqual([
+      [
+        '：这个 Worker 的能力清单里没有「断言事实」，所以它报告的事实不写进图谱。要写，就在步骤或 Worker 定义的能力里加上「断言事实」。',
+        expect.stringMatching(/^runs_on（2 条）、mentions$/),
+      ],
+    ]);
+    cleanup();
+
+    // Some written, the others refused for reasons of their own; a code this console does not know
+    // is not shown.
+    renderDetail({
+      status: 'completed',
+      result: {
+        summary: 'looked',
+        factIds: ['f-1', 'f-2'],
+        factsRejected: [
+          { index: 0, linkType: 'made_up', reason: 'undeclared_link_type' },
+          { index: 2, linkType: 'runs_on', reason: 'domain_range_violation' },
+          { index: 3, linkType: 'guards', reason: 'meta_ontology_type' },
+          { index: 4, linkType: 'mentions', reason: 'object_not_found' },
+          { index: 5, linkType: 'later', reason: 'a_newer_reason' },
+        ],
+      },
+    });
+    expect(screen.getByTestId('task-result-counts').textContent).toBe('2 条事实写进图谱');
+    expect(reasons()).toEqual([
+      ['：工作区的本体里没有这种关系。', 'made_up'],
+      ['：工作区的本体里，这种关系连接的不是这两类对象。', 'runs_on'],
+      ['：它指向平台自己的记录，Worker 不能写。', 'guards'],
+      ['：它指向的对象不存在。', 'mentions'],
+      ['：平台没有接受。', 'later'],
+    ]);
   });
 
   it('counts only what came with the result, and nothing when nothing did', () => {
@@ -207,7 +267,7 @@ describe('TaskDetail', () => {
       result: { summary: 'done', evidence: [{}, {}], proposedOperations: [{}], proposedSkill: {} },
     });
     expect(screen.getByTestId('task-result-counts').textContent).toBe(
-      '2 条证据 · 1 个提议的操作 · 1 个提议的技能',
+      '2 条证据 · 1 个提议的动作 · 1 个提议的技能',
     );
   });
 
@@ -330,7 +390,6 @@ describe('TaskDetail', () => {
       result: {
         summary: 'Restarted web-1 with PGPASSWORD=[redacted].',
         findings: [],
-        factsToAssert: [],
         evidence: [],
         artifacts: [],
       },
@@ -344,7 +403,6 @@ describe('TaskDetail', () => {
       result: {
         summary: 'Restarted web-1.',
         findings: [],
-        factsToAssert: [],
         evidence: [],
         artifacts: [],
       },
@@ -358,7 +416,6 @@ describe('TaskDetail', () => {
       result: {
         summary: 'ok',
         findings: [],
-        factsToAssert: [],
         evidence: [],
         artifacts: [
           { path: '/workspace/report.md', description: 'inventory', content: '# Report\nok' },
@@ -524,13 +581,13 @@ describe('TaskDetail', () => {
       // An agent's verify-step report reads as the agent's, acting for Alice — not Alice's own call.
       const taskOutcome = within(section).getByTestId('outcome-value');
       expect(taskOutcome.getAttribute('data-basis')).toBe('agent_reported');
-      expect(taskOutcome.textContent).toContain('agent 校验步骤上报（代表 Alice）');
+      expect(taskOutcome.textContent).toContain('智能体校验步骤上报（代表 Alice）');
       // S11 W1a: the agent's own report is shown, and said not to count toward attainment.
       const proxyNote = within(taskOutcome).getByTestId('outcome-proxy-note').textContent;
       expect(proxyNote).toContain('代理指标，不计入达成率');
       expect(proxyNote).toContain('达成率只算请求人的确认和平台验收检查');
       expect(within(section).getByText('diagnose-flow v3')).toBeTruthy();
-      expect(within(section).getByText('agent 自报')).toBeTruthy();
+      expect(within(section).getByText('智能体自报')).toBeTruthy();
       expect(screen.getByTestId('task-turn-link').getAttribute('href')).toBe('#/work/chats/chat-1');
       // The Turn's own outcome: nobody marked it yet.
       expect(within(section).getAllByText('未记录')).toHaveLength(1);
@@ -800,7 +857,7 @@ describe('TaskDetail observation scope', () => {
       }),
     );
     const scope = await screen.findByTestId('task-observe-scope');
-    expect(screen.getByText('观察范围')).toBeTruthy();
+    expect(screen.getByText('读取范围')).toBeTruthy();
     await waitFor(() => expect(scope.textContent).toContain('Fixture CMDB'));
     expect(within(scope).getAllByTestId('task-observe-scope-gate')).toHaveLength(1);
     expect(scope.textContent).toContain('只能读取这些门');
@@ -822,7 +879,7 @@ describe('TaskDetail observation scope', () => {
     renderDetail();
     await screen.findByTestId('task-detail');
     expect(screen.queryByTestId('task-observe-scope')).toBeNull();
-    expect(screen.queryByText('观察范围')).toBeNull();
+    expect(screen.queryByText('读取范围')).toBeNull();
   });
 });
 
@@ -833,7 +890,7 @@ describe('TaskDetail evaluation purpose', () => {
     const purpose = await screen.findByTestId('task-purpose');
     expect(purpose.textContent).toContain('评测试跑');
     expect(purpose.textContent).toContain('不能出网');
-    expect(purpose.textContent).toContain('治理 → 评测');
+    expect(purpose.textContent).toContain('评测');
     expect(screen.getByTestId('task-on-behalf-of').textContent).toContain('评测服务');
     expect(screen.getByTestId('task-on-behalf-of').textContent).not.toContain('__');
   });

@@ -202,6 +202,9 @@ function UsageBody({
   readonly lang: Lang;
 }) {
   const totals = windowTotals(data);
+  // Nothing here mentions it until there is some. The label is the entry container's own word
+  // (E4 plan §5.3), so memory being off does not by itself rule it out.
+  const withMemory = totals.memoryCalls > 0;
   const activeDay = active !== null ? data.days.find((day) => day.date === active) : undefined;
   const top = niceCeiling(Math.max(0, ...data.days.map((day) => metricValue(day, metric))));
 
@@ -224,8 +227,22 @@ function UsageBody({
             </>
           )}
         </div>
-        <Figures figures={activeDay ?? totals} testId={`${testId}-figures`} t={t} lang={lang} />
+        <Figures
+          figures={activeDay ?? totals}
+          withMemory={withMemory}
+          testId={`${testId}-figures`}
+          t={t}
+          lang={lang}
+        />
       </div>
+      {withMemory ? (
+        <p className="text-3 text-small" data-testid={`${testId}-memory-note`}>
+          {t(
+            '记忆学习是智能体在后台整理长期记忆时的模型调用：不算在任何一轮对话里，已包含在上面的费用和调用里，也计入日成本上限。',
+            'Memory learning is the model calls agents make in the background to build their long-term memory. They belong to no chat turn; the cost and calls above include them, and so does the daily cost limit.',
+          )}
+        </p>
+      ) : null}
 
       {windowIsEmpty(data) ? (
         <EmptyState
@@ -275,7 +292,7 @@ function UsageBody({
             data={[...data.days].reverse()}
             getRowId={(day) => day.date}
             rowTestId={(day) => `${testId}-day-${day.date}`}
-            columns={dayColumns(t, lang)}
+            columns={dayColumns(t, lang, withMemory)}
           />
         </details>
       )}
@@ -292,14 +309,18 @@ function DayTime({ date, lang }: { readonly date: string; readonly lang: Lang })
 /** The readout's figures: cost first (with how many calls had no price), then calls, the calls the
  *  platform stopped before any model saw them (a spent daily budget, a model the workspace does not
  *  allow: 「平台拦下」, not a model refusing a request, #1758 UX P3) and tokens. Values lead, in the
- *  text ink. */
+ *  text ink. `withMemory` (E4-1b): the window has background memory learning, so what it took of the
+ *  cost and the calls is a figure too — on every day of the window, so the chart under the readout
+ *  stays where it is as the pointer moves over it. */
 function Figures({
   figures,
+  withMemory,
   testId,
   t,
   lang,
 }: {
   readonly figures: LlmUsageFiguresWire;
+  readonly withMemory: boolean;
   readonly testId: string;
   readonly t: Translate;
   readonly lang: Lang;
@@ -325,6 +346,12 @@ function Figures({
             {formatTokens(figures.inputTokens, lang)} / {formatTokens(figures.outputTokens, lang)}
           </dd>
         </div>
+        {withMemory ? (
+          <div>
+            <dt>{t('其中记忆学习', 'Of which memory learning')}</dt>
+            <dd data-testid={`${testId}-memory`}>{memoryFigure(figures, t, lang)}</dd>
+          </div>
+        ) : null}
       </dl>
       {figures.unpricedCalls > 0 ? (
         <p className="usage-figures-note text-3 text-small" data-testid={`${testId}-unpriced`}>
@@ -471,9 +498,20 @@ function GroupName({
   );
 }
 
+/** What memory learning took: 「$0.12 · 3 次」. */
+function memoryFigure(figures: LlmUsageFiguresWire, t: Translate, lang: Lang): string {
+  const cost = formatCost(figures.memoryCostUsd);
+  const calls = formatCount(figures.memoryCalls, lang);
+  return t(
+    `${cost} · ${calls} 次`,
+    `${cost} · ${calls} ${figures.memoryCalls === 1 ? 'call' : 'calls'}`,
+  );
+}
+
 function dayColumns(
   t: Translate,
   lang: Lang,
+  withMemory: boolean,
 ): readonly DataTableColumn<UsageDailyWire['days'][number]>[] {
   return [
     {
@@ -516,5 +554,16 @@ function dayColumns(
       cellClassName: 'tabular-nums',
       cell: (day) => formatCount(day.unpricedCalls, lang),
     },
+    ...(withMemory
+      ? [
+          {
+            id: 'memory',
+            header: t('其中记忆学习', 'Of which memory learning'),
+            priority: 'low' as const,
+            cellClassName: 'tabular-nums',
+            cell: (day: UsageDailyWire['days'][number]) => memoryFigure(day, t, lang),
+          },
+        ]
+      : []),
   ];
 }

@@ -313,6 +313,7 @@ describe('per-caller credentials and the per-route allow-list (R-03)', () => {
       '/internal/egress': ['egress-proxy'],
       '/internal/gates/announce': ['gate', 'gate-host'],
       '/internal/gates/:gateId/change-scope': ['gate'],
+      '/internal/gates/:gateId/log-scope': ['gate'],
       '/internal/gate-host/instances': ['gate-host'],
       '/internal/metrics': ['kernel'],
     });

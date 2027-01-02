@@ -366,7 +366,7 @@ describe('goal operations on the goal page (S11 GO6)', () => {
     const confirm = await screen.findByTestId('goal-op-confirm-confirm');
     await waitFor(() =>
       expect(within(confirm).getByTestId('confirm-impact').textContent).toMatch(
-        /注意：步骤「apply」的 Worker 要操作门「cert-gate」，请求人现在没有这个门的权限.*可以请工作区所有者在「成员」给请求人开通/,
+        /注意：步骤「apply」的 Worker 要操作门「cert-gate」，请求人现在没有这个门的权限.*可以由工作区所有者在「成员」给请求人开通/,
       ),
     );
   });
@@ -409,7 +409,7 @@ describe('goal operations on the goal page (S11 GO6)', () => {
     fireEvent.click(within(confirm).getByTestId('confirm-button'));
     await waitFor(() =>
       expect(confirm.textContent).toContain(
-        '计划用到的模型「gone-model」现在不在模型目录里，确认没有通过。平台管理员在「平台 → 模型与供应商」里重新提供它之后，可以再确认；也可以驳回，让助手换个做法。',
+        '计划用到的模型「gone-model」现在不在模型目录里，确认没有通过。平台管理员在「平台 → 模型与供应商」里重新提供它之后，可以再确认；也可以驳回，让智能体换个做法。',
       ),
     );
     expect(confirm.textContent).not.toContain('不能再确认了');

@@ -94,8 +94,8 @@ export function operationOriginItem(
         {origin === 'import' ? (
           <span className="text-3 text-small" data-testid="operation-detail-origin-note">
             {t(
-              '门自己声明的 Operation，导入它的清单时写入。',
-              'An Operation the gate declares itself, written when its manifest was imported.',
+              '门自己声明的动作，导入它的清单时写入。',
+              'An action the gate declares itself, written when its manifest was imported.',
             )}
           </span>
         ) : origin === 'agent' && status === 'draft' ? (

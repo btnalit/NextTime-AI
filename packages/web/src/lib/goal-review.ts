@@ -257,10 +257,10 @@ export const REVIEW_UNAVAILABLE_TEXT: Readonly<
     '请求人现在不能启动评审（权限变了）',
     'The requester can no longer start the review (their permissions changed)',
   ],
-  reviewer_task_missing: ['评审任务不见了', 'The reviewer’s Task is gone'],
+  reviewer_task_missing: ['评审任务不见了', 'The reviewer’s task is gone'],
   reviewer_failed: [
-    '评审任务没有完成（失败、超时或被终止）',
-    'The reviewer’s Task did not complete (it failed, timed out or was stopped)',
+    '评审任务没有完成（失败、超时或被停止）',
+    'The reviewer’s task did not complete (it failed, timed out or was stopped)',
   ],
   report_unreadable: ['读不懂评审的报告', 'The reviewer’s report could not be read'],
   criteria_unassessed: [

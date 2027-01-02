@@ -364,7 +364,7 @@ describe('AuditPage entry points', () => {
     const objects = await screen.findAllByTestId('audit-object');
     expect(objects.map((object) => object.textContent)).toEqual([
       '目标0f8c3706',
-      'Operationcontainer_restart',
+      '动作container_restart',
     ]);
     expect(screen.getAllByTestId('audit-row')[0]?.textContent).toContain('已暂停');
   });
@@ -554,7 +554,7 @@ describe('AuditPage entry points', () => {
       .map((option) => (option as HTMLOptionElement).value);
     expect(top).toEqual(['', 'p-1', 'p-new-bob']);
     const group = screen.getByTestId('audit-actor-disabled') as HTMLOptGroupElement;
-    expect(group.label).toBe('已停用的成员（含之前的成员资格）');
+    expect(group.label).toBe('已移出和停用的（含之前的成员资格）');
     expect([...group.querySelectorAll('option')].map((option) => option.value)).toEqual([
       'p-old-bob',
     ]);
@@ -578,7 +578,7 @@ describe('AuditPage entry points', () => {
     });
     renderPage(http, { actionRequestId: 'ar-1' });
     const notice = await screen.findByTestId('approval-context-unavailable');
-    expect(notice.textContent).toContain('操作员和工作区所有者');
+    expect(notice.textContent).toContain('运维和工作区所有者');
     const detail = openRow(await screen.findByTestId('audit-row'));
     expect(within(detail).getByTestId('audit-request-not-readable')).toBeTruthy();
     expect(within(detail).queryByTestId('audit-row-open')).toBeNull();
@@ -745,7 +745,7 @@ describe('AuditPage entry points', () => {
       '全部',
       '本人',
       '管理员智能体',
-      '入口智能体',
+      '智能体',
       'Worker',
       '服务账号',
       '成员的 MCP 会话',
@@ -1047,7 +1047,7 @@ describe('AuditPage entry points', () => {
     );
     // Legacy 666: why authorization refused it, in words (lib/errors.ts), beside the code.
     expect(within(rowOf('list_grants')).getByTestId('audit-refused-reason').textContent).toBe(
-      '不在这个 Handle 被授予的能力范围内',
+      '不在这个会话凭证被授予的能力范围内',
     );
     // Review of #1038 (P3-2): the admin agent's own refusal records `admin_agent_only` as its code
     // and no reason; it is worded all the same.
@@ -1306,6 +1306,100 @@ describe('AuditPage pickers', () => {
     expect(document.body.textContent).toContain('你的角色读不到完整列表');
     expect(comboboxOptionValues(box)).toContain('ar-9');
     expect(http.calls.find((c) => c.name === 'resolve_refs')?.params).toEqual({ ids: ['ar-9'] });
+  });
+
+  it('C-021: 时间 asks for a recent span or for a stretch, as parameters of their own, and stands in the address', async () => {
+    const http = scriptedHttp({
+      audit_query: (params) => {
+        const { createdFrom, createdBefore } = params as Record<string, string | undefined>;
+        const backwards = (createdBefore ?? '9') <= (createdFrom ?? '');
+        return { items: backwards ? [] : [auditRow()] };
+      },
+      list_principals: principalsPage,
+      list_gatekeepers: () => ({ items: [] }),
+      resolve_refs: () => ({ items: [] }),
+      get_workspace: () => ({
+        id: 'ws-1',
+        name: 'Acme',
+        caller: { id: 'p-1', role: 'owner', displayName: 'Alice', kind: 'human' },
+      }),
+    });
+    renderPage(http);
+    const time = await screen.findByLabelText('时间');
+    const last = () => logPages(http).at(-1)?.params as Record<string, unknown>;
+    await waitFor(() => expect(last()).toEqual({ filter: { excludeReads: true }, limit: 50 }));
+
+    const before = Date.now();
+    fireEvent.change(time, { target: { value: '24h' } });
+    await waitFor(() => expect(last().createdFrom).toBeTypeOf('string'));
+    const since = Date.parse(last().createdFrom as string) + 24 * 3_600_000;
+    expect(since).toBeGreaterThanOrEqual(before);
+    expect(since).toBeLessThanOrEqual(Date.now());
+    expect(last()).toEqual({
+      filter: { excludeReads: true },
+      createdFrom: last().createdFrom,
+      limit: 50,
+    });
+    expect(window.location.hash).toBe('#/govern/audit?within=24h');
+    // The span is one question however often the page renders.
+    const asked = logPages(http).length;
+    fireEvent.click(screen.getByTestId('audit-export'));
+    expect(logPages(http)).toHaveLength(asked);
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    expect(screen.getByTestId('audit-save-filter')).toBeTruthy();
+
+    // 指定时间 starts from this morning; the other end stays open until it is given one.
+    fireEvent.change(time, { target: { value: 'stretch' } });
+    const from = await screen.findByLabelText('从');
+    expect((from as HTMLInputElement).value).toMatch(/T00:00$/);
+    fireEvent.change(from, { target: { value: '2026-12-25T23:00' } });
+    fireEvent.blur(from);
+    const to = screen.getByLabelText('到') as HTMLInputElement;
+    // Left with a date and no time, which to the page is an empty value: what was typed goes, and
+    // it says so — the list was never asked about it.
+    const half = (value: boolean) =>
+      Object.defineProperty(to, 'validity', { value: { badInput: value }, configurable: true });
+    const rewritten = vi.spyOn(to, 'value', 'set');
+    const askedOnce = logPages(http).length;
+    half(true);
+    fireEvent.blur(to);
+    expect(screen.getByTestId('audit-time-to-dropped').textContent).toContain('「到」没有填全');
+    expect(rewritten).toHaveBeenCalledWith('');
+    rewritten.mockRestore();
+    expect(logPages(http)).toHaveLength(askedOnce);
+    half(false);
+    fireEvent.focus(to);
+    expect(screen.queryByTestId('audit-time-to-dropped')).toBeNull();
+    fireEvent.change(to, { target: { value: '2026-12-26T07:00' } });
+    fireEvent.blur(to);
+    const stretch = {
+      createdFrom: new Date('2026-12-25T23:00').toISOString(),
+      createdBefore: new Date('2026-12-26T07:00').toISOString(),
+    };
+    await waitFor(() =>
+      expect(last()).toEqual({ filter: { excludeReads: true }, ...stretch, limit: 50 }),
+    );
+    expect(window.location.hash).not.toContain('within');
+
+    // Another filter keeps the time; a stretch that runs backwards says why it is empty.
+    fireEvent.change(screen.getByLabelText('经由'), { target: { value: 'handle' } });
+    await waitFor(() => expect(last()).toMatchObject(stretch));
+    expect(screen.queryByTestId('audit-time-backwards')).toBeNull();
+    fireEvent.change(to, { target: { value: '2026-12-25T07:00' } });
+    fireEvent.blur(to);
+    expect(await screen.findByTestId('audit-time-backwards')).toBeTruthy();
+    // No record falls in between, a read no more than anything else.
+    expect((await screen.findByTestId('audit-empty')).textContent).not.toContain('读操作');
+    half(true);
+    fireEvent.blur(to);
+    expect(screen.getByTestId('audit-time-to-dropped').textContent).toContain('仍按原来的时间');
+    expect(to.value).toBe('2026-12-25T07:00');
+    half(false);
+
+    fireEvent.click(screen.getByTestId('audit-filters-reset'));
+    await waitFor(() => expect(window.location.hash).toBe('#/govern/audit'));
+    expect(screen.queryByLabelText('从')).toBeNull();
+    expect((time as HTMLSelectElement).value).toBe('');
   });
 
   it('resource id: typing narrows a loaded list in the browser, and an id it does not hold can still be asked for', async () => {

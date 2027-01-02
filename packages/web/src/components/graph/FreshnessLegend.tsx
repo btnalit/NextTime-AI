@@ -5,7 +5,7 @@ import {
   freshnessLabel,
 } from '../../lib/graph-freshness.js';
 import { useT } from '../../lib/i18n.js';
-import { Icon } from '../ui/Icon.js';
+import { Icon } from '../kit/icon.js';
 
 /**
  * components/graph/FreshnessLegend: what each freshness colour means and the window it is judged
@@ -16,13 +16,13 @@ import { Icon } from '../ui/Icon.js';
 export function FreshnessLegend() {
   const t = useT();
   return (
-    <details className="disclosure graph-legend" data-testid="graph-legend">
+    <details className="catalog-fold graph-legend" data-testid="graph-legend">
       <summary>
-        <Icon name="chevron-right" size="s" className="icon-chevron" />
+        <Icon name="chevron-right" className="icon-chevron" />
         {t('新鲜度图例', 'Freshness legend')} · {t('窗口', 'window')}{' '}
         {freshnessLabel(formatWindow(OBSERVATION_WINDOW_MS), t)}
       </summary>
-      <div className="disclosure-body">
+      <div className="graph-fold-body">
         <ul className="graph-legend-list">
           {FRESHNESS_LEGEND.map((row) => (
             <li key={row.kind} className="graph-legend-row">

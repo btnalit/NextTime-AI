@@ -14,6 +14,7 @@ export type {
   HostedGateDefinition,
   HostedGateInstanceOutcome,
   HostedGateInstanceRefusal,
+  OperationCutoff,
   OperationPlatformStatus,
   SelfConnectionPolicy,
 } from './store.js';
@@ -28,6 +29,7 @@ export {
   displayedGateInstance,
   findGateLinkByGate,
   findGateLinkByGatekeeper,
+  gateCutOff,
   hostedDefinitionOf,
   getConnector,
   getGateInstance,
@@ -46,6 +48,7 @@ export {
   platformTrustOf,
   readCatalogGateHealths,
   readChangeScopeAllowed,
+  readLogScopeAllowed,
   readConnectorMode,
   readDisabledOperations,
   readGatekeeperPlatformPolicies,
@@ -56,6 +59,7 @@ export {
   revokeExternalRuntime,
   selfConnectionSuspended,
   setChangeScopeAllowed,
+  setLogScopeAllowed,
   updateConnector,
   updateGateInstance,
   upsertAnnouncement,
@@ -123,6 +127,14 @@ export {
   manifestDigest,
   toWireGateOperation,
 } from './manifest-review.js';
+export type {
+  GovernedRequestInput,
+  GovernedRequestOrigin,
+  GovernedRequestRefusal,
+  GovernedRequestResult,
+  GovernedRequestWorker,
+} from './governed-request.js';
+export { principalRoleOf, raiseGovernedRequest } from './governed-request.js';
 export type { ExecuteAccess } from './execute-access.js';
 export {
   entryGatekeeperIds,

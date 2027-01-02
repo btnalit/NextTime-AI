@@ -71,7 +71,7 @@ describe('CheckpointCard (GO19a-2)', () => {
     expect(screen.getByTestId('checkpoint-prompt').textContent).toBe(
       '三台都换吗？\n先看过检查结果再答。',
     );
-    expect(card.textContent).toContain('问题由入口智能体写');
+    expect(card.textContent).toContain('问题由智能体写');
     const facts = screen.getByTestId('checkpoint-facts').textContent;
     expect(facts).toContain('换三台的证书');
     expect(facts).toContain('Lin');

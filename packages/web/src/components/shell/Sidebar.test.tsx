@@ -60,13 +60,13 @@ describe('Sidebar', () => {
     expect(screen.queryByTestId('nav-members')).toBeNull();
   });
 
-  it('#541 acceptance P2: 审批中心 shows only for a role that reads the queue (operator, owner)', () => {
-    for (const [role, shown] of [
-      ['owner', true],
-      ['operator', true],
-      ['builder', false],
-      ['member', false],
-      ['auditor', false],
+  it('#541 acceptance P2, C-017: 审批中心 leads a role that reads the queue to it, a member to their own requests, and is not shown to an auditor', () => {
+    for (const [role, href] of [
+      ['owner', '#/work/approvals'],
+      ['operator', '#/work/approvals'],
+      ['builder', '#/work/approvals/mine'],
+      ['member', '#/work/approvals/mine'],
+      ['auditor', undefined],
     ] as const) {
       render(
         <Sidebar
@@ -78,7 +78,7 @@ describe('Sidebar', () => {
           onLogout={vi.fn()}
         />,
       );
-      expect(screen.queryByTestId('nav-approvals') !== null, role).toBe(shown);
+      expect(screen.queryByTestId('nav-approvals')?.getAttribute('href'), role).toBe(href);
       expect(screen.getByTestId('nav-chats')).toBeTruthy();
       cleanup();
     }
@@ -194,13 +194,13 @@ describe('Sidebar', () => {
     expect(screen.queryByText('本工作区')).toBeNull();
   });
 
-  it('D9: a group a role cannot use is not rendered at all — 审批 for a builder, 管理 for a member', () => {
+  it('D9: a group a role cannot use is not rendered at all — 审批 for an auditor, 管理 for a member', () => {
     render(
       <Sidebar
         active="chats"
         pendingCount={null}
         workspaceName="Acme"
-        role={{ kind: 'known', role: 'builder' }}
+        role={{ kind: 'known', role: 'auditor' }}
         authMode="apiKey"
         onLogout={vi.fn()}
       />,
@@ -218,7 +218,6 @@ describe('Sidebar', () => {
         onLogout={vi.fn()}
       />,
     );
-    expect(screen.queryByTestId('nav-section-approve')).toBeNull();
     expect(screen.queryByTestId('nav-section-capability')).toBeNull();
     expect(screen.queryByTestId('nav-section-manage')).toBeNull();
     expect(screen.getByTestId('nav-section-home')).toBeTruthy();
@@ -891,7 +890,7 @@ describe('Sidebar', () => {
           .getAllByRole('group')
           .map((group) => group.getAttribute('aria-label')),
       ).toEqual(['最近', '其他工作区']);
-      expect(optionTexts()).toEqual(['BBeta成员', 'AAcme所有者 · 当前', 'GGamma操作员']);
+      expect(optionTexts()).toEqual(['BBeta成员', 'AAcme所有者 · 当前', 'GGamma运维']);
 
       const box = screen.getByRole('combobox', { name: '搜索工作区' });
       fireEvent.keyDown(box, { key: 'ArrowUp' });
@@ -901,7 +900,7 @@ describe('Sidebar', () => {
       fireEvent.change(box, { target: { value: 'nope' } });
       expect(screen.getByText('没有找到「nope」')).toBeTruthy();
       fireEvent.change(box, { target: { value: 'gam' } });
-      expect(optionTexts()).toEqual(['GGamma操作员']);
+      expect(optionTexts()).toEqual(['GGamma运维']);
       fireEvent.keyDown(box, { key: 'Enter' });
       expect(onSwitchWorkspace).toHaveBeenCalledWith('ws-3');
     });
@@ -1058,7 +1057,7 @@ describe('MobileTopBar', () => {
       />,
     );
     // Legacy 354: in the viewer's language.
-    expect(screen.getByText('NextTime AI · Acme · 操作员及以上')).toBeTruthy();
+    expect(screen.getByText('NextTime AI · Acme · 运维及以上')).toBeTruthy();
   });
 
   // Legacy 596 (UX on #924, P2-1): at this width the top bar is the only place the workspace shows

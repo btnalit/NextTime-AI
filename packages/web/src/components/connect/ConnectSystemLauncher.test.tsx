@@ -584,7 +584,7 @@ describe('ConnectSystemLauncher — hosted path from the workspace page (non-adm
     fireEvent.click(await screen.findByTestId('launcher-gate-docker-prod'));
     next();
     expect(screen.getByTestId('launcher-workspace-enable-not-ready').textContent).toMatch(
-      /还没有声明任何 Operation/,
+      /还没有声明任何动作/,
     );
     expect(screen.queryByTestId('launcher-workspace-enable-button')).toBeNull();
   });
@@ -623,7 +623,7 @@ describe('ConnectSystemLauncher — hosted path from the workspace page (non-adm
     const ownerOnly = await screen.findByTestId('launcher-workspace-enable-owner-only');
     // #1521 UX acceptance: it shows up once enabled (reads need no grant); writes need one.
     expect(ownerOnly.textContent).toContain(
-      '所有者启用后，它会出现在你的「系统与授权」里，写操作还要所有者授权给你。',
+      '所有者启用后，它会出现在你的「系统与授权」里，执行类动作还要所有者授权给你。',
     );
     expect(screen.queryByTestId('launcher-workspace-enable-request')).toBeNull();
     expect(screen.queryByTestId('launcher-workspace-enable-button')).toBeNull();
@@ -1034,7 +1034,7 @@ describe('ConnectSystemLauncher — "我的智能体现在能用它吗？" (cons
       }),
     );
     const direct = await screen.findByTestId('launcher-agent-usability-direct');
-    expect(direct.textContent).toContain('2 个只读操作');
+    expect(direct.textContent).toContain('2 个只读动作');
     expect(screen.getByTestId('launcher-try-in-chat-button').getAttribute('href')).toBe(
       '#/work/chats',
     );
@@ -1063,6 +1063,34 @@ describe('ConnectSystemLauncher — "我的智能体现在能用它吗？" (cons
     expect(down.textContent).toContain('不可达');
     expect(down.textContent).not.toContain('已经可以直接调用');
     expect(screen.queryByTestId('launcher-agent-usability-direct')).toBeNull();
+  });
+
+  it('a gate that refuses some of its own Operations is said to, not "already usable" (legacy 1185)', async () => {
+    await reachHandshake(
+      () =>
+        readiness({
+          ready: true,
+          gates: [
+            readinessGate({
+              gateId: 'gk-9',
+              name: 'Docker prod',
+              observeOperationCount: 2,
+              publishedOperationCount: 2,
+            }),
+          ],
+        }),
+      availableRow({ health: 'misconfigured' }),
+    );
+    const usability = await screen.findByTestId('launcher-agent-usability-misconfigured');
+    expect(usability.textContent).toContain('门自己不放行的那些动作，要等它的配置改好');
+    expect(usability.textContent).not.toContain('已经可以直接调用');
+    expect(usability.querySelector('a')?.getAttribute('href')).toBe('#/govern/systems/gk-9');
+    expect(screen.getByTestId('launcher-handshake-health').textContent).toBe('配置不全');
+    expect(screen.queryByTestId('launcher-handshake-ok')).toBeNull();
+    // A workspace reader's catalog row names no Operation; the platform side does.
+    const notice = screen.getByTestId('launcher-unusable-operations');
+    expect(notice.textContent).toContain('请门的维护者');
+    expect(screen.queryByTestId('launcher-unusable-operations-name')).toBeNull();
   });
 
   it('via_worker: names the Worker(s) that cover it', async () => {

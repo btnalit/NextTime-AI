@@ -607,6 +607,8 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
       // F5: the line it is held to is not the reviewer's to read.
       expect(JSON.stringify(task.input)).not.toContain('passAt');
+      // RS4-3: nor what was spent in money, which is the owner's to read.
+      expect(JSON.stringify(task.input)).not.toMatch(/"[^"]*(usd|price)[^"]*":/i);
       const spawned = supervisor.spawnCalls.find((input) => input.taskId === task.id);
       expect(spawned?.egressDenyAll).toBe(true);
       // N6: and pi's built-in tools only read files.

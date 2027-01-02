@@ -21,16 +21,15 @@ import type { ResolvedCaller } from './resolve-caller.js';
 
 /**
  * Integration tests (real Postgres; auto-skip without DATABASE_URL) for GO19-0
- * (docs/procedure-steps-in-goals-design-2026-12-22.md §12): this version is what a later one, which
- * runs `operation` steps, is rolled back to. So a goal holding them — written here straight to the
- * tables, as nothing in this version writes one — reads whole on every goal read, ended or not, with
- * its text masked; an advance that reaches such a step pauses the run for a person and starts, fails
- * and retries nothing; and nobody can propose, revise into or confirm one. An `approval` step runs
- * (GO19a, `goal-step-approvals.integration.test.ts`); here it is read, and still refused from a
- * person.
+ * (docs/procedure-steps-in-goals-design-2026-12-22.md §12): a goal holding steps of the other two
+ * kinds — written here straight to the tables — reads whole on every goal read, ended or not, with
+ * its text masked. How an `operation` step runs is `goal-step-operation-runs.integration.test.ts`'s
+ * (GO19b) and what a plan may hold of one `goal-step-operations.integration.test.ts`'s; how an
+ * `approval` step does, `goal-step-approvals.integration.test.ts`'s (GO19a) — here it is refused
+ * with a credential in its question.
  * A stored check's `intent` (RS2) reads as it is stored, and only the goal's own checks take one.
  * A Worker step's `observe_compare` check (OC-0, docs/reading-compare-check-design-2026-12-31.md §7)
- * is one a later version makes: the same holds of its step as of an `operation` one. What a
+ * is one a later version makes: an advance that reaches its step pauses the run for a person. What a
  * verification round a later version opened of it comes to is `advancer.integration.test.ts`'s.
  *
  * Every run this file moves is left with no `next_tick_at`, so no advancer of another file claims
@@ -392,77 +391,6 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
     });
 
-    it('an advance that reaches an operation step pauses the run for a person: nothing started, and again after a resume', async () => {
-      const spawned = supervisor.spawnCalls.length;
-      const goalRunId = await startStored([withoutDependsOn(ACT)]);
-      for (let round = 0; round < 2; round += 1) {
-        expect(await advance(goalRunId)).toEqual({
-          status: 'paused',
-          pause_reason: 'needs_decision',
-        });
-        expect(await stepRow(goalRunId, 'act')).toMatchObject({
-          status: 'ready',
-          attempt_count: 0,
-        });
-        expect(await lastPauseDetail(goalRunId)).toBe(
-          'step "act": this version does not run operation steps — resume the run once the platform does, or cancel it',
-        );
-        if (round === 0) await call('resume_goal', { goalRunId });
-      }
-      expect(await taskCount(goalRunId)).toBe(0);
-      expect(supervisor.spawnCalls).toHaveLength(spawned);
-      // Its requester can still leave it.
-      await call('cancel_goal', { goalRunId });
-    });
-
-    it.each([
-      ['running', `status = 'running', attempt_count = 1`],
-      [
-        'waiting on an approval',
-        `status = 'waiting', waiting_reason = 'approval', attempt_count = 1`,
-      ],
-      ['waiting on a check', `status = 'waiting', waiting_reason = 'reconcile', attempt_count = 1`],
-      [
-        'failed, to be retried',
-        `status = 'failed', failure_category = 'transient', attempt_count = 1`,
-      ],
-    ])(
-      'an operation step a later version left %s pauses the run as it stands: no Task, no retry',
-      async (_name, columns) => {
-        const goalRunId = await startStored([withoutDependsOn(ACT)]);
-        await setStep(goalRunId, 'act', columns);
-        const before = await stepRow(goalRunId, 'act');
-        expect(await advance(goalRunId)).toEqual({
-          status: 'paused',
-          pause_reason: 'needs_decision',
-        });
-        expect(await stepRow(goalRunId, 'act')).toEqual(before);
-        expect(await lastPauseDetail(goalRunId)).toContain('does not run operation steps');
-        expect(await taskCount(goalRunId)).toBe(0);
-      },
-    );
-
-    it.each(['verification_failed', 'action_refused'])(
-      'an operation step that failed %s is not offered a retry, which would not run it',
-      async (category) => {
-        const goalRunId = await startStored([withoutDependsOn(ACT)]);
-        await setStep(
-          goalRunId,
-          'act',
-          `status = 'failed', failure_category = '${category}', attempt_count = 1`,
-        );
-        const before = await stepRow(goalRunId, 'act');
-        expect(await advance(goalRunId)).toEqual({
-          status: 'paused',
-          pause_reason: 'needs_decision',
-        });
-        expect(await stepRow(goalRunId, 'act')).toEqual(before);
-        expect(await lastPauseDetail(goalRunId)).toBe(
-          'step "act": this version does not run operation steps — resume the run once the platform does; or revise the plan or cancel',
-        );
-      },
-    );
-
     it('the goal planner plans nothing around the failure of such a step', async () => {
       const goalRunId = await startStored([fetchStep(), withoutDependsOn(ACT)]);
       const failed = `status = 'failed', failure_category = 'verification_failed', attempt_count = 1`;
@@ -691,7 +619,7 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
     });
 
-    it('confirming, proposing or revising into such a step is refused, naming it', async () => {
+    it('confirming, proposing or revising into a question with a credential in it is refused, naming it', async () => {
       const goalRunId = await proposeStored([fetchStep(), GO, ACT]);
       const confirmed = await refusal(call('confirm_goal', { goalRunId, revision: 1 }));
       expect(confirmed).toMatchObject({
@@ -699,7 +627,6 @@ describe.runIf(DATABASE_URL !== undefined)(
         details: {
           problems: [
             'step "go": the prompt looks like it carries a credential (1 suspected) — a plan does not carry credentials',
-            'step "act": this version does not run operation steps',
           ],
         },
       });

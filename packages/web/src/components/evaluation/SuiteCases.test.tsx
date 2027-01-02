@@ -243,13 +243,13 @@ describe('SuiteCases (S10 E3-1b)', () => {
       '2 条（dev 1，holdout 1）',
     );
     expect(within(section).getByTestId('eval-suite-cases-attention').textContent).toMatch(
-      /1 条用例的夹具规则/,
+      /1 条用例的模拟规则/,
     );
     const rows = within(section).getAllByTestId('eval-case');
     expect(rows[0]?.textContent).toContain('回归');
     expect(rows[1]?.textContent).toMatch(/机制：skips the inventory/);
     expect(within(rows[1] as HTMLElement).getByTestId('eval-case-attention').textContent).toBe(
-      '1 条夹具规则需要处理',
+      '1 条模拟规则需要处理',
     );
 
     fireEvent.click(within(rows[1] as HTMLElement).getByTestId('eval-case-open'));
@@ -263,7 +263,7 @@ describe('SuiteCases (S10 E3-1b)', () => {
     expect(rule.textContent).toContain('inventory · hosts.get');
     expect(rule.textContent).toContain('参数满足：host 等于 "web" → 返回数据');
     expect(within(rule).getByTestId('eval-case-view-rule-problem').textContent).toMatch(
-      /已没有这个操作/,
+      /已没有这个动作/,
     );
     const assertions = within(view).getAllByTestId('eval-case-view-assertion');
     expect(assertions).toHaveLength(2);
@@ -306,7 +306,7 @@ describe('SuiteCases (S10 E3-1b)', () => {
     const notice = within(sheet).getByTestId('eval-case-holdout-notice').textContent ?? '';
     expect(notice).toContain('连续 40 个字符');
     expect(notice).toContain('不要用常见套话');
-    expect(notice).toContain('夹具应答的数据不算在内');
+    expect(notice).toContain('模拟系统应答的数据不算在内');
     type(within(sheet).getByTestId('eval-case-input'), 'restart web');
 
     fireEvent.click(within(sheet).getByTestId('eval-case-rule-add'));
@@ -550,7 +550,7 @@ describe('SuiteCases (S10 E3-1b)', () => {
     renderDetail(http);
     const notice = await screen.findByTestId('eval-suite-cases-attention');
     await waitFor(() => expect(notice.textContent).toContain('打开它们查看'));
-    expect(notice.textContent).toContain('在夹具门同步后对不上了');
+    expect(notice.textContent).toContain('在模拟系统同步后对不上了');
     expect(notice.textContent).not.toContain('编辑');
   });
 
@@ -621,7 +621,7 @@ describe('SuiteCases (S10 E3-1b)', () => {
     const confirm = await screen.findByTestId('eval-fixture-gate-sync');
     await waitFor(() =>
       expect(within(confirm).getByTestId('confirm-impact').textContent).toContain(
-        '1 条用例的规则用到要移除的操作，同步后会对不上',
+        '1 条用例的规则用到要移除的动作，同步后会对不上',
       ),
     );
   });
@@ -915,7 +915,7 @@ describe('CaseTrials (S10 E3-2a 试跑)', () => {
       const trials = await openCaseTrials(http);
       const shown = await within(trials).findByTestId('eval-case-trial');
       expect(shown.getAttribute('data-status')).toBe('running');
-      expect(shown.textContent).toMatch(/还没有调用夹具门/);
+      expect(shown.textContent).toMatch(/还没有调用模拟系统/);
       const listed = http.calls.filter((c) => c.name === 'list_eval_runs').length;
       const budgets = http.calls.filter((c) => c.name === 'get_eval_budget').length;
 
@@ -970,7 +970,7 @@ describe('CaseTrials (S10 E3-2a 试跑)', () => {
     expect(notice.textContent).toMatch(/holdout 原文或用例集的 canary/);
     expect(within(trials).queryByTestId('eval-case-trial-assertions')).toBeNull();
     expect(within(trials).getByTestId('eval-case-trial-calls').textContent).toMatch(
-      /没有调用夹具门/,
+      /没有调用模拟系统/,
     );
     // A member reads trials and starts none, and is told who does (#822 UX P3-4).
     expect(within(trials).queryByTestId('eval-case-trial-start')).toBeNull();
@@ -1033,6 +1033,104 @@ describe('CaseTrials (S10 E3-2a 试跑)', () => {
     expect(within(confirm).getByTestId('eval-case-trial-short').textContent).toMatch(
       /可能不够这次试跑/,
     );
+  });
+
+  /** Three ended runs of the case, newest first. */
+  function threeRuns(): EvalRunWire[] {
+    const satisfied = [
+      { index: 0, outcome: 'satisfied' as const, note: null },
+      { index: 1, outcome: 'satisfied' as const, note: null },
+    ];
+    return [
+      runOf(
+        { environmentDigest: 'v1:other', result: { summary: 'third' } },
+        { id: 'r-3', createdAt: '2026-11-03T00:00:00.000Z' },
+      ),
+      runOf(
+        {
+          verdict: 'passed',
+          assertions: satisfied,
+          calls: trialOf().calls.slice(0, 1),
+          result: { summary: 'second' },
+        },
+        { id: 'r-2', createdAt: '2026-11-02T00:00:00.000Z' },
+      ),
+      runOf({ result: { summary: 'first' } }, { id: 'r-1' }),
+    ];
+  }
+
+  it('batch 14d: two ended runs compare side by side, the newest two first, read only once opened', async () => {
+    const cases = [wholeCase()];
+    const runs = threeRuns();
+    const http = scriptedHttp({
+      ...handlers(
+        'builder',
+        () => suite(cases),
+        () => cases,
+      ),
+      list_eval_runs: () => ({ items: runs.map(summaryOfRun) }),
+      get_eval_run: (params) => runs.find((run) => run.id === (params as { runId: string }).runId),
+    });
+    const reads = () =>
+      http.calls
+        .filter((c) => c.name === 'get_eval_run')
+        .map((c) => (c.params as { runId: string }).runId);
+    const trials = await openCaseTrials(http);
+    const block = (await within(trials).findByTestId('eval-compare')) as HTMLDetailsElement;
+    expect(reads()).not.toContain('r-2');
+    block.open = true;
+    fireEvent(block, new Event('toggle'));
+
+    const result = await within(block).findByTestId('eval-compare-result');
+    expect(within(result).getByTestId('eval-compare-summary').textContent).toContain(
+      '2 条断言里，1 条变成不成立。',
+    );
+    const rows = within(result).getAllByTestId('eval-compare-assertion');
+    expect(rows.map((row) => row.getAttribute('data-change'))).toEqual(['same', 'worse']);
+    expect(rows[1]?.textContent).toContain('原来成立');
+    // Another environment: the difference need not be the Worker's.
+    expect(within(result).getByTestId('eval-compare-environment')).toBeTruthy();
+    const calls = within(result).getByTestId('eval-compare-calls');
+    expect(calls.textContent).toContain('前一次 1 次，后一次 2 次，从第 2 次开始不同');
+    expect(within(calls).getAllByTestId('eval-case-trial-call')).toHaveLength(1);
+    expect(within(result).getByTestId('eval-compare-reports').textContent).toMatch(/second.*third/);
+
+    // The earlier run never comes after the later one: each list offers only what fits the other.
+    const earlier = within(block).getByLabelText('前一次') as HTMLSelectElement;
+    const later = within(block).getByLabelText('后一次') as HTMLSelectElement;
+    expect([...earlier.options].map((o) => o.value)).toEqual(['r-2', 'r-1']);
+    expect([...later.options].map((o) => o.value)).toEqual(['r-3']);
+    fireEvent.change(earlier, { target: { value: 'r-1' } });
+    await waitFor(() =>
+      expect(within(block).getByTestId('eval-compare-summary').textContent).toContain(
+        '2 条断言的结果都一样。',
+      ),
+    );
+    expect([...later.options].map((o) => o.value)).toEqual(['r-3', 'r-2']);
+    fireEvent.change(later, { target: { value: 'r-2' } });
+    await waitFor(() =>
+      expect(within(block).getByTestId('eval-compare-summary').textContent).toContain(
+        '1 条变成成立',
+      ),
+    );
+    expect(within(block).queryByTestId('eval-compare-environment')).toBeNull();
+  });
+
+  it('batch 14d: one ended run, or one still running beside it, offers no comparison', async () => {
+    const cases = [wholeCase()];
+    const runs = [runOf({ status: 'running', finishedAt: null }, { id: 'r-2' }), runOf()];
+    const http = scriptedHttp({
+      ...handlers(
+        'builder',
+        () => suite(cases),
+        () => cases,
+      ),
+      list_eval_runs: () => ({ items: runs.map(summaryOfRun) }),
+      get_eval_run: (params) => runs.find((run) => run.id === (params as { runId: string }).runId),
+    });
+    const trials = await openCaseTrials(http);
+    await within(trials).findByTestId('eval-case-trial');
+    expect(within(trials).queryByTestId('eval-compare')).toBeNull();
   });
 
   it('a suite changed since it was opened refuses the start and says nothing ran', async () => {

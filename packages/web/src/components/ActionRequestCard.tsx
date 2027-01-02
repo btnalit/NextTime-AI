@@ -1,4 +1,3 @@
-import { visibleLines } from '@nexttime/shared';
 import { type Ref, useEffect, useRef, useState } from 'react';
 import { useCanOpen } from '../hooks/useCanOpen.js';
 import {
@@ -14,6 +13,7 @@ import {
   requestDefinitionText,
 } from '../lib/always-allow.js';
 import { credentialReviewCount } from '../lib/credential-review.js';
+import { decisionReasonText } from '../lib/decision-reason.js';
 import { actionKindRaw, actionKindTagText, formatDateTime } from '../lib/format.js';
 import { useT } from '../lib/i18n.js';
 import { actorRuntimeLabel, policyDecisionLabel } from '../lib/labels.js';
@@ -151,6 +151,10 @@ export function ActionRequestCard({
   const cardClass = folds ? 'action-card action-card-decided' : 'action-card';
 
   if (!card.isHolder) {
+    // C-017: in the requester's own conversation the card is status only; where it stands, and with
+    // whom, is among their requests.
+    const mine = hrefs.myActionRequests(card.actionRequestId);
+    const followHref = canOpen(mine) !== false ? mine : null;
     if (folds && !showCard) {
       return (
         <div
@@ -176,7 +180,16 @@ export function ActionRequestCard({
           {card.resourceScope ? <span className="text-3 mono">{card.resourceScope}</span> : null}
         </div>
         <p className="text-2 text-small pre-wrap">{card.description}</p>
-        {folds ? null : outcome}
+        {folds ? null : (
+          <div className="row-wrap">
+            {outcome}
+            {followHref !== null ? (
+              <a href={followHref} data-testid="action-card-follow">
+                {t('看它在等谁', 'See who it waits for')}
+              </a>
+            ) : null}
+          </div>
+        )}
       </div>
     );
   }
@@ -385,7 +398,7 @@ export function ActionRequestCard({
                 key: 'reason',
                 label: t('理由', 'Reason'),
                 value: decision.reason ? (
-                  <span className="pre-wrap">{visibleLines(decision.reason)}</span>
+                  <span className="pre-wrap">{decisionReasonText(decision.reason, t).text}</span>
                 ) : (
                   <span className="text-3">{t('（无）', '(none)')}</span>
                 ),
@@ -430,7 +443,7 @@ export function ActionRequestCard({
         )}
         target={actionKindTagText(card.actionKindTag)}
         impact={[
-          `${t('门', 'Gatekeeper')}: ${card.gatekeeperId}`,
+          `${t('门', 'Gate')}: ${card.gatekeeperId}`,
           `${t('规则范围', 'Rule scope')}: ${t('此门 · 所有发起人 · 今后 · 只对这次请求的定义', 'this gate · every requester · from now on · this request’s definition only')}`,
         ]}
         confirmLabel={t('批准并总是允许', 'Approve and always allow')}

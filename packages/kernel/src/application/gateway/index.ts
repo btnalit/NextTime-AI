@@ -273,6 +273,8 @@ export {
   registerGatekeeperAddressChangedConsumer,
 } from './credential-presence.js';
 export { GateAddressChangeError } from './gate-address-change-handlers.js';
+export { GatekeeperDetachedError } from '../../governance/gatekeepers/index.js';
+export { GateDetachmentError } from './gate-detachment-handlers.js';
 export { HandleRevokeError } from './handles-handlers.js';
 export type { ConnectionHandlerDeps } from './connection-handlers.js';
 // P0b: the one landing path's own refusals (application/gates/landing.ts) — a second

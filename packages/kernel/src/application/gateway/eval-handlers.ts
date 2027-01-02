@@ -3,8 +3,10 @@ import type {
   EvalCaseKind,
   EvalRunKind,
   EvalSealHoldStatus,
+  GoalStatsWire,
   PublishEvaluationReview,
   SkillDetailWire,
+  SkillStatsWire,
 } from '@nexttime/shared';
 import {
   type DraftEvaluationActor,
@@ -30,6 +32,8 @@ import {
   readEvalBudget,
   readSkillPublishEvidence,
   readSkillPublishRecord,
+  readSkillPublishStats,
+  readSkillPublishVerdicts,
   releaseSealHold,
   removeEvalFixtureGate,
   repinEvalSuite,
@@ -39,6 +43,12 @@ import {
   startDraftEvaluation,
   syncEvalFixtureGate,
 } from '../eval/index.js';
+import {
+  readActionApprovalTimes,
+  readCheckpointTimes,
+  readGoalOutcomeStats,
+} from '../goal/index.js';
+import { type StatsPeriod, readDelegationStats } from '../task/index.js';
 import { ForbiddenError } from './authorize.js';
 import {
   type CapabilityHandler,
@@ -63,7 +73,8 @@ import {
  * the registry's minRole) and released (the owner) here. E3-3: a Skill draft's evaluations are
  * read as the evidence for its publish (`get_skill_publish_evidence`), and `publish_skill` — not
  * an evaluation capability, so open to a service Principal too — is wrapped here
- * (`withPublishEvidence`) to check what its caller reviewed against them.
+ * (`withPublishEvidence`) to check what its caller reviewed against them. RS4: `get_goal_stats` is
+ * here too, for the publishes it counts by what their evaluation had found.
  */
 
 function personOf(capability: string, ctx: CapabilityHandlerContext | undefined): EvalSuiteActor {
@@ -499,3 +510,46 @@ export function withSkillPublishRecord(getSkill: CapabilityHandler): CapabilityH
     };
   };
 }
+
+/**
+ * RS4-2 (docs/goal-stats-read-models-design-2027-01-01.md §3.3): `get_skill_stats` with what the
+ * evaluation each version was published on had found, beside how the version did since. For a
+ * person only, as {@link withSkillPublishRecord} and for its reason; anyone else's result has no
+ * `publishEvidence`.
+ */
+export function withSkillPublishVerdicts(getSkillStats: CapabilityHandler): CapabilityHandler {
+  return async (client, workspaceId, params, ctx) => {
+    const read = await getSkillStats(client, workspaceId, params, ctx);
+    const stats = read.result as SkillStatsWire | null;
+    if (ctx?.channel !== 'human' || ctx.principal?.kind !== 'human' || stats === null) return read;
+    const verdicts = await readSkillPublishVerdicts(client, workspaceId, stats.skillId);
+    const result: SkillStatsWire = {
+      ...stats,
+      versions: stats.versions.map((row) => ({
+        ...row,
+        publishEvidence: verdicts.get(row.version) ?? null,
+      })),
+    };
+    return { ...read, result };
+  };
+}
+
+/**
+ * RS4 and AN5: `get_goal_stats` — each part counted when read by the module that owns its records,
+ * over one period. `@nexttime/shared` `wire/goal-stats.ts` has the counting rules,
+ * docs/goal-stats-read-models-design-2027-01-01.md why.
+ */
+export const getGoalStatsHandler: CapabilityHandler = async (client, workspaceId, params) => {
+  const period = params as StatsPeriod;
+  const goals = await readGoalOutcomeStats(client, workspaceId, period);
+  const result: GoalStatsWire = {
+    from: period.from ?? null,
+    before: period.before ?? null,
+    ...goals,
+    actionApprovals: await readActionApprovalTimes(client, workspaceId, period),
+    checkpoints: await readCheckpointTimes(client, workspaceId, period),
+    skillPublishes: await readSkillPublishStats(client, workspaceId, period),
+    delegation: await readDelegationStats(client, workspaceId, period),
+  };
+  return { result, resourceType: 'workspace', resourceId: workspaceId };
+};

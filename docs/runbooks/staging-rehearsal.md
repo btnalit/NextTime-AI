@@ -27,7 +27,7 @@
 | 运营者一次性状态 | 建 `staging` 工作区；`ops-assets-v1/v2` 放进 `config/ontology/` 并 `seed-domain-pack`；`issue-service-handle` 写采集器 token；`config/egress-sources.json` 交给 uid 10001；docker 门实例 `discovered → enabled` | `add-domain-pack.md`、`host-collector.md` §1–2、`host-worker-runtime.md` §4、集成页启用门实例 |
 | 基线 | `--from` 自己的 S3 → S1 → S2 → S4（让待测迁移面对非空表，也证明这台主机本身等价） | 主机上次发版时的验收 |
 | apply | 与 `release.md` §3 同一入口：`git show <to>:scripts/apply-release.sh` 取出**目标版本自己的**副本，在检出根目录跑 `sh <副本> [--pull] <to>`：dump → 检出 → 镜像（tag：先 `sh <副本> --prefetch <to>` 预拉，apply 的拉取随后全部复用、只重新验签，`STEP apply images <n> of <m> reused from the prefetch`；否则源码构建）→ 迁移 → up → 目标版本 S3 → S1 → S2 → S4 → backup / 保留策略。预演脚本 `export ACCEPT_JOURNEYS=1`，目标版本的 S2 因此在 Docker 里埋六个已知状态的容器并跑假模型的旅程场景（`host-accept-s2.md` §2）；`export ACCEPT_DISRUPTIVE=1`，目标版本的 S2 因此也跑会中断服务的目标场景 S12、S2（锁行、杀内核、重启 worker-supervisor）；`export ACCEPT_LEAVE_CHECKPOINT=1`，S17 因此留下一个等人决定的检查点，S18 留下一个被检查拦在第一步之前的目标。`--from` 的验收也留下过的（它带 S17 时），apply 之后必须还在等，记 `STEP checkpoints-upgrade ok`，否则 `RESULT failed-at=checkpoints-upgrade`；目标版本带管理员智能体场景时，预演在 `secrets/kernel.env` 里追加 `ADMIN_AGENT_ENABLED=1` 并 `export ACCEPT_REQUIRE_ADMIN_AGENT=1`，S2 用真 pi 在管理员容器里提一份管理员提案，并在同一个试验工作区里走一遍工单旅程（接入测试工单系统、起草并试跑一个 Worker，再经管理员提案带进目标工作区、应用并验证，AA5c），再把应用的那一段导出成能力包、放进 `config/packs/`、在第三个工作区安装并验证（AA5d-4），内核没开就 FAIL。预演还 `export ACCEPT_TRIGGERS=1 ACCEPT_ATTACHMENTS=1`：定时任务、图片与文档场景在平台开关关着时也跑（本次的平台管理员打开、跑完设回）；文档场景先只读地核对 `attachment-parser` 容器（在跑、无网络、默认运行时、限值），再传一个 PDF 让它读、读一次线程数——从主机当前版本升上来跑这一遍，就是附件解析服务设计（`docs/attachment-parser-design-2026-12-11.md` 第 11 节）要的升级演练，不带真实模型 | `release.md` §3；主机上这些场景默认不跑：S12、S2 只在窗口里 victor 当场同意后跑，管理员智能体场景只在维护者打开开关后跑，定时任务、图片、文档场景在平台开关关着时只在维护者当场同意后设对应的 `ACCEPT_*` 才跑（`host-accept-s2.md` §2） |
-| 接入演练（遗留 1185） | apply 之后跑目标版本的 `scripts/drill-connect-ssh.sh --disposable-host --keep`：从目标版本的内核镜像取启动器显示的清单原文，逐字照做接一个假的 SSH 系统，成员的第一次只读调用必须成功，否则 `RESULT failed-at=connect-ssh`。接进来的门留着，它是本机叠加文件里的服务，不在任何发版里；回滚演练只回代码后看它是否还在跑、是否换到了 `--from` 的镜像（`STEP rollback-local-gate ok` 或 `NOTE`，不算失败） | 维护者照启动器接入自己的系统，`add-gatekeeper.md` §4b、§10.2 |
+| 接入演练（遗留 1185） | apply 之后跑目标版本的 `scripts/drill-connect-ssh.sh --disposable-host --keep`：从目标版本的内核镜像取启动器显示的清单原文，逐字照做接一个假的 SSH 系统，成员的第一次只读调用必须成功；再把策略清空、重启门，平台必须显示 `misconfigured` 并列出被拒的操作，放回去后恢复 `ok`。任何一步不对就是 `RESULT failed-at=connect-ssh`。接进来的门留着，它是本机叠加文件里的服务，不在任何发版里；回滚演练只回代码后看它是否还在跑、是否换到了 `--from` 的镜像（`STEP rollback-local-gate ok` 或 `NOTE`，不算失败） | 维护者照启动器接入自己的系统，`add-gatekeeper.md` §4b、§10.2 |
 | 控制台 file probe | 一次性平台管理员经 caddy 登录 → `issue_llm_admin_token`；假供应商写进 `config/llm-providers.yaml`、假 key 文件放进 `secrets/llm-provider-keys/`，llm-proxy 须列出它（`source: file`、读到 key）且 `gen-models` 输出它，随后恢复原样（零 token） | `README.md` ①、`host-env-init.sh` |
 | 只回滚运行时镜像（目标版本换了 pi、且新旧镜像运行时契约相同时自动跑） | 旧镜像的 tag 写进 `.env` 的 `WORKER_IMAGE_ALLOWLIST`、重建 worker-supervisor → 临时管理员 `set_active_runtime_image` 切到 `:pi-<旧版本>` → 目标版本的 S1 跑在旧镜像上，并从两个入口容器读出它们确实是旧 pi → `rollback_runtime_image` 换回来、`roll_entry_containers` 停掉旧容器（`STEP runtime-rollback …`）。任何一步不对就是 `RESULT failed-at=runtime-rollback`；不满足条件时打印 `STEP runtime-rollback skipped — …` 和原因 | `pi-upgrade.md` §7 |
 | 真实模型（可选） | 走控制台路径加供应商（管理员登录 → `issue_llm_admin_token` → `/api/llm-admin` 建供应商、设 key → llm-proxy 重写 models.json → 控制台"测试"）→ `accept_s2/s3.sh --real` | `host-accept-real-model.md` |
@@ -47,8 +47,8 @@ overlay，这不影响它们（它们从不启动 RagFlow 门）。
 
 PR 改到发布路径（`packages/kernel/migrations/**`、`docker-compose.yml`、
 `scripts/{apply-release,pull-images,build-images,host-*,accept_s*,staging-rehearsal}.sh` 及它们调用的
-脚本（`check-backup-freshness`、`check-caddy-log-redaction`、`drill-connect-ssh`、`journey-prompt`、`journey-recheck`、`prune-images`、`delete-workspaces-matching` 等）、`scripts/lib/**`、
-compose 构建或挂载的 `deploy/{accept,accept-s2,backup,caddy,fake-llm,update-feed,worker-runtime}/**`、
+脚本（`check-backup-freshness`、`check-caddy-log-redaction`、`check-docker-proxies`、`drill-connect-ssh`、`journey-prompt`、`journey-recheck`、`prune-images`、`delete-workspaces-matching` 等）、`scripts/lib/**`、
+compose 构建或挂载的 `deploy/{accept,accept-s2,backup,caddy,docker-proxy-collector,docker-proxy-gate,fake-llm,update-feed,worker-runtime}/**`、
 本 workflow）时自动跑。这份清单由 `scripts/guards/staging-paths.mjs` 按依赖闭包核对（`pnpm ci:guards`
 与 CI `quality`），漏一个就红。产品代码（`packages/`、`gatekeepers/`、`collectors/`）不触发：它们每个 PR
 都过 `ci` / `e2e`，上生产前再由 tag 预演覆盖。例外是 `packages/shared/src/packaged-gate.ts`：它是接入演练逐字照做的
@@ -104,7 +104,7 @@ sh scripts/staging-rehearsal.sh --disposable-host --from v0.42.0 --to HEAD --wor
    花费约三倍，job 超时相应从 180 放宽到 330 分钟。
    `real_scope` 选跑哪一组：`regression`（默认，上面这些场景加 S3）、`journeys`（只跑三条只读旅程、一条定时监控的整条链、一次评审校准和一个先看过再继续的目标，
    `host-accept-real-model.md` §10）、`both`（两组都跑）、`thin-prompts` / `thin-prompts-skill`（技能筛查的两组，只在比较技能时手动跑，
-   `host-accept-real-model.md` §11）、`documents`（只问对话里的三份 PDF，`host-accept-real-model.md` §12）。除 `regression` 外，job 超时都放宽到 330 分钟；`extended` 只加在回归上，
+   `host-accept-real-model.md` §11）、`documents`（只问对话里的三份 PDF，`host-accept-real-model.md` §12）、`house-rule` / `house-rule-skill`（本地约定的巡检的两组，同上，§13；不勾 `real_model` 时用假模型跑同样的世界，不花钱）。除 `regression` 外，job 超时都放宽到 330 分钟；`extended` 只加在回归上，
    和不含回归的几个一起选会被 `plan` 拒绝；`to` 早于对应场景的版本，也由 `plan` 拒绝。
    job 超时按最坏情况估，不按通常情况（遗留 587）：`runs=10` 时，#899 加的三个场景每次都等到各自的时限，
    最坏约 180 分钟（goal 10 × 300 s、eval_trial 10 × 600 s、eval_draft 1800 s），`choose_goal` / `choose_goal_again`

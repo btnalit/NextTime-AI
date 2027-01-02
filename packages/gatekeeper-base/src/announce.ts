@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
-import type { GateAnnouncedChangeScope, Operation } from '@nexttime/shared';
+import type { GateAnnouncedChangeScope, GateAnnouncedLogScope, Operation } from '@nexttime/shared';
 import {
   DEFAULT_INTERNAL_TOKEN_FILE,
   internalAuthorizationHeader,
@@ -15,8 +15,8 @@ import {
  * from `describe_operations` — via `POST /internal/gates/announce` on the internal plane, with
  * the gate's own credential (R-03: compose mounts `internal_gate_to_kernel` — gate-host:
  * `internal_gate_host_to_kernel` — at `/run/secrets/internal_token`; the kernel admits it on
- * announce, plus a packaged gate's change-scope read (`change-scope.ts`) and gate-host's instance
- * pull, never on another service's route).
+ * announce, plus a packaged gate's reads of its two lists (`scope-list.ts`) and gate-host's
+ * instance pull, never on another service's route).
  *
  * Opt-in: without `GATE_ID`, `GATE_CONNECTOR` and `KERNEL_URL` this is a no-op (accept fixtures,
  * ad-hoc gates and P-B2's host mode keep working unchanged). Never a credential: the body has no
@@ -55,6 +55,15 @@ export interface AnnouncerOptions {
    *  announcement (`docker compose` projects come and go). A gate that holds its changes to no
    *  list leaves it out. It must settle promptly and never reject: the heartbeat waits for it. */
   readonly changeScope?: () => Promise<GateAnnouncedChangeScope>;
+  /** Legacy 1164: the platform's own services this gate could read the log of, asked together with
+   *  `changeScope` and held to the same terms. A kernel from before it refuses the field; the
+   *  heartbeat then goes out without it (`postAnnouncement`). */
+  readonly logScope?: () => Promise<GateAnnouncedLogScope>;
+  /** Legacy 1185: the Operations of `manifest` the gate's own configuration refuses whatever their
+   *  params are (`GatekeeperBase.unusableOperations`). Sent only when there are some: the kernel
+   *  then shows the gate as misconfigured, and one from before 1185 refuses a field it does not
+   *  know, so a gate with nothing to report still registers with it. */
+  readonly unusableOperations?: readonly string[];
   readonly log?: (line: string) => void;
   readonly fetchImpl?: typeof fetch;
   readonly setTimeoutImpl?: typeof setTimeout;
@@ -72,6 +81,10 @@ export interface AnnounceBody {
   readonly operations: readonly Operation[];
   /** Legacy 1153: only a gate that holds its changes to a list of targets sends it. */
   readonly changeScope?: GateAnnouncedChangeScope;
+  /** Legacy 1164: only a gate that holds its log reads to a list of platform services sends it. */
+  readonly logScope?: GateAnnouncedLogScope;
+  /** Legacy 1185: only a gate with some sends it. */
+  readonly unusableOperations?: readonly string[];
 }
 
 function transportKindOf(env: NodeJS.ProcessEnv): AnnounceBody['transportKind'] {
@@ -131,7 +144,13 @@ export function loadInternalToken(env: NodeJS.ProcessEnv): string {
 }
 
 /** One `POST /internal/gates/announce`. `true` on 2xx; every failure is a warn line (never the
- *  token) and `false`. Shared by the single-gate announcer and the gate host (host.ts). */
+ *  token) and `false`. Shared by the single-gate announcer and the gate host (host.ts).
+ *
+ *  An announcement with a log scope that is refused 400 goes out once more without it (legacy
+ *  1164). The body is strict at the kernel, so one from before that field refuses the whole
+ *  heartbeat: health, manifest and change scope would stop with it while the two run side by side.
+ *  Only this field, only for a 400, only once — and never silently: the first refusal is a warn
+ *  line too, which is also where a log scope refused for its own content shows. */
 export async function postAnnouncement(options: {
   readonly url: string;
   readonly token: string;
@@ -166,15 +185,23 @@ export async function postAnnouncement(options: {
     } catch {
       code = undefined;
     }
+    const withoutLogScope = response.status === 400 && announceBody.logScope !== undefined;
     log(
       JSON.stringify({
         level: 'warn',
-        msg: 'announce: kernel refused the announcement',
+        msg: withoutLogScope
+          ? 'announce: kernel refused the announcement with its log scope — sent once more without it'
+          : 'announce: kernel refused the announcement',
         gateId: announceBody.gateId,
         status: response.status,
         code,
+        ...(withoutLogScope ? { leftOut: 'logScope' } : {}),
       }),
     );
+    if (withoutLogScope) {
+      const { logScope: _refused, ...body } = announceBody;
+      return postAnnouncement({ ...options, body });
+    }
     return false;
   } catch (err) {
     log(
@@ -214,7 +241,11 @@ export function createAnnouncer(options: AnnouncerOptions): Announcer {
     );
     return NOOP_ANNOUNCER;
   }
-  const announceBody: AnnounceBody = body;
+  const unusableOperations = options.unusableOperations ?? [];
+  const announceBody: AnnounceBody = {
+    ...body,
+    ...(unusableOperations.length > 0 ? { unusableOperations } : {}),
+  };
   const token = loadInternalToken(env);
   const url = `${(env.KERNEL_URL as string).replace(/\/$/, '')}/internal/gates/announce`;
   const intervalMs =
@@ -225,13 +256,18 @@ export function createAnnouncer(options: AnnouncerOptions): Announcer {
   let backoffMs = 1_000;
 
   async function announceOnce(): Promise<boolean> {
+    const [changeScope, logScope] = await Promise.all([
+      options.changeScope?.(),
+      options.logScope?.(),
+    ]);
     return postAnnouncement({
       url,
       token,
-      body:
-        options.changeScope === undefined
-          ? announceBody
-          : { ...announceBody, changeScope: await options.changeScope() },
+      body: {
+        ...announceBody,
+        ...(changeScope === undefined ? {} : { changeScope }),
+        ...(logScope === undefined ? {} : { logScope }),
+      },
       fetchImpl,
       log,
       setTimer,

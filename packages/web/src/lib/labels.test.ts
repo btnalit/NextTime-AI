@@ -140,7 +140,7 @@ describe('lib/labels', () => {
       // A platform-only type is not also a workspace one (the workspace `<select>` would offer it).
       expect((AUDIT_RESOURCE_TYPES as readonly string[]).includes(type)).toBe(false);
     }
-    expect(auditResourceTypeLabel('llm_provider', zhT)).toBe('模型服务商');
+    expect(auditResourceTypeLabel('llm_provider', zhT)).toBe('供应商');
     expect(AUDIT_RESOURCE_TYPES).toContain('gate_instance');
     expect(AUDIT_RESOURCE_TYPES).toContain('module');
     expect(auditResourceTypeLabel('gate_instance', zhT)).toBe('门实例');
@@ -166,7 +166,7 @@ describe('lib/labels', () => {
     }
     expect(auditResourceTypeLabel('procedure', zhT)).toBe('流程');
     expect(auditResourceTypeLabel('agent_profile', zhT)).toBe('智能体配置');
-    expect(auditResourceTypeLabel('policy', zhT)).toBe('审批策略');
+    expect(auditResourceTypeLabel('policy', zhT)).toBe('审批规则');
   });
 
   it('auditResourceTypeLabel falls back to the raw value for an unrecognized type (visible, not hidden)', () => {
@@ -176,7 +176,7 @@ describe('lib/labels', () => {
   it('roleLabel resolves every workspace Role and falls back visibly for an unknown one', () => {
     expect(roleLabel('owner', zhT)).toBe('所有者');
     expect(roleLabel('owner', enT)).toBe('Owner');
-    expect(roleLabel('operator', zhT)).toBe('操作员');
+    expect(roleLabel('operator', zhT)).toBe('运维');
     expect(roleLabel('member', zhT)).toBe('成员');
     expect(roleLabel('auditor', zhT)).toBe('审计员');
     expect(roleLabel('builder', zhT)).toBe('构建者');
@@ -237,7 +237,7 @@ describe('lib/labels', () => {
       expect(sourceVisibilityLabel(visibility, zhT)).toBe(SOURCE_VISIBILITY_LABELS[visibility].zh);
       expect(sourceVisibilityLabel(visibility, zhT)).not.toBe(visibility);
     }
-    expect(activityKindLabel('agent_turn', zhT)).toBe('入口 agent 回合');
+    expect(activityKindLabel('agent_turn', zhT)).toBe('智能体回合');
     expect(activityKindLabel('governance.approval_decision', zhT)).toBe('审批决定');
     // A kind this table does not know keeps its raw name.
     expect(activityKindLabel('test.ingest', zhT)).toBe('test.ingest');

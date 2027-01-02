@@ -49,12 +49,11 @@ import { OutputContractFields } from '../goals/OutputContract.js';
 import { Button } from '../kit/button.js';
 import { EmptyState } from '../kit/empty-state.js';
 import { ErrorBanner } from '../kit/error-banner.js';
-import { KeyValue, type KeyValueItem } from '../kit/key-value.js';
-import { List, ListRow } from '../kit/list-row.js';
+import type { KeyValueItem } from '../kit/key-value.js';
+import { List } from '../kit/list-row.js';
 import { MasterDetail } from '../kit/master-detail.js';
 import { Notice } from '../kit/notice.js';
 import { RefChip } from '../kit/ref-chip.js';
-import { StatusChip } from '../kit/status-chip.js';
 import { StillNeeded } from '../kit/still-needed.js';
 import {
   announceReadinessChange,
@@ -64,6 +63,14 @@ import {
 // own, separate context), so `kit/toast`'s hook would make this page's publish/deprecate/discard
 // toasts a silent no-op (same reason `ApprovalQueuePage.tsx`/`TasksPage.tsx` keep it).
 import { useToast } from '../ui/Toast.js';
+import {
+  CATALOG_LIST,
+  CatalogDetailHead,
+  CatalogFacts,
+  CatalogRow,
+  CatalogSection,
+  CatalogWrittenBy,
+} from './CatalogLayout.js';
 import { DraftExpiryNote } from './CatalogShared.js';
 import {
   type CatalogTabProps,
@@ -81,6 +88,7 @@ import {
   proposerOnlyFor,
   useCatalogTabFocusFallback,
   useCloseRetiredFamily,
+  useReportCount,
 } from './CatalogTabParts.js';
 import { CombinationCandidatesSection, DerivedFromNote } from './CombinationCandidates.js';
 import { AgentDraftMark, draftOriginItem } from './DraftOrigin.js';
@@ -108,10 +116,10 @@ function workerKey(row: Pick<WorkerDefinitionSummary, 'id' | 'version'>): string
 }
 
 /** A Worker definition's display name: its own name, else what its kind calls an unnamed one
- *  (legacy 472: an entry definition is 「入口 agent」, not 「未命名 · <short id>」). Two unnamed of
+ *  (legacy 472: an entry definition is 「智能体」, not 「未命名 · <short id>」). Two unnamed of
  *  one kind are told apart by the short id the list shows beside them (`sameNameDefinitionIds`).
  *  Never a raw UUID in a title — the copy guard rejects one. */
-function workerLabel(row: WorkerDefinitionSummary, t: Translate): string {
+export function workerLabel(row: WorkerDefinitionSummary, t: Translate): string {
   // UX P3-1 on #864: the platform's goal planner reads by what it is, in the reader's language.
   if (row.goalPlanner === true) return t('目标规划器', 'Goal planner');
   if (row.goalReviewer === true) return t('目标评审器', 'Goal reviewer');
@@ -124,7 +132,7 @@ function workerLabel(row: WorkerDefinitionSummary, t: Translate): string {
 /** A `list_worker_definitions` row as the catalog reads it: `proposedBy` (required on the wire,
  *  `WorkerDefinitionWireSchema`) decides who may publish / deprecate it (D-24). Optional only so
  *  older fixtures still type-check. */
-type CatalogWorkerRow = WorkerDefinitionSummary & {
+export type CatalogWorkerRow = WorkerDefinitionSummary & {
   readonly proposedBy?: string;
   /** Legacy 597: who wrote this version (`WorkerDefinitionWire.origin`); absent on a version
    *  written before it was recorded. */
@@ -215,7 +223,7 @@ function definitionItems(
           </span>
         ) : (
           <span className="text-3" data-testid="worker-detail-token-budget-default">
-            {t('没有声明，按工作区的每 Task 预算', 'Not declared: the workspace’s per-Task budget')}
+            {t('没有声明，按工作区的每任务预算', 'Not declared: the workspace’s per-task budget')}
           </span>
         ),
     });
@@ -425,8 +433,8 @@ function WorkerVersionNote({
       return (
         <p className="text-small" data-testid="worker-detail-in-use">
           {t(
-            '入口 agent 正在用这一版：它是最近发布的入口定义的最新一版。',
-            'The entry agent runs with this version: the latest version of the most recently published entry definition.',
+            '智能体正在用这一版：它是最近发布的入口定义的最新一版。',
+            'The agent runs with this version: the latest version of the most recently published entry definition.',
           )}
         </p>
       );
@@ -435,8 +443,8 @@ function WorkerVersionNote({
       <Notice testId="worker-detail-not-in-use">
         <p>
           {t(
-            `这一版已发布，但没有生效：入口 agent 用的是 v${inUseEntry.version}。`,
-            `This version is published but not in use: the entry agent runs with v${inUseEntry.version}.`,
+            `这一版已发布，但没有生效：智能体用的是 v${inUseEntry.version}。`,
+            `This version is published but not in use: the agent runs with v${inUseEntry.version}.`,
           )}
         </p>
         <Button
@@ -545,7 +553,7 @@ function WorkerDetailView({
 }) {
   const t = useT();
   const name = workerLabel(row, t);
-  const titleRef = useRef<HTMLElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a new request moves focus.
   useEffect(() => {
     if (!focusTitle) return;
@@ -567,11 +575,11 @@ function WorkerDetailView({
       ? { definitionId: row.id, version: row.version, gates }
       : null,
   );
-  const items: KeyValueItem[] = [];
+  const written: KeyValueItem[] = [];
   // Legacy 597: whose version this is and who wrote it — the platform's own entry or planner
   // template, a person, or an agent drafting for one.
   if (row.proposedBy !== undefined) {
-    items.push(proposerItem(http, row.proposedBy, t, 'worker-detail-proposer'));
+    written.push(proposerItem(http, row.proposedBy, t, 'worker-detail-proposer'));
   }
   const workerOrigin = draftOriginItem(
     row.origin,
@@ -580,7 +588,8 @@ function WorkerDetailView({
     'worker-detail-origin',
     row.goalPlanner === true || row.goalReviewer === true,
   );
-  if (workerOrigin !== null) items.push(workerOrigin);
+  if (workerOrigin !== null) written.push(workerOrigin);
+  const items: KeyValueItem[] = [];
   // S11 GO16b: a Worker kept from a combination says which version and adjustments it came from,
   // on every version — the draft a reviewer publishes included.
   if (row.derivedFrom) {
@@ -594,13 +603,6 @@ function WorkerDetailView({
           t={t}
         />
       ),
-    });
-  }
-  if (typeof row.definition.description === 'string') {
-    items.push({
-      key: 'description',
-      label: t('描述', 'Description'),
-      value: row.definition.description,
     });
   }
   if (row.kind === 'worker') {
@@ -641,33 +643,95 @@ function WorkerDetailView({
   }
   items.push(...definitionItems(row, t, budgetCap));
   return (
-    <div className="stack" data-testid="worker-detail" data-worker-key={workerKey(row)}>
-      <header className="stack-s">
-        <div className="row-wrap">
-          <StatusChip machine="publishable" status={row.status} size="s" />
-          <strong ref={titleRef} tabIndex={-1} className="catalog-detail-title wrap-anywhere">
+    <div className="catalog-detail" data-testid="worker-detail" data-worker-key={workerKey(row)}>
+      <CatalogDetailHead
+        marks={<span className="tag">{workerDefinitionKindLabel(row.kind, t)}</span>}
+        version={row.version}
+        status={row.status}
+        tools={
+          isMyDraft ? undefined : (
+            <>
+              {' '}
+              {canPropose && ownDraft && onOpenOwnDraft ? (
+                <Button
+                  variant="secondary"
+                  size="s"
+                  onClick={onOpenOwnDraft}
+                  aria-describedby="worker-own-draft-note"
+                  data-testid="worker-open-own-draft"
+                >
+                  {t(`打开草稿 v${ownDraft.version}`, `Open draft v${ownDraft.version}`)}
+                </Button>
+              ) : canPropose ? (
+                <Button
+                  variant="secondary"
+                  size="s"
+                  onClick={onEditAsNewVersion}
+                  data-testid="catalog-edit-as-draft"
+                >
+                  {t('编辑（新版本草稿）', 'Edit as new draft version')}
+                </Button>
+              ) : null}
+              {row.kind !== 'entry' && canDeprecate && row.status === 'published' ? (
+                <DeprecateConfirm
+                  busy={busy}
+                  target={name}
+                  onConfirm={onDeprecate}
+                  testId={`worker-deprecate-confirm-${workerKey(row)}`}
+                />
+              ) : null}
+            </>
+          )
+        }
+        title={
+          <h2 ref={titleRef} tabIndex={-1} className="catalog-detail-title wrap-anywhere">
             {name}
-          </strong>
-          <span className="text-3 text-small">v{row.version}</span>
-          <span className="tag">{workerDefinitionKindLabel(row.kind, t)}</span>
-        </div>
-        {row.status === 'published' ? (
-          <PackOrigin
-            http={http}
-            target={{ kind: 'worker', definitionId: row.id, version: row.version }}
-            testId="worker-detail-pack-origin"
-          />
-        ) : null}
+          </h2>
+        }
+        line={
+          row.status === 'published' ? (
+            <PackOrigin
+              http={http}
+              target={{ kind: 'worker', definitionId: row.id, version: row.version }}
+              testId="worker-detail-pack-origin"
+            />
+          ) : undefined
+        }
+      />
+      {row.status === 'draft' ? (
         <PublishableStepper status={row.status} testId="worker-detail-stepper" />
-      </header>
+      ) : null}
+
+      {!isMyDraft && canPropose && ownDraft && onOpenOwnDraft ? (
+        <p
+          id="worker-own-draft-note"
+          className="text-3 text-small"
+          data-testid="worker-own-draft-note"
+        >
+          {t(
+            `你在这个定义下已有草稿 v${ownDraft.version}，还没有发布或丢弃：打开它继续修改，或丢弃后再从这一版起草。`,
+            `You already have a draft (v${ownDraft.version}) of this definition, neither published nor discarded: open it to keep editing, or discard it and start again from this version.`,
+          )}
+        </p>
+      ) : null}
 
       {versionNote}
 
       {entryNotice}
 
-      {items.length > 0 ? <KeyValue items={items} /> : null}
+      {typeof row.definition.description === 'string' ? (
+        <CatalogSection title={t('做什么', 'What it does')}>
+          <p className="catalog-detail-text">{row.definition.description}</p>
+        </CatalogSection>
+      ) : null}
+
+      <CatalogSection title={t('怎么设定', 'How it is set up')}>
+        <CatalogFacts items={items} />
+      </CatalogSection>
 
       {gateGaps !== null ? <WorkerGateGapsNotice http={http} gaps={gateGaps} /> : null}
+
+      <CatalogWrittenBy status={row.status} items={written} testId="worker-detail-written" />
 
       {/* The raw text, for whoever decides on a draft open at once: the rest of this page says what
           it means. */}
@@ -702,18 +766,6 @@ function WorkerDetailView({
       ) : null}
       {isMyDraft && publishReferences ? (
         <PublishReferenceProblem refusal={publishReferences} onFix={onFixReferences} />
-      ) : null}
-      {!isMyDraft && canPropose && ownDraft && onOpenOwnDraft ? (
-        <p
-          id="worker-own-draft-note"
-          className="text-3 text-small"
-          data-testid="worker-own-draft-note"
-        >
-          {t(
-            `你在这个定义下已有草稿 v${ownDraft.version}，还没有发布或丢弃：打开它继续修改，或丢弃后再从这一版起草。`,
-            `You already have a draft (v${ownDraft.version}) of this definition, neither published nor discarded: open it to keep editing, or discard it and start again from this version.`,
-          )}
-        </p>
       ) : null}
       <div className="row-wrap">
         {isMyDraft ? (
@@ -752,46 +804,15 @@ function WorkerDetailView({
               />
             ) : null}
           </>
-        ) : (
-          <>
-            {canPropose && ownDraft && onOpenOwnDraft ? (
-              <Button
-                variant="ghost"
-                size="s"
-                onClick={onOpenOwnDraft}
-                aria-describedby="worker-own-draft-note"
-                data-testid="worker-open-own-draft"
-              >
-                {t(`打开草稿 v${ownDraft.version}`, `Open draft v${ownDraft.version}`)}
-              </Button>
-            ) : canPropose ? (
-              <Button
-                variant="ghost"
-                size="s"
-                onClick={onEditAsNewVersion}
-                data-testid="catalog-edit-as-draft"
-              >
-                {t('编辑（新版本草稿）', 'Edit as new draft version')}
-              </Button>
-            ) : null}
-            {row.kind !== 'entry' && canDeprecate && row.status === 'published' ? (
-              <DeprecateConfirm
-                busy={busy}
-                target={name}
-                onConfirm={onDeprecate}
-                testId={`worker-deprecate-confirm-${workerKey(row)}`}
-              />
-            ) : row.kind !== 'entry' && proposerOnly !== null ? (
-              <ProposerOnlyHint action={proposerOnly} />
-            ) : null}
-          </>
-        )}
+        ) : row.kind !== 'entry' && proposerOnly !== null ? (
+          <ProposerOnlyHint action={proposerOnly} />
+        ) : null}
       </div>
     </div>
   );
 }
 
-export function WorkersTab({ http, itemId, onSelectItem }: CatalogTabProps) {
+export function WorkersTab({ http, itemId, onSelectItem, onCount }: CatalogTabProps) {
   const t = useT();
   const permissions = usePermissions();
   const can = useRoleCan(http);
@@ -822,6 +843,16 @@ export function WorkersTab({ http, itemId, onSelectItem }: CatalogTabProps) {
     'list_worker_definitions',
     { includeOwnDrafts: true },
     { autoLoadAll: true },
+  );
+  // A Worker counts once, whatever versions of it are listed.
+  const listedRows = [workers.state, myDrafts.state].map((state) =>
+    state.status === 'ready' && state.data.nextCursor === undefined ? state.data.items : null,
+  );
+  useReportCount(
+    onCount,
+    listedRows.includes(null)
+      ? undefined
+      : new Set(listedRows.flatMap((rows) => rows ?? []).map((row) => row.id)).size,
   );
   // S8 W3 K2 (leftover 84): lifted up from `WorkerEditorHost` below — the "从模板创建（ops-runner）"
   // button needs this loaded *before* the editor drawer even opens (it must stay disabled until
@@ -1101,7 +1132,7 @@ export function WorkersTab({ http, itemId, onSelectItem }: CatalogTabProps) {
             status={workers.state.status === 'loading' ? 'loading' : 'error'}
             error={workers.state.status === 'error' ? workers.state.error : undefined}
             reload={() => void workers.reload()}
-            capabilityLabel="list_worker_definitions"
+            what={t('Worker 定义', 'Worker definitions')}
           />
         }
         detail={showEditor ? editorPane : null}
@@ -1209,49 +1240,51 @@ export function WorkersTab({ http, itemId, onSelectItem }: CatalogTabProps) {
       )
     : null;
 
-  const list = (
-    <div className="stack-s">
-      <DraftToolbar
-        canPropose={canPropose}
-        onNewDraft={() => openEditor({ kind: 'new' })}
-        onRefresh={refresh}
-        refreshing={workers.state.refreshing}
-        testId="workers-new-draft"
-        nothingYet={allRows.length === 0 && itemId === undefined}
-        extra={
-          canPropose ? (
-            <>
-              <Button
-                variant="secondary"
-                onClick={() => openEditor({ kind: 'template' })}
-                disabled={capabilityNames.state.status !== 'ready'}
-                data-testid="workers-template-button"
-              >
-                {t('从模板创建（ops-runner）', 'Create from template (ops-runner)')}
-              </Button>
-              {/* Not while it loads: that is a moment, and the line would only flash. */}
-              <StillNeeded
-                reason={
-                  capabilityNames.state.status === 'error'
-                    ? t('能力清单没有读到，刷新后再试', 'The capability list did not load; refresh')
-                    : null
-                }
-                testId="workers-template-missing"
-              />
-            </>
-          ) : null
-        }
-      />
+  const toolbar = (
+    <DraftToolbar
+      canPropose={canPropose}
+      onNewDraft={() => openEditor({ kind: 'new' })}
+      onRefresh={refresh}
+      refreshing={workers.state.refreshing}
+      testId="workers-new-draft"
+      nothingYet={allRows.length === 0 && itemId === undefined}
+      extra={
+        canPropose ? (
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => openEditor({ kind: 'template' })}
+              disabled={capabilityNames.state.status !== 'ready'}
+              data-testid="workers-template-button"
+            >
+              {t('从模板创建（ops-runner）', 'Create from template (ops-runner)')}
+            </Button>
+            {/* Not while it loads: that is a moment, and the line would only flash. */}
+            <StillNeeded
+              reason={
+                capabilityNames.state.status === 'error'
+                  ? t('能力清单没有读到，刷新后再试', 'The capability list did not load; refresh')
+                  : null
+              }
+              testId="workers-template-missing"
+            />
+          </>
+        ) : null
+      }
+    />
+  );
 
+  const list = (
+    <div className="stack">
       {myDraftRows.length > 0 ? (
         <div className="stack-s" data-testid="workers-my-drafts-section">
           <span className="section-title">{t('我的草稿', 'My drafts')}</span>
           <DraftExpiryNote testId="workers-my-drafts-expiry-note" />
-          <List ariaLabel="My drafts" testId="workers-my-drafts-list">
+          <List ariaLabel="My drafts" testId="workers-my-drafts-list" className={CATALOG_LIST}>
             {myDraftRows.map((row) => {
               const supersededBy = supersededByOf(row);
               return (
-                <ListRow
+                <CatalogRow
                   key={workerKey(row)}
                   testId="workers-my-draft-row"
                   selected={workerKey(row) === itemId}
@@ -1266,28 +1299,28 @@ export function WorkersTab({ http, itemId, onSelectItem }: CatalogTabProps) {
                       />
                     ) : undefined
                   }
-                >
-                  <span className="row-wrap" style={{ justifyContent: 'space-between' }}>
-                    <span className="row-wrap">
-                      <span className="truncate">{workerLabel(row, t)}</span>
-                      <span className="tag">{workerDefinitionKindLabel(row.kind, t)}</span>
+                  name={workerLabel(row, t)}
+                  status={row.status}
+                  mark={
+                    <>
                       <AgentDraftMark origin={row.origin} status={row.status} />
                       <SupersededDraftMark head={supersededBy} />
+                    </>
+                  }
+                  line={
+                    <span>
+                      {`v${row.version} · ${workerDefinitionKindLabel(row.kind, t)}`}
+                      {sameName.has(row.id) ? (
+                        <>
+                          {' · '}
+                          <span className="mono" title={row.id} data-volatile="">
+                            {shortId(row.id)}
+                          </span>
+                        </>
+                      ) : null}
                     </span>
-                    <StatusChip machine="publishable" status={row.status} size="s" />
-                  </span>
-                  <span className="truncate text-3">
-                    v{row.version}
-                    {sameName.has(row.id) ? (
-                      <>
-                        {' · '}
-                        <span className="mono" title={row.id} data-volatile="">
-                          {shortId(row.id)}
-                        </span>
-                      </>
-                    ) : null}
-                  </span>
-                </ListRow>
+                  }
+                />
               );
             })}
           </List>
@@ -1304,45 +1337,43 @@ export function WorkersTab({ http, itemId, onSelectItem }: CatalogTabProps) {
             )}
           </p>
         ) : (
-          <List ariaLabel="Entry definition" testId="workers-entry-list">
+          <List ariaLabel="Entry definition" testId="workers-entry-list" className={CATALOG_LIST}>
             {entryRows.map((row) => (
-              <ListRow
+              <CatalogRow
                 key={workerKey(row)}
                 testId="catalog-row"
                 selected={workerKey(row) === itemId}
                 onSelect={() => selectRow(workerKey(row))}
-              >
-                <span className="row-wrap" style={{ justifyContent: 'space-between' }}>
-                  <span className="row-wrap">
-                    <span className="truncate">{workerLabel(row, t)}</span>
-                    <span className="tag">{workerDefinitionKindLabel(row.kind, t)}</span>
-                    <AgentDraftMark origin={row.origin} status={row.status} />
-                  </span>
-                  {workerKey(row) === inUseEntryKey ? (
+                name={workerLabel(row, t)}
+                status={row.status}
+                mark={
+                  workerKey(row) === inUseEntryKey ? (
                     <span className="chip chip-ok chip-s" data-testid="worker-in-use">
                       {t('生效中', 'In use')}
                     </span>
                   ) : (
-                    <StatusChip machine="publishable" status={row.status} size="s" />
-                  )}
-                </span>
-                <span className="truncate text-3">
-                  v{row.version}
-                  {inUseEntryKey !== null &&
-                  row.status === 'published' &&
-                  workerKey(row) !== inUseEntryKey ? (
-                    <span data-testid="worker-not-in-use">{t(' · 未生效', ' · not in use')}</span>
-                  ) : null}
-                  {sameName.has(row.id) ? (
-                    <>
-                      {' · '}
-                      <span className="mono" title={row.id} data-volatile="">
-                        {shortId(row.id)}
-                      </span>
-                    </>
-                  ) : null}
-                </span>
-              </ListRow>
+                    <AgentDraftMark origin={row.origin} status={row.status} />
+                  )
+                }
+                line={
+                  <span>
+                    {`v${row.version} · ${workerDefinitionKindLabel(row.kind, t)}`}
+                    {inUseEntryKey !== null &&
+                    row.status === 'published' &&
+                    workerKey(row) !== inUseEntryKey ? (
+                      <span data-testid="worker-not-in-use">{t(' · 未生效', ' · not in use')}</span>
+                    ) : null}
+                    {sameName.has(row.id) ? (
+                      <>
+                        {' · '}
+                        <span className="mono" title={row.id} data-volatile="">
+                          {shortId(row.id)}
+                        </span>
+                      </>
+                    ) : null}
+                  </span>
+                }
+              />
             ))}
           </List>
         )}
@@ -1355,63 +1386,65 @@ export function WorkersTab({ http, itemId, onSelectItem }: CatalogTabProps) {
           <EmptyState
             title={t('还没有 Worker', 'No Workers yet')}
             body={t(
-              '入口 agent 委派任务时找不到可用的 Worker——发布至少一个 Worker 定义，委派才能成功。可以用上面的「从模板创建（ops-runner）」快速开始。',
-              'The entry agent has nothing to delegate to — publish at least one Worker definition so delegation can succeed. Use “Create from template (ops-runner)” above to get started quickly.',
+              '智能体委派任务时找不到可用的 Worker——发布至少一个 Worker 定义，委派才能成功。可以用上面的「从模板创建（ops-runner）」快速开始。',
+              'The agent has nothing to delegate to — publish at least one Worker definition so delegation can succeed. Use “Create from template (ops-runner)” above to get started quickly.',
             )}
             testId="catalog-empty"
           />
         ) : (
-          <List ariaLabel="Worker definitions" testId="catalog-list">
+          <List ariaLabel="Worker definitions" testId="catalog-list" className={CATALOG_LIST}>
             {workerRows.map((row) => (
-              <ListRow
+              <CatalogRow
                 key={workerKey(row)}
                 testId="catalog-row"
                 selected={workerKey(row) === itemId}
                 onSelect={() => selectRow(workerKey(row))}
-              >
-                <span className="row-wrap" style={{ justifyContent: 'space-between' }}>
-                  <span className="row-wrap">
-                    <span className="truncate">{workerLabel(row, t)}</span>
-                    <span className="tag">{workerDefinitionKindLabel(row.kind, t)}</span>
-                    {row.goalPlanner === true ? (
-                      <span className="chip chip-s" data-testid="worker-goal-planner">
-                        {t(
-                          '平台的目标规划器（不用于步骤）',
-                          'The platform’s goal planner (not for steps)',
-                        )}
+                name={workerLabel(row, t)}
+                status={row.status}
+                mark={<AgentDraftMark origin={row.origin} status={row.status} />}
+                line={
+                  <span>
+                    {`v${row.version}`}
+                    {row.status === 'published' && familyHeads.has(row.id) ? (
+                      <span data-testid="worker-family-version">
+                        {familyHeads.get(row.id) === row.version
+                          ? t(' · 最新版', ' · latest')
+                          : t(' · 较早版本', ' · earlier version')}
                       </span>
+                    ) : null}
+                    {row.goalPlanner === true ? (
+                      <>
+                        {' · '}
+                        <span data-testid="worker-goal-planner">
+                          {t(
+                            '平台的目标规划器（不用于步骤）',
+                            'The platform’s goal planner (not for steps)',
+                          )}
+                        </span>
+                      </>
                     ) : null}
                     {row.goalReviewer === true ? (
-                      <span className="chip chip-s" data-testid="worker-goal-reviewer">
-                        {t(
-                          '平台的目标评审器（不用于步骤）',
-                          'The platform’s goal reviewer (not for steps)',
-                        )}
-                      </span>
+                      <>
+                        {' · '}
+                        <span data-testid="worker-goal-reviewer">
+                          {t(
+                            '平台的目标评审器（不用于步骤）',
+                            'The platform’s goal reviewer (not for steps)',
+                          )}
+                        </span>
+                      </>
                     ) : null}
-                    <AgentDraftMark origin={row.origin} status={row.status} />
+                    {sameName.has(row.id) ? (
+                      <>
+                        {' · '}
+                        <span className="mono" title={row.id} data-volatile="">
+                          {shortId(row.id)}
+                        </span>
+                      </>
+                    ) : null}
                   </span>
-                  <StatusChip machine="publishable" status={row.status} size="s" />
-                </span>
-                <span className="truncate text-3">
-                  v{row.version}
-                  {row.status === 'published' && familyHeads.has(row.id) ? (
-                    <span data-testid="worker-family-version">
-                      {familyHeads.get(row.id) === row.version
-                        ? t(' · 最新版', ' · latest')
-                        : t(' · 较早版本', ' · earlier version')}
-                    </span>
-                  ) : null}
-                  {sameName.has(row.id) ? (
-                    <>
-                      {' · '}
-                      <span className="mono" title={row.id} data-volatile="">
-                        {shortId(row.id)}
-                      </span>
-                    </>
-                  ) : null}
-                </span>
-              </ListRow>
+                }
+              />
             ))}
           </List>
         )}
@@ -1575,6 +1608,7 @@ export function WorkersTab({ http, itemId, onSelectItem }: CatalogTabProps) {
 
   return (
     <MasterDetail
+      filters={toolbar}
       list={list}
       autoSelect={{
         // The reader's drafts come from a second read and stand above the rest: wait for it, or the

@@ -4,43 +4,38 @@ import type {
   PlatformStatusWire,
   PlatformWorkspaceWire,
 } from '@nexttime/shared';
+import { useRef, useState } from 'react';
 import { useCapability, useCapabilityList } from '../../hooks/useCapability.js';
 import type { Resource } from '../../hooks/useResource.js';
-import { ATTACHMENT_PARSER_SERVICE, attachmentProcessingText } from '../../lib/attachments.js';
+import { attachmentProcessingText } from '../../lib/attachments.js';
 import type { MeResult } from '../../lib/auth-api.js';
-import { actionLabel } from '../../lib/capability-labels.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
-import { formatAuditActor, formatDateTime } from '../../lib/format.js';
-import { type Translate, sentenceGap, useLang, useT } from '../../lib/i18n.js';
+import { formatDateTime } from '../../lib/format.js';
+import { type Translate, useLang, useT } from '../../lib/i18n.js';
 import { breadcrumbFor } from '../../lib/nav.js';
 import { isResidueWorkspace, residueWorkspacesHref } from '../../lib/platform-workspaces.js';
 import { type ProviderStatusKind, describeProviderHealth } from '../../lib/provider-status.js';
 import { hrefs } from '../../lib/router.js';
-import { labelText, statusChipStyle } from '../../lib/status-tone.js';
 import { BindApiKeyForm } from '../BindApiKeyForm.js';
-import { AuditFailedAfterCommitChip } from '../audit/AuditFailedAfterCommitChip.js';
-import { AuditRefusedChip } from '../audit/AuditRefusedChip.js';
-import { AuditUnchangedChip } from '../audit/AuditUnchangedChip.js';
-import { Meter, StatTile, type StatTileDeco } from '../kit/data-panel.js';
-import { EmptyState as KitEmptyState } from '../kit/empty-state.js';
-import { InfoLabel } from '../kit/info-tip.js';
-import { KeyValue } from '../kit/key-value.js';
+import { Meter, Ring, StatTile, type StatTileDeco, Wells } from '../kit/data-panel.js';
 import { PageHeader } from '../kit/page-header.js';
 import { DashboardCard } from '../kit/section.js';
+import { Button } from '../ui/Button.js';
 import { DataList, DataRow } from '../ui/DataList.js';
 import { EmptyState } from '../ui/EmptyState.js';
 import { ErrorBanner } from '../ui/ErrorBanner.js';
 import { Icon, type IconName } from '../ui/Icon.js';
-import { Notice } from '../ui/Notice.js';
 import { SkeletonRows } from '../ui/Skeleton.js';
 import { UsageTrend } from '../usage/UsageTrend.js';
 import { awaitingWorkspaceCount, awaitingWorkspacesTitle } from './AwaitingWorkspaces.js';
 import { changesBlocked, changesBlockedTitle } from './GateChangeScope.js';
+import { PlatformChangeMeta, PlatformChangeTitle } from './PlatformChangeRow.js';
+import { ServiceHealthStrip, gateNameOf, gateServiceName, isGateService } from './ServiceHealth.js';
 import { UpdateReminder } from './UpdateReminder.js';
 import {
   hiddenFromWorkspaces,
   hiddenInstanceTitle,
-  useConnectorsByName,
+  useConnectorsRead,
 } from './integrations/connector-visibility.js';
 
 export interface PlatformOverviewPageProps {
@@ -135,8 +130,8 @@ function checklistDetail(
     case 'integrations':
       return item.done
         ? t(
-            `已接入 ${counts.gatekeepers} 个门实例`,
-            `${counts.gatekeepers} gatekeeper(s) registered`,
+            `工作区已接入 ${counts.gatekeepers} 个门`,
+            `Workspaces use ${counts.gatekeepers} gate(s)`,
           )
         : t('还没有接入任何系统', 'No system connected yet');
     case 'users':
@@ -173,13 +168,6 @@ const CHECKLIST_LINKS: Readonly<Partial<Record<ChecklistItem['key'], string>>> =
   defaultWorkspace: hrefs.platformSettings(),
   integrations: hrefs.systems(),
   users: hrefs.platformUsers(),
-};
-
-const HEALTH_CHIP_CLASS: Readonly<Record<ServiceHealth['status'], string>> = {
-  ok: 'chip-ok',
-  degraded: 'chip-warn',
-  down: 'chip-danger',
-  unknown: 'chip-neutral',
 };
 
 /**
@@ -236,7 +224,7 @@ export function PlatformOverviewPage({ http, onKeyBound }: PlatformOverviewPageP
   // Audit P0-4: gate instances discovered but never enabled are a decision only an administrator
   // can make, so they belong in 需要人处理 — and so does (UX acceptance of #538) an instance whose
   // new manifest waits to be adopted, since its gate may already refuse calls because of it. One
-  // unfiltered read for both; like `list_workspaces` above, a failure just leaves them out.
+  // unfiltered read for both; like `list_workspaces` above, a failure leaves them out, and 需要人处理 says what was not read.
   const gateInstances = useCapabilityList<GateInstanceWire>(
     http,
     'list_gate_instances',
@@ -250,7 +238,7 @@ export function PlatformOverviewPage({ http, onKeyBound }: PlatformOverviewPageP
   const lostGates = allGates.filter((gate) => gate.status === 'lost');
   // UX acceptance of #538 (out of scope there): an enabled instance whose connector is not
   // platform preset is in no workspace's catalog — a decision only an administrator can make.
-  const connectors = useConnectorsByName(http);
+  const { read: connectorsRead, byName: connectors } = useConnectorsRead(http);
   const hiddenGates = allGates.filter((gate) => hiddenFromWorkspaces(gate, connectors) !== null);
   // Legacy 223: an adopted manifest some workspaces have not aligned with yet.
   const awaitingGates = allGates.filter((gate) => awaitingWorkspaceCount(gate) > 0);
@@ -277,23 +265,28 @@ export function PlatformOverviewPage({ http, onKeyBound }: PlatformOverviewPageP
         breadcrumb={breadcrumbFor('platformOverview', t)}
         title={t('概览', 'Overview')}
         description={t(
-          '内核版本、服务健康、首次运行清单与最近的平台审计。',
-          'Kernel version, service health, the first-run checklist, and recent platform audit.',
+          '要处理的事、各项服务的健康、费用，以及最近的平台改动。',
+          'What needs attention, the health of each service, cost, and recent platform changes.',
         )}
+        actions={
+          <Button
+            variant="ghost"
+            icon="refresh"
+            onClick={() => {
+              void overview.reload();
+              void workspaces.reload();
+              void status.reload();
+              void gateInstances.reload();
+              void connectorsRead.reload();
+            }}
+            loading={overview.state.status === 'ready' && overview.state.refreshing}
+            data-testid="platform-overview-refresh"
+          >
+            {t('刷新', 'Refresh')}
+          </Button>
+        }
       />
       <UpdateReminder http={http} />
-      {residue.length > 0 ? (
-        <Notice tone="warn" testId="platform-residue-banner">
-          {t(
-            `验收残留 ${residue.length} 个工作区待清除（已停用或已到期的临时工作区）。`,
-            `${residue.length} workspace(s) of acceptance residue await purging (disabled, or ephemeral past expiry).`,
-          )}
-          {sentenceGap(t)}
-          <a href={residueWorkspacesHref()} data-testid="platform-residue-link">
-            {t('去清理', 'Review and purge')}
-          </a>
-        </Notice>
-      ) : null}
       {overview.state.status === 'loading' ? (
         <SkeletonRows
           count={4}
@@ -314,13 +307,22 @@ export function PlatformOverviewPage({ http, onKeyBound }: PlatformOverviewPageP
           status={status}
           defaultWorkspaceRow={defaultWorkspaceRow}
           defaultWorkspaceRowsReady={workspaces.state.status === 'ready'}
+          residueCount={residue.length}
           discoveredGates={discoveredGates}
           lostGates={lostGates}
           pendingManifestGates={pendingManifestGates}
           hiddenGates={hiddenGates}
           awaitingGates={awaitingGates}
           changesBlockedGates={changesBlockedGates}
+          allGates={allGates}
           nonResidueWorkspaceCount={nonResidueWorkspaceCount}
+          attentionReads={[
+            readOf(t('平台概览', 'the overview'), overview),
+            readOf(t('各项服务的状态', 'service status'), status),
+            readOf(t('门实例', 'gate instances'), gateInstances),
+            readOf(t('接入包', 'connectors'), connectorsRead),
+            readOf(t('工作区', 'workspaces'), workspaces),
+          ]}
           onKeyBound={(result) => {
             onKeyBound?.(result);
             void overview.reload();
@@ -332,10 +334,23 @@ export function PlatformOverviewPage({ http, onKeyBound }: PlatformOverviewPageP
 }
 
 const RECENT_AUDIT_LIMIT = 5;
+
+/** One of the reads 需要人处理 is put together from. A refresh that failed counts as not read: the
+ *  rows on show are from before it. */
+interface AttentionRead {
+  readonly name: string;
+  readonly status: 'loading' | 'failed' | 'read';
+  readonly reload: () => Promise<void>;
+}
+
+function readOf<T>(name: string, { state, reload }: Pick<Resource<T>, 'state' | 'reload'>) {
+  const failed =
+    state.status === 'error' || (state.status === 'ready' && state.refreshError !== null);
+  const status = failed ? 'failed' : state.status === 'loading' ? 'loading' : 'read';
+  return { name, status, reload } satisfies AttentionRead;
+}
+
 const ALL_GATE_INSTANCES: Readonly<Record<string, unknown>> = {};
-/** The probed services this page shows beside `platform_overview`'s own rows, read from its
- *  `platform_status` call (AT4d, legacy 909). */
-const PROBED_ON_OVERVIEW: ReadonlySet<string> = new Set(['llm-proxy', ATTACHMENT_PARSER_SERVICE]);
 
 function PlatformOverviewBody({
   http,
@@ -343,12 +358,15 @@ function PlatformOverviewBody({
   status,
   defaultWorkspaceRow,
   defaultWorkspaceRowsReady,
+  residueCount,
   discoveredGates,
   lostGates,
   pendingManifestGates,
   hiddenGates,
   awaitingGates,
   changesBlockedGates,
+  allGates,
+  attentionReads,
   nonResidueWorkspaceCount,
   onKeyBound,
 }: {
@@ -358,6 +376,8 @@ function PlatformOverviewBody({
   readonly status: Resource<PlatformStatusWire>;
   readonly defaultWorkspaceRow: PlatformWorkspaceWire | undefined;
   readonly defaultWorkspaceRowsReady: boolean;
+  /** Workspaces of acceptance residue waiting to be purged (S6-A A6). */
+  readonly residueCount: number;
   /** Gate instances that announced themselves but were never enabled (audit P0-4). */
   readonly discoveredGates: readonly GateInstanceWire[];
   /** Gate instances whose gate process is offline (`lost`). */
@@ -370,6 +390,9 @@ function PlatformOverviewBody({
   readonly awaitingGates: readonly GateInstanceWire[];
   /** Legacy 1153: gate instances refusing every change until their change scope is set. */
   readonly changesBlockedGates: readonly GateInstanceWire[];
+  readonly allGates: readonly GateInstanceWire[];
+  /** What 需要人处理 was read from: 「没有」 is said only once all of it has been. */
+  readonly attentionReads: readonly AttentionRead[];
   /** ui-audit O3 — `undefined` while `list_workspaces` is still loading; falls back to the
    *  kernel's raw `counts.workspaces` for that one frame (see this file's own module doc
    *  comment). */
@@ -377,135 +400,290 @@ function PlatformOverviewBody({
   readonly onKeyBound: (result: MeResult) => void;
 }) {
   const t = useT();
-  // C-005 AT4d (docs/attachment-parser-design-2026-12-11.md 7.6): the attachment parser is probed
-  // by the kernel and listed in `platform_status`' health only, where one is configured — never in
-  // `platform_overview`'s — and the attachments still being read are counted there too. Legacy
-  // 909: llm-proxy's row comes from the same probe, so this page and 运行状态 never disagree about
-  // it. Both come from the status read this page already makes; while it loads or fails, neither
-  // is shown.
+  // C-005 AT4d, legacy 909: every service but the kernel and its database is probed, and only
+  // `platform_status` says what the probe found. Batch 10b: the strip counts everything that read
+  // lists, so it and 运行状态 give the same numbers; until it answers there is no count to show,
+  // and if it fails only the two rows of `platform_overview`'s own are left, and the card says so.
   const statusData = status.state.status === 'ready' ? status.state.data : null;
-  const probedHealth =
-    statusData?.health.filter((entry) => PROBED_ON_OVERVIEW.has(entry.service)) ?? [];
-  const health = [...data.health, ...probedHealth];
+  const answered = new Set(data.health.map((entry) => entry.service));
+  const health = [
+    ...data.health,
+    ...(statusData?.health.filter((entry) => !answered.has(entry.service)) ?? []),
+  ];
   const attentionItems = buildAttentionItems(
     data,
     health,
+    residueCount,
     discoveredGates,
     lostGates,
     pendingManifestGates,
     hiddenGates,
     awaitingGates,
     changesBlockedGates,
+    allGates,
     t,
   );
   const recentAudit = data.recentAudit.slice(0, RECENT_AUDIT_LIMIT);
   return (
     <>
-      {/* S8 W4-C (ui-audit L1 "两段式"): first screen — control-tower metrics, service health,
-       *  cost, and 需要人处理. Everything below the `divider` (version / getting-started / recent
-       *  audit) is reference material an admin checks less often. */}
-      {/* V10 (docs/console-visual-p3-spec-2026-09-26.md): the empty state is one compact line, not
-       *  a full-height block — `kit/empty-state`'s `inline` variant, never `ui/EmptyState`'s block
-       *  card. `padded` follows suit: the empty line takes the card's normal edge padding (there is
-       *  no list of rows managing its own), the populated list keeps `padded={false}` as before. */}
-      <DashboardCard
-        title={t('需要人处理', 'Needs attention')}
-        padded={attentionItems.length === 0}
-      >
-        {attentionItems.length === 0 ? (
-          <KitEmptyState
-            icon={<Icon name="check" size="s" />}
-            title={t('没有需要人工处理的事项', 'Nothing needs attention right now')}
-            variant="inline"
-            testId="platform-attention-empty"
+      <AttentionPanel items={attentionItems} reads={attentionReads} />
+
+      <div className="platform-tiles" data-testid="platform-counts">
+        <CountTile
+          testId="platform-count-pending-action-requests"
+          icon="approvals"
+          deco="blue"
+          label={t('待审批', 'Pending approvals')}
+          value={data.counts.pendingActionRequests}
+          sub={t('跨全部工作区', 'Across all workspaces')}
+        />
+        <CountTile
+          testId="platform-count-running-tasks"
+          icon="tasks"
+          deco="violet"
+          label={t('运行中的任务', 'Running tasks')}
+          value={data.counts.runningTasks}
+          sub={t('跨全部工作区', 'Across all workspaces')}
+        />
+        <CountTile
+          testId="platform-count-users"
+          icon="badge"
+          deco="pink"
+          label={t('用户', 'Users')}
+          value={data.counts.users}
+          sub={t('平台账户', 'Platform accounts')}
+          href={hrefs.platformUsers()}
+        />
+        <CountTile
+          testId="platform-count-workspaces"
+          icon="grid"
+          deco="cyan"
+          label={t('工作区', 'Workspaces')}
+          value={nonResidueWorkspaceCount ?? data.counts.workspaces}
+          sub={
+            nonResidueWorkspaceCount === undefined
+              ? undefined
+              : t('不含验收残留', 'Without acceptance residue')
+          }
+          href={hrefs.platformWorkspaces()}
+        />
+      </div>
+
+      <div className="overview-grid">
+        <div className="overview-column">
+          <HealthCard data={data} status={status} health={health} />
+          <RecentChangesCard rows={data.recentAudit.slice(0, RECENT_AUDIT_LIMIT)} />
+        </div>
+        <div className="overview-column">
+          <CostCard status={status} />
+          <GettingStartedCard
+            data={data}
+            defaultWorkspaceRow={defaultWorkspaceRow}
+            defaultWorkspaceRowsReady={defaultWorkspaceRowsReady}
           />
-        ) : (
-          <DataList ariaLabel="Needs attention" testId="platform-attention-items">
-            {attentionItems.map((item) => (
-              <DataRow
-                key={item.key}
-                testId="platform-attention-item"
-                leading={<Icon name="alert" label={t('待处理', 'To do')} />}
-                title={item.title}
-                trailing={
-                  <a href={item.href} className="inline-flex min-h-9 items-center">
-                    {t('前往', 'Go')}
-                  </a>
-                }
-              />
-            ))}
-          </DataList>
-        )}
+          <GraphFreshnessCard
+            freshness={data.graphFreshness}
+            workspaces={nonResidueWorkspaceCount}
+          />
+        </div>
+      </div>
+
+      {/* CB8-2 (C-031): the cost per UTC day across every workspace, and which workspaces and
+       *  models it went to — `platform_llm_usage_daily`, its own read beside `platform_status`'s
+       *  30-day total, so a failure here leaves the card above as it is. */}
+      <DashboardCard title={t('费用趋势', 'Cost trend')}>
+        <UsageTrend http={http} scope="platform" testId="platform-usage-trend" />
       </DashboardCard>
 
-      {/* ui-audit O1 / P3-6 V10: the control tower's own three activity metrics — 待处理 / 运行中 /
-       *  图谱新鲜度 (费用 is `CostCard` below, a `kit/key-value` block, not a tile: it already
-       *  carries four figures of its own) — and the four scale tiles (用户/工作区/门实例/可用模型),
-       *  which answer "how big is this deployment", a first-screen question too, just a different
-       *  one. Grouped (MihomoOrbit reference: small tinted icon tile, uppercase grey label, 24/600
-       *  value) rather than seven equal-weight cards in one undifferentiated row. */}
-      <div className="stack" data-testid="platform-counts">
-        <div className="platform-tile-group">
-          <div className="section-title">{t('运行', 'Activity')}</div>
-          <div className="platform-tiles">
-            <CountTile
-              testId="platform-count-pending-action-requests"
-              icon="approvals"
-              deco="violet"
-              label={t('待审批', 'Pending approvals')}
-              value={data.counts.pendingActionRequests}
-            />
-            <CountTile
-              testId="platform-count-running-tasks"
-              icon="tasks"
-              deco="blue"
-              label={t('运行中', 'Running tasks')}
-              value={data.counts.runningTasks}
-            />
-            <GraphFreshnessTile freshness={data.graphFreshness} t={t} />
-          </div>
+      {data.counts.pendingActivationUsers > 0 ? <BindApiKeyForm onBound={onKeyBound} /> : null}
+    </>
+  );
+}
+
+/** 需要人处理, one tinted box at the top (design page 10 §04): each item a line with its own way
+ *  there, because they go to different pages. One quiet line when there is nothing — said only once
+ *  everything it is put together from has been read; until then, or when a part could not be read,
+ *  it says that instead. */
+function AttentionPanel({
+  items,
+  reads,
+}: {
+  readonly items: readonly AttentionItem[];
+  readonly reads: readonly AttentionRead[];
+}) {
+  const t = useT();
+  const region = useRef<HTMLElement>(null);
+  /** The names being read again after 重试: the line stays put, with a busy button, until all of
+   *  them have answered. */
+  const [retrying, setRetrying] = useState<readonly string[] | null>(null);
+  const failed = reads.filter((read) => read.status === 'failed');
+  const missing = retrying ?? failed.map((read) => read.name);
+  const loading = reads.some((read) => read.status === 'loading');
+
+  async function retry(): Promise<void> {
+    setRetrying(missing);
+    await Promise.all(failed.map((read) => read.reload()));
+    setRetrying(null);
+    // The button pressed is gone or was disabled meanwhile: what came of it takes the focus.
+    region.current?.focus();
+  }
+
+  const names = missing.join(t('、', ', '));
+  const notRead =
+    missing.length > 0 ? (
+      <div className="attention-unread" data-testid="platform-attention-unread">
+        <p>
+          <Icon name="alert" size="s" />
+          <span>
+            {items.length === 0
+              ? t(
+                  `没读到：${names}。还不能说有没有要处理的事。`,
+                  `Could not read: ${names}. Whether anything needs attention is not known yet.`,
+                )
+              : t(
+                  `没读到：${names}。上面的清单可能不全。`,
+                  `Could not read: ${names}. The list above may be incomplete.`,
+                )}
+          </span>
+        </p>
+        <Button size="s" loading={retrying !== null} onClick={() => void retry()}>
+          {t('重试', 'Retry')}
+        </Button>
+      </div>
+    ) : loading ? (
+      <p className="attention-clear" data-testid="platform-attention-loading">
+        <Icon name="clock" size="s" />
+        {items.length === 0
+          ? t('正在读取有没有要处理的事…', 'Checking whether anything needs attention…')
+          : t('还在读取，清单可能不全…', 'Still reading; the list may be incomplete…')}
+      </p>
+    ) : null;
+
+  return (
+    <section
+      ref={region}
+      tabIndex={-1}
+      aria-label={t('需要人处理', 'Needs attention')}
+      className="attention"
+      data-testid="platform-attention"
+    >
+      {items.length > 0 ? (
+        <div className="attention-panel">
+          <h2 className="attention-title">
+            <Icon name="alert" />
+            {t(`需要人处理 · ${items.length} 项`, `Needs attention · ${items.length}`)}
+          </h2>
+          <ul data-testid="platform-attention-items">
+            {items.map((item) => (
+              <li key={item.key} data-testid="platform-attention-item">
+                <span id={`attention-${item.key}`}>{item.title}</span>
+                <a
+                  href={item.href}
+                  id={`attention-go-${item.key}`}
+                  aria-labelledby={`attention-go-${item.key} attention-${item.key}`}
+                >
+                  {t('前往', 'Go')}
+                </a>
+              </li>
+            ))}
+          </ul>
         </div>
-        <div className="platform-tile-group">
-          <div className="section-title">{t('资源', 'Scale')}</div>
-          <div className="platform-tiles">
-            <CountTile
-              testId="platform-count-users"
-              icon="badge"
-              deco="indigo"
-              label={t('用户', 'Users')}
-              value={data.counts.users}
-            />
-            <CountTile
-              testId="platform-count-workspaces"
-              icon="grid"
-              deco="pink"
-              label={t('工作区', 'Workspaces')}
-              value={nonResidueWorkspaceCount ?? data.counts.workspaces}
-            />
-            <CountTile
-              testId="platform-count-gatekeepers"
-              icon="shield"
-              deco="blue"
-              label={t('门实例', 'Gatekeepers')}
-              value={data.counts.gatekeepers}
-            />
-            <CountTile
-              testId="platform-count-models"
-              icon="cpu"
-              deco="violet"
-              label={t('可用模型', 'Models available')}
-              value={
-                // Review M1: with no readable health file nothing is known to work — not "0".
-                // Acceptance-537: nor with no readable models.json.
-                data.modelsCatalog === 'unreadable' ||
-                (data.providerHealthFile !== 'ok' && data.counts.modelsConfigured > 0)
-                  ? '—'
-                  : data.counts.modelsAvailable
-              }
-              sub={
+      ) : null}
+      {notRead ??
+        (items.length === 0 ? (
+          <p className="attention-clear" data-testid="platform-attention-empty">
+            <Icon name="check" size="s" />
+            {t('没有需要人工处理的事项', 'Nothing needs attention right now')}
+          </p>
+        ) : null)}
+    </section>
+  );
+}
+
+/** 服务健康 with what this platform runs beneath it (design page 10 §04): the strip both pages
+ *  share, then version, migrations, models and gates as wells. */
+function HealthCard({
+  data,
+  status,
+  health,
+}: {
+  readonly data: PlatformOverviewWire;
+  readonly status: Resource<PlatformStatusWire>;
+  readonly health: readonly ServiceHealth[];
+}) {
+  const t = useT();
+  const statusData = status.state.status === 'ready' ? status.state.data : null;
+  // Review M1: with no readable health file nothing is known to work — not "0". Acceptance-537:
+  // nor with no readable models.json.
+  const modelsUnknown =
+    data.modelsCatalog === 'unreadable' ||
+    (data.providerHealthFile !== 'ok' && data.counts.modelsConfigured > 0);
+  return (
+    <DashboardCard
+      title={t('服务健康', 'Health')}
+      headRule={false}
+      padded={false}
+      actions={<a href={hrefs.platformStatus()}>{t('运行状态', 'Status')}</a>}
+    >
+      <div className="overview-card-body px-4 pb-4" data-testid="platform-health">
+        {status.state.status === 'loading' ? (
+          <SkeletonRows
+            count={1}
+            label={t('正在检查各项服务…', 'Checking the services')}
+            testId="platform-health-loading"
+          />
+        ) : (
+          <>
+            <p className="text-3 text-small">
+              {t(`${health.length} 个服务`, `${health.length} service(s)`)}
+              {statusData !== null ? (
+                <>
+                  {t(' · 检查于 ', ' · checked ')}
+                  <span data-volatile="">{formatDateTime(statusData.checkedAt)}</span>
+                </>
+              ) : null}
+            </p>
+            <ServiceHealthStrip health={health} testId="platform-health-strip" />
+            {statusData === null ? (
+              <p className="text-3 text-small" data-testid="platform-health-partial">
+                {t(
+                  '只有内核和数据库：其他服务的状态这次没读到。',
+                  'Kernel and database only: the other services could not be read this time.',
+                )}
+              </p>
+            ) : null}
+          </>
+        )}
+        <Wells
+          items={[
+            {
+              key: 'kernel',
+              label: t('内核版本', 'Kernel version'),
+              value: data.version.kernel,
+              testId: 'platform-version-kernel',
+            },
+            {
+              key: 'migrations',
+              label: t('已应用迁移', 'Migrations applied'),
+              // Volatile: every new migration changes both, and the name's length moves the page.
+              value: <span data-volatile="">{data.version.migrationsApplied}</span>,
+              sub:
+                data.version.latestMigration === null ? undefined : (
+                  <>
+                    {t('最新 ', 'Latest ')}
+                    <span data-volatile="">{data.version.latestMigration}</span>
+                  </>
+                ),
+              testId: 'platform-version-migrations',
+            },
+            {
+              key: 'models',
+              label: t('可用模型', 'Models available'),
+              value: modelsUnknown ? '—' : data.counts.modelsAvailable,
+              sub:
                 data.modelsCatalog === 'unreadable'
                   ? t('模型配置文件读不了', 'Model configuration unreadable')
-                  : data.providerHealthFile !== 'ok' && data.counts.modelsConfigured > 0
+                  : modelsUnknown
                     ? t(
                         `已配置 ${data.counts.modelsConfigured} 个，状态未知`,
                         `${data.counts.modelsConfigured} configured; status unknown`,
@@ -515,174 +693,197 @@ function PlatformOverviewBody({
                           `已配置 ${data.counts.modelsConfigured} 个，只计测试通过的`,
                           `${data.counts.modelsConfigured} configured; only tested ones count`,
                         )
-                      : undefined
-              }
-            />
-          </div>
-        </div>
-      </div>
-
-      <DashboardCard title={t('服务健康', 'Health')}>
-        <div className="row-wrap" data-testid="platform-health">
-          {health.map((entry) => {
-            // Legacy sweep (console batch, 2026-10-16): the status reads as the `serviceHealth`
-            // machine's label; the service's own `detail` opens from the chip.
-            const statusLabel = labelText(statusChipStyle('serviceHealth', entry.status), t);
-            if (entry.detail) {
-              return (
-                <InfoLabel
-                  key={entry.service}
-                  className={`chip ${HEALTH_CHIP_CLASS[entry.status]}`}
-                  tip={entry.detail}
-                  testId="platform-health-chip"
-                  data={{ 'data-status': entry.status }}
-                >
-                  {entry.service}: {statusLabel}
-                </InfoLabel>
-              );
-            }
-            return (
-              <span
-                key={entry.service}
-                className={`chip ${HEALTH_CHIP_CLASS[entry.status]}`}
-                data-testid="platform-health-chip"
-                data-status={entry.status}
-              >
-                {entry.service}: {statusLabel}
-              </span>
-            );
-          })}
-        </div>
+                      : undefined,
+              testId: 'platform-count-models',
+            },
+            {
+              key: 'gates',
+              label: t('工作区接入的门', 'Workspace gates'),
+              value: data.counts.gatekeepers,
+              testId: 'platform-count-gatekeepers',
+            },
+          ]}
+        />
         {statusData?.attachmentProcessing ? (
           <p className="text-3 text-small" data-testid="platform-attachment-processing">
             {t('附件处理：', 'Attachment processing: ')}
             {attachmentProcessingText(statusData.attachmentProcessing, t)}
           </p>
         ) : null}
-      </DashboardCard>
-
-      <CostCard status={status} />
-
-      {/* CB8-2 (C-031): the cost per UTC day across every workspace, and which workspaces and
-       *  models it went to — `platform_llm_usage_daily`, its own read beside `platform_status`'s
-       *  30-day total, so a failure here leaves the card above as it is. */}
-      <DashboardCard title={t('费用趋势', 'Cost trend')}>
-        <UsageTrend http={http} scope="platform" testId="platform-usage-trend" />
-      </DashboardCard>
-
-      <div className="divider" data-testid="platform-overview-secondary-divider" />
-
-      <DashboardCard title={t('版本', 'Version')}>
-        <dl className="definition-list">
-          <dt>Kernel</dt>
-          <dd>{data.version.kernel}</dd>
-          <dt>{t('已应用迁移', 'Migrations applied')}</dt>
-          <dd>{data.version.migrationsApplied}</dd>
-          <dt>{t('最新迁移', 'Latest migration')}</dt>
-          <dd>{data.version.latestMigration ?? '—'}</dd>
-        </dl>
-      </DashboardCard>
-
-      <DashboardCard title={t('开始使用', 'Getting started')} padded={false}>
-        <DataList ariaLabel="Getting started checklist" testId="platform-checklist">
-          {data.checklist.map((item) => (
-            <DataRow
-              key={item.key}
-              testId="platform-checklist-item"
-              leading={
-                <Icon
-                  name={item.done ? 'check' : 'clock'}
-                  label={item.done ? t('已完成', 'Done') : t('待完成', 'To do')}
-                />
-              }
-              title={t(CHECKLIST_LABELS[item.key].zh, CHECKLIST_LABELS[item.key].en)}
-              meta={checklistDetail(
-                item,
-                data.counts,
-                data.providerHealthFile,
-                data.modelsCatalog,
-                defaultWorkspaceRow,
-                defaultWorkspaceRowsReady,
-                t,
-              )}
-              trailing={checklistTrailing(item, data.counts, data.modelsCatalog, t)}
-            />
-          ))}
-        </DataList>
-      </DashboardCard>
-
-      <DashboardCard
-        title={t('最近平台改动', 'Recent platform changes')}
-        actions={<a href={hrefs.platformAudit()}>{t('查看全部', 'View all')}</a>}
-        padded={false}
-      >
-        {recentAudit.length === 0 ? (
-          <EmptyState
-            icon="search"
-            title={t('最近没有平台改动', 'No recent platform changes')}
-            // Legacy 246 c: the kernel looks only at the newest 1000 platform audit records.
-            body={t(
-              '这里只看最近 1000 条平台审计记录里的改动；更早的在「查看全部」里。',
-              'Only the newest 1000 platform audit records are checked for changes; older ones are under “View all”.',
-            )}
-            testId="platform-overview-audit-empty"
-          />
-        ) : (
-          <DataList
-            ariaLabel={t('最近平台改动', 'Recent platform changes')}
-            testId="platform-overview-audit"
-          >
-            {recentAudit.map((row) => (
-              <DataRow
-                key={row.id}
-                testId="platform-overview-audit-row"
-                className="audit-row"
-                title={
-                  <>
-                    {actionLabel(row.action, t)}
-                    <AuditRefusedChip payload={row.payload} detailsBelow={false} />
-                    <AuditFailedAfterCommitChip payload={row.payload} detailsBelow={false} />
-                    <AuditUnchangedChip payload={row.payload} />
-                  </>
-                }
-                meta={`${formatAuditActor(row, t)} · ${formatDateTime(row.createdAt)}`}
-              />
-            ))}
-          </DataList>
-        )}
-      </DashboardCard>
-
-      {data.counts.pendingActivationUsers > 0 ? <BindApiKeyForm onBound={onKeyBound} /> : null}
-    </>
+      </div>
+    </DashboardCard>
   );
 }
 
-/** O1's "图谱新鲜度" tile — the same tile as its siblings (the figure is `staleSourceCount`), with
- *  a context line: 「全部新鲜」 at `0`, otherwise how many workspaces those stale sources are in. */
-function GraphFreshnessTile({
+function RecentChangesCard({ rows }: { readonly rows: PlatformOverviewWire['recentAudit'] }) {
+  const t = useT();
+  return (
+    <DashboardCard
+      title={t('最近平台改动', 'Recent platform changes')}
+      actions={<a href={hrefs.platformAudit()}>{t('查看全部', 'View all')}</a>}
+      padded={false}
+    >
+      {rows.length === 0 ? (
+        <EmptyState
+          icon="search"
+          title={t('最近没有平台改动', 'No recent platform changes')}
+          // Legacy 246 c: the kernel looks only at the newest 1000 platform audit records.
+          body={t(
+            '这里只看最近 1000 条平台审计记录里的改动；更早的在「查看全部」里。',
+            'Only the newest 1000 platform audit records are checked for changes; older ones are under “View all”.',
+          )}
+          testId="platform-overview-audit-empty"
+        />
+      ) : (
+        <DataList
+          ariaLabel={t('最近平台改动', 'Recent platform changes')}
+          testId="platform-overview-audit"
+        >
+          {rows.map((row) => (
+            <DataRow
+              key={row.id}
+              testId="platform-overview-audit-row"
+              className="audit-row"
+              title={<PlatformChangeTitle row={row} />}
+              meta={<PlatformChangeMeta row={row} />}
+            />
+          ))}
+        </DataList>
+      )}
+    </DashboardCard>
+  );
+}
+
+/** 开始使用 (design page 10 §04): how far along as a ring, the steps left with where to do each,
+ *  and the ones done folded away. */
+function GettingStartedCard({
+  data,
+  defaultWorkspaceRow,
+  defaultWorkspaceRowsReady,
+}: {
+  readonly data: PlatformOverviewWire;
+  readonly defaultWorkspaceRow: PlatformWorkspaceWire | undefined;
+  readonly defaultWorkspaceRowsReady: boolean;
+}) {
+  const t = useT();
+  const total = data.checklist.length;
+  const done = data.checklist.filter((item) => item.done);
+  const left = data.checklist.filter((item) => !item.done);
+  const row = (item: ChecklistItem) => (
+    <DataRow
+      key={item.key}
+      testId="platform-checklist-item"
+      leading={
+        <Icon
+          name={item.done ? 'check' : 'clock'}
+          label={item.done ? t('已完成', 'Done') : t('待完成', 'To do')}
+        />
+      }
+      title={t(CHECKLIST_LABELS[item.key].zh, CHECKLIST_LABELS[item.key].en)}
+      meta={checklistDetail(
+        item,
+        data.counts,
+        data.providerHealthFile,
+        data.modelsCatalog,
+        defaultWorkspaceRow,
+        defaultWorkspaceRowsReady,
+        t,
+      )}
+      trailing={checklistTrailing(item, data.counts, data.modelsCatalog, t)}
+    />
+  );
+  return (
+    <DashboardCard padded={false} data-testid="platform-checklist">
+      <div className="setup-head">
+        <Ring value={done.length} total={total} size={56} series={1}>
+          {`${done.length}/${total}`}
+        </Ring>
+        <div>
+          <h2 className="text-14 font-semibold text-text">{t('开始使用', 'Getting started')}</h2>
+          <p className="text-3 text-small" data-testid="platform-checklist-left">
+            {left.length === 0
+              ? t(`${total} 步都做完了`, `All ${total} steps done`)
+              : t(
+                  `做完 ${done.length} 步，还差 ${left.length} 步`,
+                  `${done.length} done, ${left.length} to go`,
+                )}
+          </p>
+        </div>
+      </div>
+      {left.length > 0 ? (
+        <DataList ariaLabel={t('还没做的步骤', 'Steps left')}>{left.map(row)}</DataList>
+      ) : null}
+      {done.length > 0 ? (
+        <details className="setup-done" data-testid="platform-checklist-done">
+          <summary>{t(`做完的 ${done.length} 步`, `${done.length} done`)}</summary>
+          <DataList ariaLabel={t('做完的步骤', 'Steps done')}>{done.map(row)}</DataList>
+        </details>
+      ) : null}
+    </DashboardCard>
+  );
+}
+
+/** 图谱新鲜度 (design page 10 §04): how many workspaces have a source that stopped observing, out
+ *  of the ones the kernel counts (acceptance residue left out on both sides). The bar waits for the
+ *  workspace list; the words come from `platform_overview` alone. */
+function GraphFreshnessCard({
   freshness,
-  t,
+  workspaces,
 }: {
   readonly freshness: PlatformOverviewWire['graphFreshness'];
-  readonly t: Translate;
+  readonly workspaces: number | undefined;
 }) {
-  const fresh = freshness.staleSourceCount === 0;
+  const t = useT();
+  const stale = freshness.affectedWorkspaceCount;
+  const hours = Math.round(freshness.staleThresholdMs / 3_600_000);
   return (
-    <StatTile
-      testId="platform-count-graph-freshness"
-      icon={<Icon name="link" />}
-      deco="cyan"
-      label={t('图谱新鲜度', 'Graph freshness')}
-      value={freshness.staleSourceCount}
-      sub={
-        fresh
-          ? t('全部新鲜', 'All fresh')
-          : t(
-              `陈旧 · ${freshness.affectedWorkspaceCount} 个工作区`,
-              `stale · ${freshness.affectedWorkspaceCount} workspace(s)`,
-            )
-      }
-    />
+    <DashboardCard
+      title={t('图谱新鲜度', 'Graph freshness')}
+      titleInfo={{
+        topic: t('图谱新鲜度', 'Graph freshness'),
+        text: t(
+          `一个来源观测过、但超过 ${hours} 小时没有新的观测，就算陈旧。从没观测过的来源不算。`,
+          `A source that has observed before but not in the last ${hours} hours is stale. One that never observed does not count.`,
+        ),
+      }}
+      headRule={false}
+      padded={false}
+      data-testid="platform-graph-freshness"
+    >
+      <div className="overview-card-body px-4 pb-4">
+        <p className="text-2 text-small" data-testid="platform-graph-freshness-text">
+          {freshness.staleSourceCount === 0
+            ? t('没有陈旧的来源', 'No stale source')
+            : t(
+                `${freshness.staleSourceCount} 个来源陈旧，在 ${stale} 个工作区里`,
+                `${freshness.staleSourceCount} stale source(s), in ${stale} workspace(s)`,
+              )}
+        </p>
+        {workspaces !== undefined && workspaces > 0 ? (
+          <Meter
+            label={t('工作区', 'Workspaces')}
+            testId="platform-graph-freshness-meter"
+            segments={[
+              {
+                key: 'fresh',
+                label: t('没有陈旧来源的工作区', 'Workspaces without a stale source'),
+                value: Math.max(0, workspaces - stale),
+                display: t(
+                  `${Math.max(0, workspaces - stale)} 个`,
+                  `${Math.max(0, workspaces - stale)}`,
+                ),
+                series: 3,
+              },
+            ]}
+            rest={{
+              label: t('有陈旧来源的工作区', 'Workspaces with one'),
+              value: stale,
+              display: t(`${stale} 个`, `${stale}`),
+            }}
+          />
+        ) : null}
+      </div>
+    </DashboardCard>
   );
 }
 
@@ -702,12 +903,14 @@ interface AttentionItem {
 function buildAttentionItems(
   data: PlatformOverviewWire,
   health: readonly ServiceHealth[],
+  residueCount: number,
   discoveredGates: readonly GateInstanceWire[],
   lostGates: readonly GateInstanceWire[],
   pendingManifestGates: readonly GateInstanceWire[],
   hiddenGates: readonly GateInstanceWire[],
   awaitingGates: readonly GateInstanceWire[],
   changesBlockedGates: readonly GateInstanceWire[],
+  allGates: readonly GateInstanceWire[],
   t: Translate,
 ): readonly AttentionItem[] {
   const items: AttentionItem[] = [];
@@ -777,8 +980,29 @@ function buildAttentionItems(
   // degraded or down llm-proxy is listed whatever the files say.
   const healthUnreadable = data.providerHealthFile !== 'ok' && data.counts.modelsConfigured > 0;
   const catalogUnreadable = data.modelsCatalog === 'unreadable';
-  for (const entry of health) {
+  for (const [index, entry] of health.entries()) {
     if (entry.status !== 'degraded' && entry.status !== 'down') continue;
+    if (isGateService(entry.service)) {
+      // The row carries the gate's name only, and two gates may share one.
+      const named = allGates.filter((gate) => gateServiceName(gate) === entry.service);
+      const others = named.filter((gate) => gate.status !== 'lost');
+      // A gate that went offline is listed as itself, above.
+      if (named.length > 0 && others.length === 0) continue;
+      const [only] = others;
+      const name = gateNameOf(entry.service);
+      items.push({
+        key: `health-${entry.service}-${index}`,
+        title:
+          entry.status === 'down'
+            ? t(`门实例「${name}」不可用`, `Gate instance "${name}" is down`)
+            : t(`门实例「${name}」部分可用`, `Gate instance "${name}" is degraded`),
+        href:
+          only !== undefined && others.length === 1
+            ? hrefs.platformGateInstance(only.gateId)
+            : hrefs.platformStatus(),
+      });
+      continue;
+    }
     items.push({
       key: `health-${entry.service}`,
       title:
@@ -817,6 +1041,17 @@ function buildAttentionItems(
         `${data.counts.pendingActivationUsers} user(s) awaiting activation`,
       ),
       href: hrefs.platformUsers(),
+    });
+  }
+  // S6-A A6: housekeeping, so last.
+  if (residueCount > 0) {
+    items.push({
+      key: 'residue',
+      title: t(
+        `验收残留 ${residueCount} 个工作区待清除（已停用或已到期的临时工作区）`,
+        `${residueCount} workspace(s) of acceptance residue await purging (disabled, or ephemeral past expiry)`,
+      ),
+      href: residueWorkspacesHref(),
     });
   }
   return items;
@@ -874,56 +1109,48 @@ function CostCard({ status }: { readonly status: Resource<PlatformStatusWire> })
   return (
     <DashboardCard
       title={t('费用（近 30 天）', 'Cost (30d)')}
+      headRule={false}
+      padded={false}
       actions={<a href={hrefs.platformStatus()}>{t('查看详情', 'View details')}</a>}
     >
       {status.state.status === 'loading' ? (
-        <SkeletonRows
-          count={1}
-          label={t('正在加载费用…', 'Loading cost')}
-          testId="platform-cost-loading"
-        />
-      ) : status.state.status === 'error' ? (
-        <ErrorBanner
-          error={status.state.error}
-          title={t('无法加载费用', 'Could not load cost')}
-          onRetry={() => void status.reload()}
-          testId="platform-cost-error"
-        />
-      ) : (
-        <>
-          <TokenSplit usage={status.state.data.llmUsage30d} />
-          <KeyValue
-            testId="platform-cost"
-            items={[
-              {
-                key: 'calls',
-                label: t('调用次数', 'Calls'),
-                value: status.state.data.llmUsage30d.callCount,
-              },
-              {
-                key: 'input',
-                label: t('输入 tokens', 'Input tokens'),
-                value: status.state.data.llmUsage30d.totalInputTokens,
-              },
-              {
-                key: 'output',
-                label: t('输出 tokens', 'Output tokens'),
-                value: status.state.data.llmUsage30d.totalOutputTokens,
-              },
-              {
-                key: 'cost',
-                label: t('费用', 'Cost'),
-                value: (
-                  <span data-testid="platform-cost-value">
-                    {status.state.data.llmUsage30d.totalCostUsd !== null
-                      ? `$${status.state.data.llmUsage30d.totalCostUsd.toFixed(2)}`
-                      : t('无费用记录', 'No cost recorded')}
-                  </span>
-                ),
-              },
-            ]}
+        <div className="px-4 pb-4">
+          <SkeletonRows
+            count={1}
+            label={t('正在加载费用…', 'Loading cost')}
+            testId="platform-cost-loading"
           />
-        </>
+        </div>
+      ) : status.state.status === 'error' ? (
+        <div className="px-4 pb-4">
+          <ErrorBanner
+            error={status.state.error}
+            title={t('无法加载费用', 'Could not load cost')}
+            onRetry={() => void status.reload()}
+            testId="platform-cost-error"
+          />
+        </div>
+      ) : (
+        <div className="overview-card-body px-4 pb-4" data-testid="platform-cost">
+          <p className="text-3 text-small">{t('全部工作区', 'All workspaces')}</p>
+          <p className="cost-figure">
+            <strong
+              data-testid="platform-cost-value"
+              data-none={status.state.data.llmUsage30d.totalCostUsd === null ? '' : undefined}
+            >
+              {status.state.data.llmUsage30d.totalCostUsd !== null
+                ? `$${status.state.data.llmUsage30d.totalCostUsd.toFixed(2)}`
+                : t('无费用记录', 'No cost recorded')}
+            </strong>
+            <span>
+              {t(
+                `${status.state.data.llmUsage30d.callCount.toLocaleString()} 次调用`,
+                `${status.state.data.llmUsage30d.callCount.toLocaleString()} call(s)`,
+              )}
+            </span>
+          </p>
+          <TokenSplit usage={status.state.data.llmUsage30d} />
+        </div>
       )}
     </DashboardCard>
   );
@@ -939,28 +1166,26 @@ function TokenSplit({ usage }: { readonly usage: PlatformStatusWire['llmUsage30d
   if (input + output <= 0) return null;
   const number = new Intl.NumberFormat(lang === 'en' ? 'en' : 'zh-CN', { notation: 'compact' });
   return (
-    <div className="mb-4">
-      <Meter
-        label={t('近 30 天的 tokens', 'Tokens, last 30 days')}
-        testId="platform-token-split"
-        segments={[
-          {
-            key: 'input',
-            label: t('输入', 'Input'),
-            value: input,
-            display: number.format(input),
-            series: 1,
-          },
-          {
-            key: 'output',
-            label: t('输出', 'Output'),
-            value: output,
-            display: number.format(output),
-            series: 2,
-          },
-        ]}
-      />
-    </div>
+    <Meter
+      label={t('近 30 天的 tokens', 'Tokens, last 30 days')}
+      testId="platform-token-split"
+      segments={[
+        {
+          key: 'input',
+          label: t('输入', 'Input'),
+          value: input,
+          display: number.format(input),
+          series: 1,
+        },
+        {
+          key: 'output',
+          label: t('输出', 'Output'),
+          value: output,
+          display: number.format(output),
+          series: 2,
+        },
+      ]}
+    />
   );
 }
 
@@ -1033,6 +1258,7 @@ function CountTile({
   label,
   value,
   sub,
+  href,
 }: {
   readonly testId: string;
   readonly icon: IconName;
@@ -1041,6 +1267,8 @@ function CountTile({
   readonly value: number | string;
   /** A line under the value qualifying it. */
   readonly sub?: string;
+  /** Opens the list behind the number. */
+  readonly href?: string;
 }) {
   return (
     <StatTile
@@ -1050,6 +1278,7 @@ function CountTile({
       label={label}
       value={value}
       sub={sub}
+      href={href}
     />
   );
 }

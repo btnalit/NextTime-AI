@@ -32,7 +32,7 @@ test.describe('legacy 515: a message the evaluation seal kept from an agent (sta
         userMessage(last + 1, SENT_AT, '帮我看看三台主机这周的磁盘用量，快满的列出来'),
         systemMessage(last + 2, SENT_AT, {
           kind: 'system.turn_not_started',
-          text: 'The agent was not started for this message: the evaluation seal has paused the agents acting for you. A workspace owner can review and release the pause under Govern → Evaluation.',
+          text: 'The agent was not started for this message: the evaluation seal has paused the agents acting for you. A workspace owner can review and release the pause under Evaluation.',
           turnId: TURN,
           reason: 'evaluation_paused',
         }),
@@ -58,12 +58,12 @@ test.describe('legacy 515: a message the evaluation seal kept from an agent (sta
       await expect(paused.getByTestId('system-status-failure')).toHaveText('智能体已暂停');
       await expect(paused).toContainText('评测防泄漏暂停了代你行动的智能体');
       await expect(paused).toContainText('所以没有回复');
-      await expect(paused).toContainText('工作区所有者在「治理 → 评测」查看后可以解除');
+      await expect(paused).toContainText('工作区所有者在「评测」查看后可以解除');
 
       await expect(withheld.getByTestId('system-status-failure')).toHaveText('含评测保留的内容');
       await expect(withheld).toContainText('有评测用例集留作测试的部分');
       await expect(withheld).toContainText('到「我的智能体」里修改');
-      await expect(withheld).toContainText('其他的请找工作区所有者或构建者');
+      await expect(withheld).toContainText('其他的需要工作区所有者或构建者修改');
 
       // In the reader's language, never the kernel's English, and nothing to open.
       await expect(lines.filter({ hasText: 'The agent was not started' })).toHaveCount(0);

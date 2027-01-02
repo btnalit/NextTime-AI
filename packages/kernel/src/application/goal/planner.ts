@@ -57,6 +57,7 @@ import {
   GoalPlanValidationError,
   type PlanStep,
   checksNotMade,
+  newOperationStepProblems,
   planAsRead,
 } from './plan.js';
 import {
@@ -222,6 +223,7 @@ const PLANNER_RULES: readonly string[] = [
   'name only Worker versions listed in workers',
   'a Worker with startable false would not start for the requester now (why says why): a step naming it pauses the goal there',
   'a Worker’s inputSchema is the input it expects; its outputSchema is what it reports — a step is held to an output, and a later step can bind to it, only when the step sets outputSchema itself (copy the Worker’s); contractOmitted means the Worker declares a contract left out here for size',
+  'a step whose spec.capabilities — or, without them, its Worker’s — leave out assert_fact writes no Facts: every factsToAssert entry it reports is refused, the rest of its report stands',
   'workers[].hints are platform statistics over each version’s own recent Tasks (median tokens, primary outcomes), not a ranking: choose a Worker for what it does and its contract, and give little weight to a hint whose sufficient is false',
   'never write a credential: a gate authenticates with the credentials configured on it',
   `a review check is the requester's: keep it exactly as read (its criteria and passAt are sealed as ${REVIEW_SEALED}), or leave it out (a change to the goal's acceptance, for the requester to decide); write no review check of your own; a step a kept review names in subjects stays in the plan under its key`,
@@ -413,7 +415,8 @@ async function settleFinishedRound(
     return settled(`proposed a revision that no longer passes (${boundDetail(detail)})`);
   }
   // S11 GO18 (F5): a sealed review is the stored one only when sent back exactly as read.
-  const unsealed = unsealPlannerPlan(await readBasePlan(client, ws, goal), output.data.plan);
+  const base = await readBasePlan(client, ws, goal);
+  const unsealed = unsealPlannerPlan(base, output.data.plan);
   if (unsealed.problems.length > 0) {
     const detail = unsealed.problems
       .map((problem) => `${problem.path}: ${problem.message}`)
@@ -434,6 +437,7 @@ async function settleFinishedRound(
       plan: unsealed.plan,
       lock: autonomous,
     });
+    refuseNewOperationSteps(base, candidate.plan);
   } catch (err) {
     const problems = revisionProblems(err);
     if (!problems) throw err;
@@ -485,7 +489,6 @@ async function settleFinishedRound(
       ...(precedents.length > 0 ? { citedPrecedents: [...precedents] } : {}),
     },
   });
-  const base = await readBasePlan(client, ws, goal);
   const classification = classifyPlannerRevision({
     base,
     candidate: candidate.plan,
@@ -554,9 +557,10 @@ export function revisionProblems(err: unknown): readonly OutputProblem[] | null 
 
 /** The failure of `step` the planner is asked about, or `null` when the platform still moves the
  *  step on its own (a rework due, a transient failure under its attempt limit) or no plan change
- *  can be what it waits for (an outcome to reconcile, lost authority) — or, GO19, the step is of a
- *  kind this version does not run, or (OC-0) has an acceptance check it does not make: a plan that
- *  could be proposed here would only leave the check out. */
+ *  can be what it waits for (an outcome to reconcile, lost authority) — or, GO19, no Worker ran it:
+ *  what an approver said no to, or an action that was not taken, is the requester's to answer — or
+ *  (OC-0) it has an acceptance check this version does not make: a plan that could be proposed here
+ *  would only leave the check out. */
 export async function plannableFailure(
   client: PoolClient,
   workspaceId: string,
@@ -1437,10 +1441,11 @@ export async function plannerReportProblems(
     }
     problems.push(...leftOutDeliverableProblems(base, output.data.plan));
     try {
-      await checkRevisionCandidate(client, workspaceId, goal, {
+      const candidate = await checkRevisionCandidate(client, workspaceId, goal, {
         plan: unsealed.plan,
         lock: false,
       });
+      refuseNewOperationSteps(base, candidate.plan);
     } catch (err) {
       const found = revisionProblems(err);
       if (!found) throw err;
@@ -1448,6 +1453,13 @@ export async function plannerReportProblems(
     }
   }
   return problems;
+}
+
+/** GO19b: a planner's plan adds or changes no operation step yet (`plan.ts`
+ *  `newOperationStepProblems`). */
+function refuseNewOperationSteps(base: GoalPlan, proposed: GoalPlan): void {
+  const problems = newOperationStepProblems(base, proposed);
+  if (problems.length > 0) throw new GoalPlanValidationError(problems);
 }
 
 /** A3: a planner's plan that leaves out the deliverable of the plan it revises, asked for again: the

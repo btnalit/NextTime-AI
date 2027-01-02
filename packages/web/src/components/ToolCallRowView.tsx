@@ -716,7 +716,7 @@ export const ToolCallGroupView = memo(function ToolCallGroupView({
             data-testid="tool-call-group-task"
             data-task-id={made.id}
           >
-            {t('智能体报告已派出一个任务。', 'The agent reports it started a Task.')}
+            {t('智能体报告已派出一个任务。', 'The agent reports it started a task.')}
             {sentenceGap(t)}
             <RouteLink href={hrefs.task(made.id)} testId="tool-call-group-task-link">
               {t('在「任务与定时」查看', 'View it in Tasks & schedules')}

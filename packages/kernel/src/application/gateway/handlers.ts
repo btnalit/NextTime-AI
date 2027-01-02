@@ -65,6 +65,7 @@ import {
   type TaskRow,
   type WorkerRunRow,
   cancelTaskRow,
+  factsUndeclaredBy,
   findGoalPlannerFamily,
   findGoalReviewerFamily,
   findOperations,
@@ -135,6 +136,7 @@ import {
 import {
   GatekeeperNotFoundError,
   OperationNotFoundError,
+  assertGatekeeperAttached,
   findPublishedOperationVersionByDigest,
   getGatekeeper,
   getPublishedOperation,
@@ -325,6 +327,7 @@ import {
   getEvalCaseHandler,
   getEvalRunHandler,
   getEvalSuiteHandler,
+  getGoalStatsHandler,
   getSkillPublishEvidenceHandler,
   listDraftEvaluationsHandler,
   listEvalRunsHandler,
@@ -339,6 +342,7 @@ import {
   syncEvalFixtureGateHandler,
   withPublishEvidence,
   withSkillPublishRecord,
+  withSkillPublishVerdicts,
 } from './eval-handlers.js';
 // S8 W1-C (F6) — execution_readiness / resolve_refs, split into their own files (same
 // one-capability(-family)-per-file convention `export-prov-handler.ts`/`operation-manifest-
@@ -358,6 +362,11 @@ import {
   withdrawGateAddressChangeHandler,
 } from './gate-address-change-handlers.js';
 import {
+  detachGatekeeperHandler,
+  previewGatekeeperDetachHandler,
+  reattachGatekeeperHandler,
+} from './gate-detachment-handlers.js';
+import {
   enableGateInstanceHandler,
   issueGateCredentialTokenHandler,
   listAvailableGateInstancesHandler,
@@ -372,6 +381,8 @@ import {
   listGatekeepersHandler,
   listOperationsHandler,
 } from './gatekeeper-read-handlers.js';
+// RS4-3 — what goals spent on model calls, the owner's.
+import { getGoalCostHandler, getGoalCostStatsHandler } from './goal-cost-handlers.js';
 // S11 GO5a: the `goal` reads; S11 GO5b: a person's operations on a run; S11 GO5c: proposing one
 // (goal-handlers.ts).
 import {
@@ -424,6 +435,7 @@ import {
   setPrincipalRoleHandler,
 } from './members-handlers.js';
 import { listModelsHandler, readModelCatalog } from './models-catalog-handler.js';
+import { listMyActionRequestsHandler } from './my-action-requests-handler.js';
 import { assertVersionNameWithin } from './name-length.js';
 import { listNotificationsHandler, markNotificationsReadHandler } from './notification-handlers.js';
 import {
@@ -769,14 +781,18 @@ function toAuditQueryFilter(filter: Record<string, unknown> | undefined): AuditQ
 // `truncated: true` (docs/wire-contract-conventions.md §3), the convention `search` and
 // `list_action_requests` already follow.
 const auditQueryHandler: CapabilityHandler = async (client, workspaceId, params) => {
-  const { filter, limit, cursor } = params as {
+  const { filter, createdFrom, createdBefore, limit, cursor } = params as {
     filter?: Record<string, unknown>;
+    createdFrom?: string;
+    createdBefore?: string;
     limit?: number;
     cursor?: string;
   };
   const effectiveLimit = limit ?? toAuditQueryFilter(filter).limit;
   const page = await queryAuditPage(client, workspaceId, {
     ...toAuditQueryFilter(filter),
+    createdFrom,
+    createdBefore,
     limit: effectiveLimit,
     cursor,
   });
@@ -2333,6 +2349,7 @@ const setAutoApprovedActionKindHandler: CapabilityHandler = async (client, works
       published.version,
     );
   }
+  await assertGatekeeperAttached(client, workspaceId, gatekeeperId);
   const result = await setAutoApprovedActionKind(client, workspaceId, {
     gatekeeperId,
     actionKind: actionKindTag,
@@ -2461,6 +2478,7 @@ const setPolicyHandler: CapabilityHandler = async (client, workspaceId, params) 
         operationDigest: operationRecordDigest(published),
         operationVersion: published.version,
       };
+      await assertGatekeeperAttached(client, workspaceId, payload.gatekeeperId);
     }
   } else if (!(await isPublishedOperationName(client, workspaceId, payload.actionKindTag))) {
     throw new SetPolicyValidationError(
@@ -2492,6 +2510,8 @@ const grantCapabilityHandler: CapabilityHandler = async (client, workspaceId, pa
     resourceType: 'gatekeeper';
     resourceId: string;
   };
+  // C-011: a detached gate holds no Grant (`governance/gatekeepers/detachments.ts`).
+  await assertGatekeeperAttached(client, workspaceId, resourceId);
   const grantedBy = await currentPrincipalId(client);
   const { grant, created, expiredGrantIds } = await ensureCapabilityGrant(client, workspaceId, {
     principalId,
@@ -2923,12 +2943,19 @@ function toWireVocabulary(vocabulary: WorkerVocabulary | null) {
 /** Legacy 968: the vocabulary a Worker writes its Facts with — the workspace's published ontology
  *  less what a Handle may not write, the types its own Operations read and write first
  *  (`substrate/ontology/vocabulary.ts`). `null` when the workspace has published no ontology at
- *  all: then no Link write is checked (`ontology-guard.ts`) and there is no vocabulary to keep to. */
+ *  all: then no Link write is checked (`ontology-guard.ts`) and there is no vocabulary to keep to.
+ *  Legacy 1186: empty, ontology or not, for a Worker not declared to write Facts — its report's
+ *  are all refused (`worker-result-handler.ts`), so its context tells it to leave them out and put
+ *  what it found in `findings`. */
 async function readWorkerVocabulary(
   client: PoolClient,
   workspaceId: string,
+  taskId: string,
   ctx: Parameters<CapabilityHandler>[3],
 ): Promise<WorkerVocabulary | null> {
+  if ((await factsUndeclaredBy(client, workspaceId, taskId)) !== null) {
+    return { objectTypes: [], linkTypes: [], omittedObjectTypes: 0, omittedLinkTypes: 0 };
+  }
   const ontology = await loadPublishedOntology(client, workspaceId);
   if (ontology.linkTypes.size === 0) return null;
   const allowed = await readAllowedOperations(client, workspaceId, ctx);
@@ -3016,7 +3043,7 @@ const getTaskHandler: CapabilityHandler = async (client, workspaceId, params, ct
       // evaluation trial's Worker (review #501 on #1633): its world is the suite's fixtures, closed
       // to the workspace (application/eval-session), and its report writes no Fact.
       ...(ownWorker && task.purpose !== 'evaluation'
-        ? { ontologyVocabulary: await readWorkerVocabulary(client, workspaceId, ctx) }
+        ? { ontologyVocabulary: await readWorkerVocabulary(client, workspaceId, task.id, ctx) }
         : {}),
     }),
     resourceType: 'task',
@@ -3401,6 +3428,10 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   // S11 GO5a goal reads (goal-handlers.ts)
   ['get_goal', getGoalHandler],
   ['list_goals', listGoalsHandler],
+  // RS4 and AN5 — read-time goal statistics (eval-handlers.ts).
+  ['get_goal_stats', getGoalStatsHandler],
+  ['get_goal_cost_stats', getGoalCostStatsHandler],
+  ['get_goal_cost', getGoalCostHandler],
   ['find_goal_precedents', findGoalPrecedentsHandler],
   ['get_goal_revision', getGoalRevisionHandler],
   ['list_goal_unresolved_actions', listGoalUnresolvedActionsHandler],
@@ -3541,6 +3572,7 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   ['list_pending', listPendingHandler],
   ['get_action', getActionHandler],
   ['list_action_requests', listActionRequestsHandler],
+  ['list_my_action_requests', listMyActionRequestsHandler],
   ['set_auto_approved_action_kind', setAutoApprovedActionKindHandler],
   ['set_policy', setPolicyHandler],
   ['grant_capability', grantCapabilityHandler],
@@ -3575,7 +3607,7 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   ['list_skills', listSkillsHandler],
   ['get_skill', withSkillPublishRecord(getSkillHandler)],
   // S11 W1a E2-1 — read-time Skill statistics (application/task/skill-stats.ts).
-  ['get_skill_stats', getSkillStatsHandler],
+  ['get_skill_stats', withSkillPublishVerdicts(getSkillStatsHandler)],
   // S10 E3-3 — the dev verdicts of the caller's own drafts (application/worker/draft-verdicts.ts).
   ['get_skill_draft_verdicts', getSkillDraftVerdictsHandler],
   ['propose_procedure', proposeProcedureHandler],
@@ -3605,6 +3637,9 @@ export const CAPABILITY_HANDLERS: ReadonlyMap<string, CapabilityHandler> = new M
   ['observe_operation', observeOperationHandler],
   ['create_connection', createConnectionHandler],
   ['connect_gatekeeper', connectGatekeeperHandler],
+  ['preview_gatekeeper_detach', previewGatekeeperDetachHandler],
+  ['detach_gatekeeper', detachGatekeeperHandler],
+  ['reattach_gatekeeper', reattachGatekeeperHandler],
   ['list_connection_requests', listConnectionRequestsHandler],
   ['cancel_connection_request', cancelConnectionRequestHandler],
   // R-01 (maintainer decision D-01) — a self-connected gate's own secret, connection-handlers.ts.

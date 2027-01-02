@@ -39,6 +39,8 @@ export interface GateAddressChangeSheetProps {
   readonly onOpenChange: (open: boolean) => void;
   readonly gatekeeperId: string;
   readonly gateName: string;
+  /** The reader decides the move too (a platform administrator), so nobody has to be asked. */
+  readonly platformAdmin?: boolean;
 }
 
 /**
@@ -61,6 +63,7 @@ export function GateAddressChangeSheet({
   onOpenChange,
   gatekeeperId,
   gateName,
+  platformAdmin = false,
 }: GateAddressChangeSheetProps) {
   const t = useT();
   return (
@@ -72,14 +75,18 @@ export function GateAddressChangeSheet({
           </SheetTitle>
           <SheetDescription>
             {t(
-              '门换地址后还是同一扇门：它已发布的 Operation、授权、自动批准和用到它的 Worker 定义都跟过去，不用重新接入。正因为这些都跟过去，换地址要平台管理员批准才生效。',
-              'After the move it is the same gate: its published Operations, grants, automatic approvals and the Worker definitions that use it all follow it, with nothing to connect again. Because all of that follows it, a platform administrator has to approve the move before it takes effect.',
+              '门换地址后还是同一扇门：它已发布的动作、授权、自动批准和用到它的 Worker 定义都跟过去，不用重新接入。正因为这些都跟过去，换地址要平台管理员批准才生效。',
+              'After the move it is the same gate: its published actions, grants, automatic approvals and the Worker definitions that use it all follow it, with nothing to connect again. Because all of that follows it, a platform administrator has to approve the move before it takes effect.',
             )}
           </SheetDescription>
         </SheetHeader>
         {/* Mounted while the sheet is open only: each opening reads the gate afresh — a proposal
             an administrator decided meanwhile is gone — and the steps start with a new secret. */}
-        <GateAddressChangeBody http={http} gatekeeperId={gatekeeperId} />
+        <GateAddressChangeBody
+          http={http}
+          gatekeeperId={gatekeeperId}
+          platformAdmin={platformAdmin}
+        />
       </SheetContent>
     </Sheet>
   );
@@ -88,9 +95,11 @@ export function GateAddressChangeSheet({
 function GateAddressChangeBody({
   http,
   gatekeeperId,
+  platformAdmin,
 }: {
   readonly http: CapabilityCaller;
   readonly gatekeeperId: string;
+  readonly platformAdmin: boolean;
 }) {
   const t = useT();
   const detail = useCapability<GatekeeperDetail>(http, 'get_gatekeeper', { gatekeeperId });
@@ -156,6 +165,7 @@ function GateAddressChangeBody({
           <ProposeGateAddressChange
             http={http}
             gatekeeperId={gatekeeperId}
+            platformAdmin={platformAdmin}
             onProposed={(change) => {
               setProposed(change);
               void detail.reload();
@@ -170,10 +180,12 @@ function GateAddressChangeBody({
 function ProposeGateAddressChange({
   http,
   gatekeeperId,
+  platformAdmin,
   onProposed,
 }: {
   readonly http: CapabilityCaller;
   readonly gatekeeperId: string;
+  readonly platformAdmin: boolean;
   readonly onProposed: (change: GateAddressChangeWire) => void;
 }) {
   const t = useT();
@@ -282,8 +294,8 @@ function ProposeGateAddressChange({
       ? t('先预览新地址', 'Preview the new address first')
       : problems.length > 0
         ? t(
-            '已发布的 Operation，新地址上的门要先原样提供',
-            'The gate at the new address has to describe the published Operations first',
+            '已发布的动作，新地址上的门要先原样提供',
+            'The gate at the new address has to describe the published actions first',
           )
         : null;
   const endpointId = 'gate-address-change-endpoint';
@@ -296,8 +308,8 @@ function ProposeGateAddressChange({
         </span>
         <p className="field-hint">
           {t(
-            '把它配给新地址上的门，门才答得出它的清单。批准之前，内核仍用现在的密钥调用现在的地址；如果新旧地址其实是同一扇门（比如只是从 http 换成 https），换上新密钥之后旧地址的调用会被门拒绝，直到批准——这种情况下，提交后请尽快联系平台管理员审批；撤回、被驳回或过期之后，在「连接密钥」标签里「重新签发连接密钥」，放进门并重启，门才恢复。',
-            'Give it to the gate at the new address so it can answer for its manifest. Until the move is approved, the kernel keeps calling the current address with the current secret; if both addresses reach the same gate (only http to https, say), calls to the current address are refused by the gate once it holds the new secret, until the move is approved — so in that case, ask a platform administrator to decide it soon after you propose it; if it is withdrawn, rejected or expires, use “Connection secret” → “Issue a new connection secret” and put that in the gate, restarting it, to bring it back.',
+            `把它配给新地址上的门，门才答得出它的清单。批准之前，内核仍用现在的密钥调用现在的地址；如果新旧地址其实是同一扇门（比如只是从 http 换成 https），换上新密钥之后旧地址的调用会被门拒绝，直到批准——这段时间门不可用，${platformAdmin ? '提交后尽快审批' : '提交后请尽快联系平台管理员审批'}；撤回、被驳回或过期之后，在「连接密钥」标签里「重新签发连接密钥」，放进门并重启，门才恢复。`,
+            `Give it to the gate at the new address so it can answer for its manifest. Until the move is approved, the kernel keeps calling the current address with the current secret; if both addresses reach the same gate (only http to https, say), calls to the current address are refused by the gate once it holds the new secret, until the move is approved — the gate cannot be used in between, so ${platformAdmin ? 'decide it soon after you propose it' : 'ask a platform administrator to decide it soon after you propose it'}; if it is withdrawn, rejected or expires, use “Connection secret” → “Issue a new connection secret” and put that in the gate, restarting it, to bring it back.`,
           )}
         </p>
         {secretError !== null ? (
@@ -362,8 +374,8 @@ function ProposeGateAddressChange({
             <Notice tone="danger" testId="gate-address-change-manifest-mismatch">
               <strong>
                 {t(
-                  '新地址上的门提供的 Operation 和已发布的不一致，不能换过去',
-                  'The gate at the new address does not offer the published Operations — it cannot move there',
+                  '新地址上的门提供的动作和已发布的不一致，不能换过去',
+                  'The gate at the new address does not offer the published actions — it cannot move there',
                 )}
               </strong>
               <ul className="stack-s" style={{ margin: 0, paddingLeft: '1.2em' }}>
@@ -373,16 +385,16 @@ function ProposeGateAddressChange({
               </ul>
               <p className="text-small">
                 {t(
-                  '换地址不改门做什么。先让新地址上的门原样提供已发布的 Operation，换过去之后，再用「重新读取门的清单」同步它的变化。',
-                  'A move never changes what the gate does. Have the gate at the new address describe the published Operations as they are, move it, then bring in its changes with “Re-read the gate’s manifest”.',
+                  '换地址不改门做什么。先让新地址上的门原样提供已发布的动作，换过去之后，再用「重新读取门的清单」同步它的变化。',
+                  'A move never changes what the gate does. Have the gate at the new address describe the published actions as they are, move it, then bring in its changes with “Re-read the gate’s manifest”.',
                 )}
               </p>
             </Notice>
           ) : (
             <Notice tone="info" testId="gate-address-change-manifest-match">
               {t(
-                '新地址上的门原样提供了已发布的 Operation。',
-                'The gate at the new address describes the published Operations as published.',
+                '新地址上的门原样提供了已发布的动作。',
+                'The gate at the new address describes the published actions as published.',
               )}
             </Notice>
           )}

@@ -1,5 +1,10 @@
-import { type GateChangeScopeAnswer, UnstorableTextError } from '@nexttime/shared';
+import {
+  type GateChangeScopeAnswer,
+  type GateLogScopeAnswer,
+  UnstorableTextError,
+} from '@nexttime/shared';
 import type { FastifyInstance } from 'fastify';
+import type { PoolClient } from 'pg';
 import type { PoolLike } from '../../../adapters/db/pool.js';
 import { withWorkspace } from '../../../adapters/db/pool.js';
 import {
@@ -10,6 +15,7 @@ import {
   listHostedGateDefinitions,
   loadConnectorPresets,
   readChangeScopeAllowed,
+  readLogScopeAllowed,
   storableAnnouncement,
   upsertAnnouncement,
   withPresetOperations,
@@ -232,31 +238,46 @@ export async function registerGatesRoutes(
     });
   });
 
-  // Legacy 1153: the list of targets a packaged gate's change Operations may act on, which the gate
-  // reads before each one and refuses anything else. A read here, rather than a field on the call:
+  // The two lists an administrator keeps on a packaged gate, each read by the gate before every call
+  // it decides: the targets its change Operations may act on (legacy 1153), and the platform
+  // services whose log it may read (legacy 1164). A read here, rather than a field on the call:
   // every gate holds the same kernel → gate token, so a list that came with the call could be
   // widened by whoever makes it, and one the gate kept would outlive an administrator taking a
   // name off it. The gates share one credential on this side too, so one packaged gate can read
-  // another's list — names an administrator chose, never a credential, and nothing it can change.
+  // another's lists — names an administrator chose, never a credential, and nothing it can change.
+  const allowedNow = async (
+    gateId: string,
+    read: (client: PoolClient, gateId: string) => Promise<string[] | null | undefined>,
+  ): Promise<string[] | null | undefined> =>
+    GATE_ID_PATTERN.test(gateId)
+      ? await withWorkspace(
+          deps.pool,
+          { workspaceId: ADMIN_PLACEHOLDER, principalId: ADMIN_PLACEHOLDER },
+          (client) => read(client, gateId),
+          { skipRoleSwitch: true },
+        )
+      : undefined;
+  const noSuchGate = {
+    ok: false,
+    error: { code: 'gate_not_found', message: 'no packaged gate instance has this id' },
+  };
   app.get<{ Params: { gateId: string } }>(
     '/internal/gates/:gateId/change-scope',
     async (request, reply) => {
       const { gateId } = request.params;
-      const allowed = GATE_ID_PATTERN.test(gateId)
-        ? await withWorkspace(
-            deps.pool,
-            { workspaceId: ADMIN_PLACEHOLDER, principalId: ADMIN_PLACEHOLDER },
-            (client) => readChangeScopeAllowed(client, gateId),
-            { skipRoleSwitch: true },
-          )
-        : undefined;
-      if (allowed === undefined) {
-        return reply.status(404).send({
-          ok: false,
-          error: { code: 'gate_not_found', message: 'no packaged gate instance has this id' },
-        });
-      }
+      const allowed = await allowedNow(gateId, readChangeScopeAllowed);
+      if (allowed === undefined) return reply.status(404).send(noSuchGate);
       const result: GateChangeScopeAnswer = { gateId, allowed };
+      return reply.status(200).send({ ok: true, result });
+    },
+  );
+  app.get<{ Params: { gateId: string } }>(
+    '/internal/gates/:gateId/log-scope',
+    async (request, reply) => {
+      const { gateId } = request.params;
+      const allowed = await allowedNow(gateId, readLogScopeAllowed);
+      if (allowed === undefined) return reply.status(404).send(noSuchGate);
+      const result: GateLogScopeAnswer = { gateId, allowed };
       return reply.status(200).send({ ok: true, result });
     },
   );

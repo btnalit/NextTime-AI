@@ -59,6 +59,8 @@ describe.runIf(DATABASE_URL !== undefined)(
       chat: randomUUID(),
       toolMessage: randomUUID(),
       cleanToolMessage: randomUUID(),
+      identityToolMessage: randomUUID(),
+      workerRun: randomUUID(),
       task: randomUUID(),
       connectionRequest: randomUUID(),
       // Legacy 375: a self connection's landing Activity, its target copied as typed.
@@ -133,6 +135,13 @@ describe.runIf(DATABASE_URL !== undefined)(
       ...toolContent,
       toolCallId: 'call_2',
       result: { text: 'ok', totalChars: 2, truncated: false },
+    };
+    // A record `toolCallRecordIdentities` counts (legacy 1239).
+    const identityContent = {
+      ...cleanToolContent,
+      text: `tool password=${FAKE}`,
+      toolCallId: `call password=${FAKE}`,
+      name: `tool password=${FAKE}`,
     };
     const taskInput = { job: 'migrate', db: { password: PLAIN } };
     const landingMetadata = {
@@ -218,6 +227,19 @@ describe.runIf(DATABASE_URL !== undefined)(
               ids.cleanToolMessage,
             ])
           )?.content,
+          identityTool: (
+            await one('select content from chat_messages where workspace_id = $1 and id = $2', [
+              workspaceId,
+              ids.identityToolMessage,
+            ])
+          )?.content,
+          workerTools: (
+            await client.query(
+              `select tool_call_id, sequence, content from worker_run_tool_calls
+                where workspace_id = $1 order by sequence`,
+              [workspaceId],
+            )
+          ).rows,
           task: (
             await one('select input from tasks where workspace_id = $1 and id = $2', [
               workspaceId,
@@ -342,7 +364,8 @@ describe.runIf(DATABASE_URL !== undefined)(
         );
         await client.query(
           `insert into chat_messages (workspace_id, id, chat_id, turn_id, role, content, sequence) values
-             ($1, $2, $3, $4, 'tool', $5::jsonb, 1), ($1, $6, $3, $4, 'tool', $7::jsonb, 2)`,
+             ($1, $2, $3, $4, 'tool', $5::jsonb, 1), ($1, $6, $3, $4, 'tool', $7::jsonb, 2),
+             ($1, $8, $3, $4, 'tool', $9::jsonb, 3)`,
           [
             workspaceId,
             ids.toolMessage,
@@ -351,12 +374,42 @@ describe.runIf(DATABASE_URL !== undefined)(
             JSON.stringify(toolContent),
             ids.cleanToolMessage,
             JSON.stringify(cleanToolContent),
+            ids.identityToolMessage,
+            JSON.stringify(identityContent),
           ],
         );
         await client.query(
           `insert into tasks (workspace_id, id, status, on_behalf_of, worker_definition_id, worker_definition_version, input)
            values ($1, $2, 'completed', $3, $4, 1, $5::jsonb)`,
           [workspaceId, ids.task, ownerId, randomUUID(), JSON.stringify(taskInput)],
+        );
+        const runSession = await client.query<{ id: string }>(
+          `insert into sessions (workspace_id, principal_id, kind, on_behalf_of, status)
+           values ($1, $2, 'worker_run', $2, 'closed') returning id`,
+          [workspaceId, ownerId],
+        );
+        await client.query(
+          `insert into worker_runs (id, workspace_id, status, task_id, session_id, started_at)
+           values ($1, $2, 'terminated', $3, $4, now())`,
+          [ids.workerRun, workspaceId, ids.task, runSession.rows[0]?.id],
+        );
+        await client.query(
+          `insert into worker_run_tool_calls
+             (workspace_id, worker_run_id, tool_call_id, sequence, content)
+           select $1, $2, content ->> 'toolCallId', sequence, content
+             from jsonb_array_elements($3::jsonb) with ordinality as calls (content, sequence)`,
+          [
+            workspaceId,
+            ids.workerRun,
+            JSON.stringify([
+              // More than a dry run's batch: a window of rows begins inside the run.
+              ...[1, 2, 3, 4, 5].map((n) => ({
+                ...identityContent,
+                toolCallId: `${n} ${identityContent.toolCallId}`,
+              })),
+              cleanToolContent,
+            ]),
+          ],
         );
         await client.query(
           `insert into connection_requests (workspace_id, id, kind, target, requested_by)
@@ -607,6 +660,11 @@ describe.runIf(DATABASE_URL !== undefined)(
         ['turnReportKeyShapes', ids.decisionsOnlyTurn],
         ['decisionKeyShapes', ids.agentDecision],
         ['toolCallRecordKeyShapes', ids.toolMessage],
+        // Legacy 1239: a chat Turn's record and a WorkerRun's, this one by its run and place.
+        ['toolCallRecordIdentities', ids.identityToolMessage],
+        ...[1, 2, 3, 4, 5].map(
+          (n) => ['toolCallRecordIdentities', `${ids.workerRun}/${n}`] as const,
+        ),
         // Any audit row whose payload holds a value the value patterns hide.
         ['auditPayloads', ids.failAudit],
       ] as const) {
@@ -628,6 +686,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         'turnReportKeyShapes',
         'decisionKeyShapes',
         'toolCallRecordKeyShapes',
+        'toolCallRecordIdentities',
         'connectedSystemDuplicates',
       ] as const) {
         expect(counted.filter((row) => row.category === name)).toHaveLength(
@@ -635,6 +694,9 @@ describe.runIf(DATABASE_URL !== undefined)(
         );
       }
       expect(result.categories.auditResults.affected).toBeGreaterThanOrEqual(2);
+      for (const id of [ids.toolMessage, ids.cleanToolMessage, `${ids.workerRun}/6`]) {
+        expect(counted).not.toContainEqual({ category: 'toolCallRecordIdentities', id });
+      }
       // No field-name rule over a whole payload: a plain value under `token` is `auditResults`'
       // (the result rule), and a value already masked is nobody's.
       for (const id of [ids.completeAudit, ids.scrubbedAudit]) {
@@ -657,6 +719,7 @@ describe.runIf(DATABASE_URL !== undefined)(
     }, 180_000);
 
     it('--yes rewrites the copies people read, counts the rest, and audits counts only', async () => {
+      const before = await snapshot();
       const counted: { category: string; id: string }[] = [];
       const result = await scrubRawSecrets(pool, {
         confirm: true,
@@ -791,6 +854,12 @@ describe.runIf(DATABASE_URL !== undefined)(
         category: 'toolCallRecordKeyShapes',
         id: ids.cleanToolMessage,
       });
+      // Legacy 1239: an id is what its record is kept by, so these are listed and left as they are.
+      for (const id of [ids.identityToolMessage, `${ids.workerRun}/1`]) {
+        expect(counted).toContainEqual({ category: 'toolCallRecordIdentities', id });
+      }
+      expect(after.identityTool).toEqual(before.identityTool);
+      expect(after.workerTools).toEqual(before.workerTools);
 
       const audit = await admin(
         async (client) =>

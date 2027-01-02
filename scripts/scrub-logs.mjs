@@ -64,7 +64,8 @@ export function scrubber(names, keys = []) {
   return (text) => {
     const out = text.replace(listed, REDACTED);
     // Not `.*$`: that stops at a carriage return inside the line.
-    return out.replace(/^TEXT [^\n]*/gm, (line) => line.replace(known, REDACTED));
+    // G and V records hold a report's and a review's words too (accept-s2-journeys.sh journey_archive).
+    return out.replace(/^(?:TEXT|[GV]) [^\n]*/gm, (line) => line.replace(known, REDACTED));
   };
 }
 

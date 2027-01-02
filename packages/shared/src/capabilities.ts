@@ -1233,7 +1233,48 @@ const connectionCapabilities = [
     paramsSchema: z.object({ gatekeeperId: id, principalId: id }).strict(),
     resultSchema: wire.CapabilityGrantWireSchema,
     description:
-      'Grant a user’s entry agent use of an existing Gatekeeper (a CapabilityGrant). A user already granted that Gatekeeper (here or with grant_capability) gets that grant back, same id, and nothing changes.',
+      'Grant a user’s entry agent use of an existing Gatekeeper (a CapabilityGrant). A user already granted that Gatekeeper (here or with grant_capability) gets that grant back, same id, and nothing changes. 409 gatekeeper_detached while the gate is detached from the workspace (detach_gatekeeper); revoke_capability, not detach_gatekeeper, takes one user’s grant back.',
+  },
+  {
+    // C-011: "detach", not "disconnect" — `connect_gatekeeper` above grants one user the gate, and
+    // these act on the workspace's use of the whole gate.
+    name: 'preview_gatekeeper_detach',
+    group: 'connection',
+    mode: 'observe',
+    channel: 'human',
+    minRole: 'owner',
+    paramsSchema: z.object({ gatekeeperId: id }).strict(),
+    resultSchema: wire.GatekeeperDetachPreviewWireSchema,
+    description:
+      'C-011: preview detaching a Gatekeeper from this workspace. Lists what detaching ends (the grants, the auto-approved Operations, the requests awaiting a decision, an open proposal to move the gate) and what keeps naming the gate and fails on it afterwards (published Operations, Workers, Skills, Procedures, scheduled tasks, goals not ended). A Skill names no gate: it is listed when a Worker that declares the gate mounts it, or when its text names one of the gate’s published Operations (relation says which). Writes nothing and does not contact the gate; pass name as confirmName and previewDigest to detach_gatekeeper. 409 gatekeeper_detached when it is detached already.',
+  },
+  {
+    name: 'detach_gatekeeper',
+    group: 'connection',
+    mode: 'write',
+    channel: 'human',
+    minRole: 'owner',
+    paramsSchema: z
+      .object({
+        gatekeeperId: id,
+        confirmName: z.string().min(1),
+        previewDigest: z.string().min(1),
+      })
+      .strict(),
+    resultSchema: wire.GatekeeperDetachResultWireSchema,
+    description:
+      'C-011: detach a Gatekeeper from this workspace, as previewed (previewDigest from preview_gatekeeper_detach; 409 gatekeeper_detach_preview_changed when what depends on it is no longer what was previewed — goals and requests aside). confirmName must be the system’s name as the preview gave it (400 gatekeeper_name_mismatch). From then on every call to it from this workspace is refused, by people and agents, and the kernel does not contact it. Revokes every grant of it, turns its auto-approvals off, rejects its requests awaiting a decision (each with a Decision by the caller whose reason starts gatekeeper_detached:) and withdraws an open proposal to move it; a request already running at the gate ends as it would have, one approved and not started is refused when its turn comes, also once the gate is reattached. Nothing is deleted: its Operations, Workers, Procedures, requests and audit stay. The gate itself and the credentials it holds are not touched — clear them at the gate. Undone with reattach_gatekeeper, which brings back neither the grants nor the auto-approvals. Detaching one member’s use of it is revoke_capability.',
+  },
+  {
+    name: 'reattach_gatekeeper',
+    group: 'connection',
+    mode: 'write',
+    channel: 'human',
+    minRole: 'owner',
+    paramsSchema: z.object({ gatekeeperId: id }).strict(),
+    resultSchema: wire.GatekeeperReattachResultWireSchema,
+    description:
+      'C-011: reattach a Gatekeeper this workspace detached (409 gatekeeper_not_detached otherwise). Its published observe-class Operations answer the workspace’s agents again at once; its grants and auto-approvals stay revoked — grant it again with connect_gatekeeper. Passes what connecting it anew would: a platform gate instance must still be offered (409 connector_not_preset / gate_not_enabled / gate_not_ready); a gate the workspace connected itself needs its kind self-serve (409 connector_not_self_serve), an address the kernel may still call (400 connection_target_refused) that is no platform gate’s (400 endpoint_is_platform_gate: enable that instance, which reattaches this gate), and no suspension by the platform (409 self_connection_suspended).',
   },
   {
     // S2.13 addition: the owner-facing queue `request_connection` cards land in — same "list a
@@ -1370,7 +1411,7 @@ const connectionCapabilities = [
       .strict(),
     resultSchema: wire.EnableGateInstanceResultWireSchema,
     description:
-      'P-B1: enable a platform gate instance in this workspace — registers its Gatekeeper, imports and publishes its announced Operations (origin import), and links the workspace to the instance so trust and disabled Operations are read live. Idempotent per (workspace, gate). S8 W2-K2 (leftover 73): when an existing Gatekeeper in this workspace already has the same endpoint (the same gate process registered before — a gate the workspace connected itself at that address, or one the removed register-gatekeeper CLI registered), links it instead of registering a duplicate (result carries linkedExisting + drift); more than one match refuses 400 ambiguous_existing_gatekeeper rather than guess. L4-13: a single match already linked to a different gate instance refuses 409 gatekeeper_already_linked (one link per Gatekeeper). R-18 (legacy 311: required): manifestDigest is the digest preview_gate_instance_enable returned; it refuses 409 manifest_changed when the manifest in effect is no longer the previewed one (preview again). An already-enabled gate returns its existing link whatever the digest — nothing is written. Legacy J: an imported draft declaring a param only the gate sets stays a draft, listed in gateOwnedParamDrafts; so does one declaring answers that mean “does not exist”, listed in absentAnswerDrafts, and one whose definition carries suspected credentials, listed in credentialDrafts. P0b: linking a Gatekeeper the workspace connected itself converts it to the catalog origin (its self-connection record goes; audited gatekeeper.self_connection_linked); one the platform suspended refuses 409 self_connection_suspended.',
+      'P-B1: enable a platform gate instance in this workspace — registers its Gatekeeper, imports and publishes its announced Operations (origin import), and links the workspace to the instance so trust and disabled Operations are read live. Idempotent per (workspace, gate). S8 W2-K2 (leftover 73): when an existing Gatekeeper in this workspace already has the same endpoint (the same gate process registered before — a gate the workspace connected itself at that address, or one the removed register-gatekeeper CLI registered), links it instead of registering a duplicate (result carries linkedExisting + drift); more than one match refuses 400 ambiguous_existing_gatekeeper rather than guess. L4-13: a single match already linked to a different gate instance refuses 409 gatekeeper_already_linked (one link per Gatekeeper). R-18 (legacy 311: required): manifestDigest is the digest preview_gate_instance_enable returned; it refuses 409 manifest_changed when the manifest in effect is no longer the previewed one (preview again). An already-enabled gate returns its existing link whatever the digest — nothing is written. Legacy J: an imported draft declaring a param only the gate sets stays a draft, listed in gateOwnedParamDrafts; so does one declaring answers that mean “does not exist”, listed in absentAnswerDrafts, and one whose definition carries suspected credentials, listed in credentialDrafts. P0b: linking a Gatekeeper the workspace connected itself converts it to the catalog origin (its self-connection record goes; audited gatekeeper.self_connection_linked); one the platform suspended refuses 409 self_connection_suspended. C-011: an instance this workspace enabled and has detached since refuses 409 gatekeeper_detached (reattach_gatekeeper); a detached gate the workspace connected itself, at this instance’s address, is reattached by the enable that links it.',
   },
   {
     // S8 W2-K2 (audit J3 "一键写入 ... 没有预览或确认"): the console ConfirmTier's read model for
@@ -1451,7 +1492,10 @@ const connectionCapabilities = [
       'connector deny list refuses are left out. Legacy 674: while the platform suspends a gate ' +
       'the workspace connected itself, platformSuspension says when and the reason given (never ' +
       'who), and its Operations stay listed — kept, refused on every call until resumed; the ' +
-      'gate is not probed then, so health is absent (legacy 872). ' +
+      'gate is not probed then, so health is absent (legacy 872). C-011: the same while the gate ' +
+      'is detached (detach_gatekeeper) — detachment says since when and by whom. ' +
+      'Legacy 1185: health misconfigured means the gate answers and its own configuration refuses ' +
+      'some Operations whatever their params are; unusableOperations names them. ' +
       'Legacy 701 / 715: for a workspace owner, a gate the workspace connected itself also ' +
       'carries its address, its open proposal to move (pendingAddressChange) and how its latest ' +
       'proposal that is no longer open ended (lastAddressChangeOutcome: applied — account ' +
@@ -1848,7 +1892,7 @@ const metaCapabilities = [
     paramsSchema: z.object({ skillId: id }).strict(),
     resultSchema: wire.SkillStatsWireSchema.nullable(),
     description:
-      'How each version of a Skill family has done: WorkerRuns that loaded it; Tasks completed / failed / cancelled / in progress under the version their last run loaded; the attainment rate (requester and verified_by_check outcomes) with proxy outcomes (agent_reported, reviewer_assessed) apart, both only of Tasks whose last run is known to have had the version’s text, in its system prompt or by reading it (the others’ in outcomesWithoutText), a goal its requester refuted after it ended counted as their not achieved (refuted: how many); the same per run environment (environmentDigest, null = unknown), each segment marked reviewSuggested when its latest reviewStreak primary outcomes were all not achieved; and failed Tasks grouped by WorkerDefinition version × failure category × what refused them. Numbers only. Builder floor; null for an unknown skillId.',
+      'How each version of a Skill family has done: WorkerRuns that loaded it; Tasks completed / failed / cancelled / in progress under the version their last run loaded; the attainment rate (requester and verified_by_check outcomes) with proxy outcomes (agent_reported, reviewer_assessed) apart, both only of Tasks whose last run is known to have had the version’s text, in its system prompt or by reading it (the others’ in outcomesWithoutText), a goal its requester refuted after it ended counted as their not achieved (refuted: how many); the same per run environment (environmentDigest, null = unknown), each segment marked reviewSuggested when its latest reviewStreak primary outcomes were all not achieved; failed Tasks grouped by WorkerDefinition version × failure category × what refused them; and, for a person, the verdict of the evaluation each version was published on (publishEvidence), beside its rate and never compared with it. Numbers and that verdict only. Builder floor; null for an unknown skillId.',
   },
   {
     // S10 E3-3 (§3.3 I-E4, §5.5 封闭 / 防噪): what the proposer — and an agent acting for them —
@@ -1898,7 +1942,7 @@ const metaCapabilities = [
     paramsSchema: z.object({ procedureId: id }).strict(),
     resultSchema: wire.ProcedureStatsWireSchema.nullable(),
     description:
-      'How each version of a Procedure family has done: the goals made from it by status (proposed / in progress / completed / cancelled / failed); the attainment rate over their outcomes (requester and verified_by_check) with reviewer_assessed apart, a goal its requester refuted after it ended counted as their not achieved (refuted: how many); the Turns whose entry agent said it followed the version and the requester’s outcomes of them (claims: agent-reported, never in the rate); the same per set of run environments the goals ran in (environmentDigests, null = unknown), each segment marked reviewSuggested when its latest reviewStreak primary outcomes were all not achieved; and the goals that ended without being achieved or were refuted since, grouped by where they went wrong (a Procedure step by key, a step a later revision added, the acceptance checks, or the requester) × the step’s failure category. Numbers only. Builder floor; null for an unknown procedureId.',
+      'How each version of a Procedure family has done: the goals made from it by status (proposed / in progress / completed / cancelled / failed); the attainment rate over their outcomes (requester and verified_by_check) with reviewer_assessed apart, a goal its requester refuted after it ended counted as their not achieved (refuted: how many); the Turns whose entry agent said it followed the version and the requester’s outcomes of them (claims: agent-reported, never in the rate); the same per set of run environments the goals ran in (environmentDigests, null = unknown), each segment marked reviewSuggested when its latest reviewStreak primary outcomes were all not achieved; and the goals that ended without being achieved or were refuted since, grouped by where they went wrong (a Procedure step by key, a step a later revision added, the acceptance checks, or the requester) × the step’s failure category; and for each of the version’s own acceptance checks, by key, what it found before the work and what came of it in the goals that ended, those a goal wrote or changed itself counted together (checks). Numbers only. Builder floor; null for an unknown procedureId.',
   },
   {
     // S3.3: real handler (`application/gateway/fact-handlers.ts`'s `assertFactHandler`), replacing
@@ -2222,8 +2266,8 @@ const governanceCapabilities = [
     // `auditor` — it is deliberately *not* the real gate. A non-owner human caller (this
     // capability's channel is `handle`, but §9.3 "human 通道调用同样允许" — see authorize.ts's own
     // module doc comment) must additionally hold an active `capability='gatekeeper'` Grant for
-    // the target Gatekeeper, checked by `request-action-handler.ts`'s
-    // `assertHumanGatekeeperAccess`, which excludes `auditor` outright regardless of any grant —
+    // the target Gatekeeper, checked by `application/gates/governed-request.ts`'s
+    // `raiseGovernedRequest`, which excludes `auditor` outright regardless of any grant —
     // a role-hierarchy `minRole` cannot express either rule (I14 is resource-scoped, and
     // `roleSatisfiesMinRole('auditor', 'member')` is `true` by design, see authorize.ts). Added
     // here mainly so this capability's own declaration is not silently missing one, matching
@@ -2262,7 +2306,7 @@ const governanceCapabilities = [
     //     "观察免审") — the same shape `observe_operation` returns (`gateObserveResultSchema`
     //     above; found missing from this union entirely by this task's own first CI run — real
     //     Postgres, not reproducible locally, `KERNEL_VALIDATE_RESULTS=1`).
-    //   - `mode: 'execute'`, `runGovernedRequest` resolves with no `afterCommit` (a terminal/no-op
+    //   - `mode: 'execute'`, `followGovernedRequest` resolves with no `afterCommit` (a terminal/no-op
     //     status, or `pending_approval && !awaitDecision`) → the full ActionRequest wire
     //     projection, optionally with a `simulate` field.
     //   - `mode: 'execute'`, `afterCommit` present (auto_approved/approved/executing/executed/
@@ -2402,6 +2446,34 @@ const governanceCapabilities = [
       'keyset-paginated (limit, cursor → nextCursor). Same visibility as get_action: the owner ' +
       'sees every row, anyone else rows matching one of their own active grants (I14) or that ' +
       'they requested. Decided rows carry decisionReason / decidedBy / decidedAt.',
+  },
+  {
+    // C-017: a member follows what they asked for. A capability of its own rather than a lower
+    // `minRole` on `list_action_requests`: that one also shows every request a grant covers, and a
+    // member may hold a grant (so their agent can use the gate) — they would read other people's
+    // requests, `params` included. Here the one rule is `on_behalf_of` = the caller, whatever the
+    // role and whatever they hold (`governance/approval/reads.ts`'s `listActionRequestsMadeFor`).
+    name: 'list_my_action_requests',
+    group: 'governance',
+    mode: 'observe',
+    channel: 'human',
+    minRole: 'member',
+    paramsSchema: z
+      .object({
+        // One of them, by id: a link to a request that is on no page read so far. The rule stays —
+        // someone else's id answers an empty list, as one that does not exist.
+        actionRequestId: id.optional(),
+        status: z.union([ActionRequestStatusSchema, z.array(ActionRequestStatusSchema)]).optional(),
+        // Same default/max as `list_action_requests`.
+        limit: z.number().int().positive().optional(),
+        cursor: z.string().optional(),
+      })
+      .strict(),
+    resultSchema: listEnvelope(wire.MyActionRequestWireSchema),
+    description:
+      'List the ActionRequests made on the caller’s own behalf — by the caller or by an agent working for them — newest first, never anyone else’s, whatever the caller’s role or grants. ' +
+      'For following a request, not for deciding it: status, since when it waits, how many owners and granted operators could decide it (deciders), what holds an approved one back (queuedBehind), and the conversation, scheduled task or goal step it came from; no params and no target. ' +
+      'Optionally one request (actionRequestId) or filtered by status; keyset-paginated (limit, cursor → nextCursor).',
   },
   {
     // Review 2026-10-02 R-20 / maintainer decision D-15: the rule is keyed by (gatekeeperId,
@@ -2648,7 +2720,7 @@ const governanceCapabilities = [
       .strict(),
     resultSchema: wire.WorkspaceLlmUsageDailyWireSchema,
     description:
-      'The workspace’s model calls added up per UTC day (the day the daily cost budget resets on) over the last `days` days (30 unless given, at most 90), today included and a day without calls as 0: calls, refused calls, input and output tokens, the cost of the priced calls and how many had no price. `groupBy: "member"` splits each day by the person each call was made for (its Handle’s on_behalf_of; an evaluation’s runs are made for the platform’s own evaluation account, `internal`), `"model"` by provider and model, `"trigger"` by the scheduled task whose run started the goal a call worked for (any Task of that goal, the planner’s and reviewers’ included; the Trigger named as it reads now), every other call in one `no_trigger` group; the 20 groups that cost most over the window are named and the rest added up as `others` — `no_trigger` always named — so a day’s groups always add up to the day. Owner only.',
+      'The workspace’s model calls added up per UTC day (the day the daily cost budget resets on) over the last `days` days (30 unless given, at most 90), today included and a day without calls as 0: calls, refused calls, input and output tokens, the cost of the priced calls and how many had no price, and how many of the calls, at what cost, were entry agents learning memory in the background (`memoryCalls`, `memoryCostUsd`: part of the figures before them, of no chat turn). `groupBy: "member"` splits each day by the person each call was made for (its Handle’s on_behalf_of; an evaluation’s runs are made for the platform’s own evaluation account, `internal`), `"model"` by provider and model, `"trigger"` by the scheduled task whose run started the goal a call worked for (any Task of that goal, the planner’s and reviewers’ included; the Trigger named as it reads now), every other call in one `no_trigger` group; the 20 groups that cost most over the window are named and the rest added up as `others` — `no_trigger` always named — so a day’s groups always add up to the day. Owner only.',
   },
   {
     // S8 W1-C (F6 item 3, "选择器数据源...能力名"): the grantable capability-name picker for the
@@ -2699,7 +2771,8 @@ const governanceCapabilities = [
       'via_worker) carries health — for a gate enabled from the platform catalog, its instance’s stored health ' +
       '(unknown until the gate has announced); for a gate the workspace connected itself, a live ' +
       'probe of the gate’s own health endpoint (3 s timeout, all gates at once, after the read’s ' +
-      'transaction has ended; ok, unreachable or unauthorized). Health changes no status, reason ' +
+      'transaction has ended; ok, misconfigured (the gate answers and refuses some of its own Operations), ' +
+      'unreachable or unauthorized). Health changes no status, reason ' +
       'or ready. Without it (the default) no gate is probed and none carries health. Legacy 538: ' +
       'agentsPaused says whether the evaluation seal pauses the agents acting for principalId now ' +
       '(every call of one is refused until the workspace owner releases it; ready is unchanged); ' +
@@ -2942,7 +3015,8 @@ const taskCapabilities = [
       'the Task’s own WorkerRun Handle, it also lists the capabilities that Handle holds ' +
       '(callerCapabilities) and the vocabulary its ' +
       'factsToAssert may use (ontologyVocabulary: the published ObjectTypes with their identity ' +
-      'keys and LinkType signatures it may write, those its Operations read or write first).',
+      'keys and LinkType signatures it may write, those its Operations read or write first; empty ' +
+      'for a Worker whose capabilities leave out assert_fact, which writes none).',
   },
   {
     // S2.9 addition (task brief: "add a small kernel capability/endpoint if none exists — e.g.
@@ -3004,7 +3078,9 @@ const taskCapabilities = [
       '(unfinished) may leave the output out: the step may continue that work in a fresh attempt, ' +
       'and otherwise counts it as ending without an accepted result. An accepted report answers with the ' +
       'entries refused one by one (factsRejected, proposedOperationsRejected, evidenceDropped): ' +
-      'recorded on the Task, never written, and the Task still completes.',
+      'recorded on the Task, never written, and the Task still completes. Every factsToAssert entry ' +
+      'is refused this way when the capabilities set for the Worker — the goal step’s, else its ' +
+      'WorkerDefinition’s — leave out assert_fact.',
   },
   {
     // Legacy 155 (worker-tool-calls.ts): a Worker's tool calls, reported by worker mode as they
@@ -3149,7 +3225,7 @@ const workerCapabilities = [
     // names, WORKER_INFRASTRUCTURE_CAPABILITY_NAMES in kernel handles.ts, are always added), so the
     // text says to list the reads too: `["request_action"]` alone would drop search and get_object.
     description:
-      'Propose a private draft WorkerDefinition version: definitionId omitted starts a new family; given, it must name a family you can see (not found otherwise) and the version keeps its kind; while a draft of yours of that family is neither published nor discarded, the next version is refused (409 draft_pending): publish or discard that draft first, or edit it — pass replacesDraft: its version, and this version replaces it (that draft is deleted in the same call; 409 draft_changed when it is no longer your pending draft). Called by an agent, replacesDraft replaces only a draft an agent wrote: a draft the person wrote or asked for stays theirs to publish, discard or edit (409 draft_pending). A kind "worker" definition holds systemPrompt (required), name, description, model, skills (the Skills it loads, by name or id), gates (the Gatekeeper ids it acts on) and capabilities. Without capabilities the Worker gets the default set: graph reads such as search and get_object, and proposing, but no actions. A capabilities list replaces that default (get_task, list_allowed_operations, observe_operation and report_task_result are always added): for the Worker to request actions on its gates (execute-class Operations, each an ActionRequest that waits for approval), list "request_action" together with the reads it needs, for example ["search", "get_object", "request_action"].',
+      'Propose a private draft WorkerDefinition version: definitionId omitted starts a new family; given, it must name a family you can see (not found otherwise) and the version keeps its kind; while a draft of yours of that family is neither published nor discarded, the next version is refused (409 draft_pending): publish or discard that draft first, or edit it — pass replacesDraft: its version, and this version replaces it (that draft is deleted in the same call; 409 draft_changed when it is no longer your pending draft). Called by an agent, replacesDraft replaces only a draft an agent wrote: a draft the person wrote or asked for stays theirs to publish, discard or edit (409 draft_pending). A kind "worker" definition holds systemPrompt (required), name, description, model, skills (the Skills it loads, by name or id), gates (the Gatekeeper ids it acts on) and capabilities. Without capabilities the Worker gets the default set: graph reads such as search and get_object, and proposing, but no actions. A capabilities list replaces that default (get_task, list_allowed_operations, observe_operation and report_task_result are always added): for the Worker to request actions on its gates (execute-class Operations, each an ActionRequest that waits for approval), list "request_action" together with the reads it needs, for example ["search", "get_object", "request_action"]; for the Facts its report asserts to be written, which the default allows, list "assert_fact" too — without it each is refused.',
   },
   {
     // Legacy 145: the platform's entry template against the entry definition the workspace runs
@@ -3498,6 +3574,24 @@ const ingestCapabilities = [
 // audit
 // -------------------------------------------------------------------------------------------
 
+/** An instant the database can read too: the format lets an offset go to 23:59 and the year be 0000,
+ *  and `timestamptz` refuses both, which would answer 500 instead of this 400. */
+const auditInstant = z.iso
+  .datetime({ offset: true })
+  .refine((text) => !text.startsWith('0000') && !/[+-](1[6-9]|2\d):\d\d$/.test(text), {
+    message: 'the offset must be under 16 hours and the year after 0000',
+  });
+
+/** C-021: both audit streams narrowed by when a row was recorded — `createdFrom` ≤ `createdAt` <
+ *  `createdBefore`, so two ranges side by side share no row and miss none. Typed parameters of their
+ *  own, not keys of `audit_query`'s opaque `filter`: there an unreadable time would be dropped
+ *  without a word and the answer would be every row; here it is refused (400). Either may be left
+ *  out. A range that holds nothing (`createdBefore` not after `createdFrom`) answers an empty page. */
+const auditTimeRangeParams = {
+  createdFrom: auditInstant.optional(),
+  createdBefore: auditInstant.optional(),
+};
+
 const auditCapabilities = [
   {
     name: 'audit_query',
@@ -3518,6 +3612,7 @@ const auditCapabilities = [
     paramsSchema: z
       .object({
         filter: jsonRecord.optional(),
+        ...auditTimeRangeParams,
         limit: z.number().int().positive().optional(),
         cursor: z.string().min(1).optional(),
       })
@@ -3527,7 +3622,7 @@ const auditCapabilities = [
     // above — fixed anyway.
     resultSchema: listEnvelope(wire.AuditRecordWireSchema),
     description:
-      'Query this workspace’s AuditRecords newest first, narrowed by filter {actorPrincipalId?, action?, resourceType?, resourceId?, actingThrough?, excludeReads? — true leaves out calls of capabilities with no side effects unless refused}; keyset-paginated (limit — default 100, max 1000, truncated: true when clamped — and cursor → nextCursor).',
+      'Query this workspace’s AuditRecords newest first, narrowed by filter {actorPrincipalId?, action?, resourceType?, resourceId?, actingThrough?, excludeReads? — true leaves out calls of capabilities with no side effects unless refused} and by when it was recorded (createdFrom inclusive, createdBefore exclusive; ISO 8601 with an offset); keyset-paginated (limit — default 100, max 1000, truncated: true when clamped — and cursor → nextCursor).',
   },
   {
     name: 'reconstruct',
@@ -3640,10 +3735,21 @@ const membersCapabilities = [
     mode: 'write',
     channel: 'human',
     minRole: 'owner',
-    paramsSchema: z.object({ login: z.string().min(1), role: RoleSchema }).strict(),
+    // C-010: `principalId` names a removed membership of this workspace instead of a login — the
+    // owner adds the person back from the row they removed, with the same outcome.
+    paramsSchema: z
+      .object({
+        login: z.string().min(1).optional(),
+        principalId: id.optional(),
+        role: RoleSchema,
+      })
+      .strict()
+      .refine((params) => (params.login === undefined) !== (params.principalId === undefined), {
+        message: 'give exactly one of login and principalId',
+      }),
     resultSchema: wire.PrincipalWireSchema,
     description:
-      'Add an existing platform user to this workspace by login with a role (P-A1) — creates the membership Principal (no API key). 404 user_not_found for an unknown or disabled login, 409 already_member if they already belong here. A removed membership does not count: adding the person back creates a new membership, and the removed one stops belonging to them (the row stays, as do the drafts and goals made under it; they do not get those back). The audit row lists it under `detachedPrincipals`.',
+      'Add an existing platform user to this workspace with a role (P-A1) — creates the membership Principal (no API key). Name the person by login, or, to add a removed member back, by the principalId of the removed membership (list_principals says canBeAddedBack). 404 user_not_found for an unknown or disabled user, 409 already_member if they already belong here, 409 conflict (not_addable_back) when the Principal is not a person’s removed membership. A removed membership does not count as belonging: adding the person back creates a new membership with the role given here, and the removed one stops belonging to them (the row stays, as do the grants, drafts and goals under it; they do not get those back). The audit row lists it under `detachedPrincipals`.',
   },
   // Legacy 150 (#517 field inventory): the owner's side of `add_member` — pick the person instead
   // of typing a login blind. A person's read (HUMAN_ONLY_CAPABILITY_NAMES): no agent searches the
@@ -3701,7 +3807,7 @@ const membersCapabilities = [
     paramsSchema: z.object({ principalId: id }).strict(),
     resultSchema: wire.PrincipalWireSchema,
     description:
-      'Disable a human or service Principal: its API key is cleared and every Handle issued on its behalf stops working immediately. Refuses the workspace’s last active human owner, an agent or internal Principal, and disabling oneself. A Principal already disabled is left as it is: nothing is revoked again and the audit row says the call changed nothing.',
+      'Disable a human or service Principal — for a person this is their removal from the workspace, the same as the platform’s remove_membership; they come back only as a new membership (add_member). Its API key is cleared and every Handle issued on its behalf stops working immediately. Refuses the workspace’s last active human owner, an agent or internal Principal, and disabling oneself. A Principal already disabled is left as it is: nothing is revoked again and the audit row says the call changed nothing.',
   },
   {
     name: 'get_workspace',
@@ -3808,7 +3914,7 @@ const agentProfileCapabilities = [
       .strict(),
     resultSchema: wire.AgentProfileWireSchema,
     description:
-      'Read one Principal’s AgentProfile — raw fields (scalars: null = inherit; lists: what the member excluded) plus the resolved `effective` values: everything currently granted / published minus the exclusions, capped by the workspace AgentPolicy. Omit principalId for the caller’s own; naming another principal requires owner. Legacy 200: with includeGateHealth true, each availableGatekeepers row carries health — for a gate enabled from the platform catalog, its instance’s stored health (unknown until the gate has announced); for a gate the workspace connected itself, a live probe of the gate’s own health endpoint (3 s timeout, all gates at once, after the read’s transaction has ended; ok, unreachable or unauthorized); a gate the workspace connected itself that the platform suspended carries none and is not probed (legacy 872). Without it (the default) no gate is probed and no row carries health.',
+      'Read one Principal’s AgentProfile — raw fields (scalars: null = inherit; lists: what the member excluded) plus the resolved `effective` values: everything currently granted / published minus the exclusions, capped by the workspace AgentPolicy. Omit principalId for the caller’s own; naming another principal requires owner. Legacy 200: with includeGateHealth true, each availableGatekeepers row carries health — for a gate enabled from the platform catalog, its instance’s stored health (unknown until the gate has announced); for a gate the workspace connected itself, a live probe of the gate’s own health endpoint (3 s timeout, all gates at once, after the read’s transaction has ended; ok, misconfigured, unreachable or unauthorized); a gate the workspace connected itself that the platform suspended carries none and is not probed (legacy 872). Without it (the default) no gate is probed and no row carries health.',
   },
   {
     name: 'set_agent_profile',
@@ -4175,12 +4281,13 @@ const platformCapabilities = [
         /** Legacy 669: `true` leaves out the calls of capabilities with no side effects — the pure
          *  reads — unless the call was refused, before paging, so a page of writes is a whole page. */
         excludeReads: z.boolean().optional(),
+        ...auditTimeRangeParams,
         ...platformCursorParams,
       })
       .strict(),
     resultSchema: listEnvelope(wire.PlatformAuditRecordWireSchema),
     description:
-      'The platform audit stream (`workspace_id is null`): who changed what on the platform itself, newest first, filterable by actor, action, target user, target workspace or what the act came through (actingThrough); excludeReads: true leaves out the pure reads unless refused.',
+      'The platform audit stream (`workspace_id is null`): who changed what on the platform itself, newest first, filterable by actor, action, target user, target workspace or what the act came through (actingThrough) and by when it was recorded (createdFrom inclusive, createdBefore exclusive; ISO 8601 with an offset); excludeReads: true leaves out the pure reads unless refused.',
   },
   // P-A2 (docs/platform-admin-design.md §2 / §5 "工作区配置", development-tasks P-A2 deliverable 1):
   // workspaces as platform objects. Deeper per-workspace configuration (members, gates, catalog,
@@ -4401,11 +4508,16 @@ const platformCapabilities = [
          *  409 `change_scope_not_applicable` when the gate announces no change scope, and 409
          *  `change_scope_platform_project` when it names the platform's own project. */
         changeScopeAllowed: wire.GateChangeScopeNamesSchema.optional(),
+        /** Legacy 1164: the whole list of the platform's own services this gate may read the log
+         *  of — for the Docker gate, compose service names. Replaces the list; `[]` allows none.
+         *  Refuses 409 `log_scope_not_applicable` when the gate announces no log scope, unless the
+         *  list only takes names off the one set before. */
+        logScopeAllowed: wire.GateLogScopeNamesSchema.optional(),
       })
       .strict(),
     resultSchema: wire.GateInstanceWireSchema,
     description:
-      'Name, enable / disable, or mark a gate instance `vetted` (MCP: allows auto-approval of non-destructive idempotent tools; read at every decision, revocable any time), or set which targets its change Operations may act on (`changeScopeAllowed`, the Docker gate: compose projects; the gate reads it before every change and refuses anything else, the platform’s own project always).',
+      'Name, enable / disable, or mark a gate instance `vetted` (MCP: allows auto-approval of non-destructive idempotent tools; read at every decision, revocable any time), or set which targets its change Operations may act on (`changeScopeAllowed`, the Docker gate: compose projects; the gate reads it before every change and refuses anything else, the platform’s own project always), or which of the platform’s own services its log Operation may read (`logScopeAllowed`, the Docker gate: compose services; the gate reads it before every such log and refuses the rest, and every member of a workspace that enabled the gate can read a listed one).',
   },
   {
     // R-18 (decision D-18): an enabled / disabled gate's re-announced manifest that changes its
@@ -5279,7 +5391,7 @@ const modulesCapabilities = [
       .strict(),
     resultSchema: wire.AdminProposalSegmentPreviewWireSchema,
     description:
-      'Dry-run an admin proposal’s segment here, writing nothing: each intent resolves to this workspace’s own object — a Skill or a worker WorkerDefinition by the name its head goes by (none: a new family under an id derived from the proposal’s source name), an ontology family by name, an Operation through the gate instance this workspace enabled — and is planned as a pack’s install plans it: classification and widening reasons, before and after, what changes, and the digest to review. An intent that does not resolve is a blocker (name_taken, name_ambiguous, unresolved_references, gate_not_enabled, operation_not_found, operation_revision_invalid, worker_system_not_connected) and nothing is planned while one is there (digest null); gate_not_enabled says whether the gate instance can be enabled here now (gateAvailability can_enable: enable_gate_instance, then preview again) or the platform has to offer it first (needs_platform), and worker_system_not_connected says the same for a system a Worker names (connector; offered lists the instances to enable). When the proposal has a platform segment (segment.platformSegment), this segment depends on it: until it is applied, and while an instance it created has changed since (platformChanges: gone, or the connector or definition fields that changed), the items show what applying would do and digest is null; the digest covers the platform segment and what its apply recorded. A Worker keeps this workspace’s gates and model (gateBinding.source workspace); one with no gates here that names its systems is bound to this workspace’s connected gates of those systems (gateBinding.source apply, an authority_widening item) — every candidate unless workerGates keeps fewer, keeping none publishes gates: [] —, each candidate marked held when a connect_gatekeeper Grant of yours covers it (binding never grants: give it on Systems & access, 系统与授权); one that names no system publishes no gates (none). 400 invalid_params when workerGates names a Worker the segment does not propose or a gate that is not one of its candidates; a Worker whose head has gates here keeps them, and one that names no system publishes none, whatever workerGates says. Also counts the values that look like credentials in what it writes (paths by intent, items[n]…, never values). 404 admin_proposal_segment_not_found for a segment not addressed here; 409 admin_proposal_segment_not_open once it is no longer proposed (applied, rejected, withdrawn, rolled back). S11 AA5g-2: a segment asking for a pack install (pack_install) is installed with install_pack and its adminProposalSegmentId instead — 409 admin_proposal_segment_is_pack_install (details.pack, details.version), writing nothing.',
+      'Dry-run an admin proposal’s segment here, writing nothing: each intent resolves to this workspace’s own object — a Skill or a worker WorkerDefinition by the name its head goes by (none: a new family under an id derived from the proposal’s source name), an ontology family by name, an Operation through the gate instance this workspace enabled — and is planned as a pack’s install plans it: classification and widening reasons, before and after, what changes, and the digest to review. An intent that does not resolve is a blocker (name_taken, name_ambiguous, unresolved_references, gate_not_enabled, operation_not_found, operation_revision_invalid, worker_system_not_connected) and nothing is planned while one is there (digest null); gate_not_enabled says whether the gate instance can be enabled here now (gateAvailability can_enable: enable_gate_instance, then preview again) or the platform has to offer it first (needs_platform), and worker_system_not_connected says the same for a system a Worker names (connector; offered lists the instances to enable, detached the gates of it this workspace detached: reattach_gatekeeper). When the proposal has a platform segment (segment.platformSegment), this segment depends on it: until it is applied, and while an instance it created has changed since (platformChanges: gone, or the connector or definition fields that changed), the items show what applying would do and digest is null; the digest covers the platform segment and what its apply recorded. A Worker keeps this workspace’s gates and model (gateBinding.source workspace); one with no gates here that names its systems is bound to this workspace’s connected gates of those systems (gateBinding.source apply, an authority_widening item) — every candidate unless workerGates keeps fewer, keeping none publishes gates: [] —, each candidate marked held when a connect_gatekeeper Grant of yours covers it (binding never grants: give it on Systems & access, 系统与授权); one that names no system publishes no gates (none). 400 invalid_params when workerGates names a Worker the segment does not propose or a gate that is not one of its candidates; a Worker whose head has gates here keeps them, and one that names no system publishes none, whatever workerGates says. Also counts the values that look like credentials in what it writes (paths by intent, items[n]…, never values). 404 admin_proposal_segment_not_found for a segment not addressed here; 409 admin_proposal_segment_not_open once it is no longer proposed (applied, rejected, withdrawn, rolled back). S11 AA5g-2: a segment asking for a pack install (pack_install) is installed with install_pack and its adminProposalSegmentId instead — 409 admin_proposal_segment_is_pack_install (details.pack, details.version), writing nothing.',
   },
   {
     name: 'apply_admin_proposal_segment',
@@ -5367,6 +5479,11 @@ const GOAL_OPERATION_REFUSALS =
   ' Who cannot read the run gets 404 not_found (like get_goal); who can but may not do this, 403 forbidden.';
 const GOAL_NOTE_RULE = `note (at most ${MAX_GOAL_NOTE_CHARS} characters) is kept with the Decision as written — refused when it carries a suspected credential (400 credentials_in_text).`;
 
+/** A UTC calendar day the database can read too (`date` has no year 0). */
+const utcDay = z.iso.date().refine((day) => !day.startsWith('0000'), {
+  message: 'the year must be after 0000',
+});
+
 const goalCapabilities = [
   {
     name: 'get_goal',
@@ -5395,6 +5512,51 @@ const goalCapabilities = [
       .strict(),
     resultSchema: listEnvelope(wire.GoalRunWireSchema),
     description: `List GoalRuns, newest first, each with its budget, usage and StepRuns counted by status: the workspace owner sees every run, anyone else — and a Handle, whoever its obo — only the runs they requested; onBehalfOf filters by requester (for anyone who sees only their own, any other requester lists nothing), status by status. Keyset-paginated (limit, default ${GOAL_LIST_DEFAULT_LIMIT}, at most ${GOAL_LIST_MAX_LIMIT}; cursor → nextCursor; truncated when limit was above the ceiling).`,
+  },
+  {
+    // RS4 and AN5 (docs/goal-stats-read-models-design-2027-01-01.md): the workspace's goal statistics,
+    // aggregated when read — `wire/goal-stats.ts` has every counting rule. Same audience as
+    // `get_procedure_stats` (human channel, builder floor, numbers only), and people alone: it
+    // counts what evaluations had found too, which is closed to everyone else (I-E4).
+    name: 'get_goal_stats',
+    group: 'goal',
+    mode: 'observe',
+    channel: 'human',
+    minRole: 'builder',
+    actsForPerson: true,
+    // Whole days: a period cut to the minute around one goal would read that goal out of the counts.
+    paramsSchema: z.object({ from: utcDay.optional(), before: utcDay.optional() }).strict(),
+    resultSchema: wire.GoalStatsWireSchema,
+    description:
+      'How the workspace’s goals have done, over every goal confirmed and ended in the period (whole UTC days, from ≤ day < before, either may be left out), what people asked for (requested) apart from what scheduled tasks started (scheduled): how each ended; of the goals the platform could check — the plan had a check it makes that expects a change, seen not to hold before the work — how many it saw achieved (platformChecked: a goal achieved over a failed check or refuted since is not one, and the goals it could not check are counted by why); how often people stepped in between confirming a goal and its end (interventions: gate, steer, stop; the opening and the closing confirmation left out); and how many of the goals recorded achieved their requester has refuted since (refutations, a lower bound). Then the checks of the goals no Procedure was the plan of, by what they look at; how people answered action approvals and checkpoints, and how long they took once at least ten were answered; the Skill versions published by what their evaluation had found; and what entry agents handed straight to a Worker beside what went through a goal. Counts only: no goal, Task or person is named, and a check’s parameters and expected values are not shown. Builder floor.',
+  },
+  {
+    // RS4-3 (docs/goal-stats-read-models-design-2027-01-01.md §3.5): what goals spent. The owner's, as
+    // what each person spent is (`get_llm_usage_daily`), and people alone: an agent that plans by
+    // what its goals cost would be choosing for the owner.
+    name: 'get_goal_cost_stats',
+    group: 'goal',
+    mode: 'observe',
+    channel: 'human',
+    minRole: 'owner',
+    actsForPerson: true,
+    paramsSchema: z.object({ from: utcDay.optional(), before: utcDay.optional() }).strict(),
+    resultSchema: wire.GoalCostStatsWireSchema,
+    description:
+      'What the workspace’s goals spent on model calls, over the goals get_goal_stats counts for the same period (confirmed and ended in it, whole UTC days, from ≤ day < before, either may be left out), what people asked for (requested) apart from what scheduled tasks started (scheduled). A goal’s calls are those the Workers of its Tasks made: its steps, the child Tasks they handed on, the planner’s and the reviewers’ — not the conversation that proposed it. For the goals that completed and, apart, those that failed or were cancelled: how many, how many made a call, and their calls, tokens (input, output, cache read, cache write) and cost; the median and the 90th percentile of what one completed goal cost, over those whose every call has a known cost, once there are at least ten; and each model with how many goals called it. unknownCostCalls counts the calls whose cost is not known (a model without a price, an answer without usage): above 0 the cost is a lower bound. A goal’s whole cost is read on the day it ended, so a period does not add up to get_llm_usage_daily’s. Owner only.',
+  },
+  {
+    // RS4-3: apart from `get_goal`, which the requester and agents read too.
+    name: 'get_goal_cost',
+    group: 'goal',
+    mode: 'observe',
+    channel: 'human',
+    minRole: 'owner',
+    actsForPerson: true,
+    paramsSchema: z.object({ goalRunId: z.guid() }).strict(),
+    resultSchema: wire.GoalCostWireSchema,
+    description:
+      'What one goal spent on model calls, by model, so far when it has not ended: calls, tokens (input, output, cache read, cache write — together the goal’s usage.tokens) and cost, counted as get_goal_cost_stats counts them. Calls are metered in batches, so the last ones may be a moment late. Who cannot read the run gets 404 not_found. Owner only.',
   },
   {
     // S11 GO17 (goal-precedents.ts): the person's own earlier goals of the same kind, as records.
@@ -5470,7 +5632,7 @@ const goalCapabilities = [
         }
       }),
     resultSchema: wire.ProposeGoalResultWireSchema,
-    description: `Propose a goal for you (on a Handle, the person you act for) to confirm — for a chain of delegated steps that has to go on without this conversation: a later step needs an earlier one's result, or can start only once an earlier step (or the approval it waits on) has finished. One delegated task stays invoke_worker, even a write that needs an approval, one that spans several gates or one that runs long: the approval flow handles its approval and its result comes back in a later turn. Where things go: the params are statement, budget, an optional idempotencyKey, optional precedents and exactly one of plan and fromProcedure; the goal's acceptance checks go inside the plan, as plan.acceptance next to plan.steps — acceptance at the top level is refused. A predicate leaf's path and a binding's path are JMESPath expressions on the JSON they read (a file path inside a step's input is not one of them), e.g. state or data.items[0].id — not JSONPath: no leading $ or $. (refused as not a JMESPath expression). Prefer acceptance checks the platform makes and the person can read — an observe_predicate (an observe Operation and a predicate on what it returns), an observe_absent (an observe Operation that declares which answers mean "not there", met only when the gate answers the call that way — for a goal that deletes or removes something, its params naming exactly what the goal removes: before any step starts the platform makes the same call, and a thing already not there, or a call the platform cannot make, pauses the goal for the person) or a fact_predicate (a Fact of the graph a gate or a collector records, observed again after the check starts — never one this goal's own steps produced), each able to come out false; a requester_confirm check is only the person's word. An observe_predicate or a fact_predicate says what it expects of the time before the work with intent: change (the default) — it does not hold yet, and this goal is to make it hold — or hold — it holds already, and must still at the end. Before any step starts the platform makes each of them once: one that holds already without intent: hold, one that says hold and does not hold, or one the platform cannot make pauses the goal for the person. A plan with a step that can act and any check the platform makes needs one that expects a change (an observe_absent does), or it is refused; a goal that only looks says hold. For a quality no check can read, a review may come on top (at most ${MAX_PLAN_REVIEW_CHECKS}): subjects (steps of the plan, each once), criteria (each a key, a description and a weight of 1 to ${REVIEW_WEIGHT_MAX}; when a criterion compares a step with an earlier one it works from, name both as subjects: the reviewer sees nothing of a step that is not one), passAt (per cent of the points) and optionally model (else the requester's model). Once every check the platform makes has passed, an independent reviewer the platform starts scores those steps' output and files against the criteria (0 to ${REVIEW_SCORE_MAX} each, or none when it cannot judge) and the platform decides from the scores — a review that does not pass, or cannot decide, pauses the goal for the person. Acceptance of reviews alone — no check the platform makes, no requester_confirm — achieves the goal on a model's scores (the result's hints say so); a requester_confirm next to them asks the person after the reviews pass. plan.deliverable ({ step, field }, optional) names the one text the goal hands the person to read: a property at the top level of that step's outputSchema, type string and listed in its required (with a minLength: an empty text is still a string). Without one the text stays inside the step's output, for the platform never guesses from a field's name. Name it whenever the person wants something to read (a report, a summary, an answer), and have that step's Worker write the whole text there, as Markdown — a step's output is at most ${OUTPUT_MAX_CHARS} characters in all; when several steps each write a part, a last step puts them together. It decides nothing of whether the goal is achieved. A step may be a checkpoint instead of a Worker's (kind: approval): a person answers its prompt before the steps that depend on it start — the requester (approver: { kind: requester }) or whoever may approve actions on a gate (approver: { kind: gate, gatekeeperId }; the requester is one of them only with requesterMayDecide: true). timeoutSeconds is how long it waits (${MIN_STEP_APPROVAL_TIMEOUT_SECONDS} to ${MAX_STEP_APPROVAL_TIMEOUT_SECONDS}, a day when absent); waiting counts against the wall-clock budget, and no answer in time is a no, which pauses the goal for the requester. Put one in where the person wants somebody to look before the work goes on, not before every write: it approves no action (one a later step asks for is approved on its own, as always) and hands nothing on. A gate's approver sees the prompt and not what the steps before it reported, so write into it what they have to judge. The proposal: statement — what is wanted, in a sentence or two (at most ${MAX_GOAL_STATEMENT_CHARS} characters) — the plan, revision 1 — written out (plan: its steps, each a published Worker version, their dependencies, inputs and checks — a step may declare the output its Worker reports (outputSchema) and take input fields from earlier steps' outputs (bindings: to, from a step it depends on that declares an outputSchema, a JMESPath path) — the acceptance checks of the goal, and its deliverable) or made from a published Procedure (fromProcedure: procedureId, version — its latest published version when absent — and the parameters its parameters schema asks for: its worker steps become the plan's steps, each after the one before unless it says otherwise, its $params bindings filled in from the parameters, and its verify steps the goal's acceptance checks — the platform makes a check a verify step carries, and the requester confirms the others — and the deliverable the one a worker step says is its own; a Procedure with an operation or approval step makes no plan), exactly one of the two — and the budget (tokens, step attempts, revisions, wall-clock seconds from confirmation). Nothing runs until the requester confirms it in the console (confirm_goal); the budget cannot be changed there — propose again to change it. The requester must be a person: a call for a service or agent Principal is refused (403). A requester has at most a deployment-set number of goals waiting to be confirmed or rejected (5 unless configured): one more is refused, nothing written (409 proposed_goal_limit with details.limit and details.proposed) — ask them to confirm or reject one first; a retry of a run already proposed is still answered. The plan is checked (400 invalid_params with details.problems — for fromProcedure, also an unknown or unpublished Procedure, parameters its schema refuses at fromProcedure.parameters.<field>, and a step it cannot make); a plan made from a Procedure is checked exactly like one written out, and the revision records the Procedure (fromProcedure on get_goal and get_goal_revision). The statement, the plan and the parameters must not carry credentials — refused, nothing written (400 credentials_in_text with details.field and, for the plan, details.suspectedSecretPaths: a gate authenticates with the credentials configured on it), nor the [redacted] mark a read shows where one stood (400 redacted_text_submitted with details.field and, for the plan, details.paths). Plan places read plan.steps.<i>.input.<field>, plan.acceptance.<i>.prompt and so on, i from 0. precedents: the ids of the person's earlier goals this plan was written from — those find_goal_precedents or your entry context's precedents gave you whose plan or outcome shaped this one — each once, at most ${GOAL_PRECEDENT_MAX_CITED}; each must be one of their own completed goals (400 invalid_params with details.problems at precedents.<i> otherwise, nothing written). The revision records them (citedPrecedents on get_goal and get_goal_revision) and the person sees which goals the plan learned from; citing one changes nothing the plan is checked against. The result's hints say what the person confirming should know: a plan the platform checks nothing of (or that only reviews decide), a step a review cannot see though a step it scores works from it, a checkpoint nobody may decide now, checkpoints that may wait longer than the goal has, and any step the requester could not start now (a gate they cannot act on, a capability they do not hold, a Worker their profile excludes). idempotencyKey: the same key returns the run it first proposed, whatever its status (changed: false); without one, the same statement, plan (or fromProcedure) and budget from the same session return the run still proposed.`,
+    description: `Propose a goal for you (on a Handle, the person you act for) to confirm — for a chain of delegated steps that has to go on without this conversation: a later step needs an earlier one's result, or can start only once an earlier step (or the approval it waits on) has finished. One delegated task stays invoke_worker, even a write that needs an approval, one that spans several gates or one that runs long: the approval flow handles its approval and its result comes back in a later turn. Where things go: the params are statement, budget, an optional idempotencyKey, optional precedents and exactly one of plan and fromProcedure; the goal's acceptance checks go inside the plan, as plan.acceptance next to plan.steps — acceptance at the top level is refused. A predicate leaf's path and a binding's path are JMESPath expressions on the JSON they read (a file path inside a step's input is not one of them), e.g. state or data.items[0].id — not JSONPath: no leading $ or $. (refused as not a JMESPath expression). Prefer acceptance checks the platform makes and the person can read — an observe_predicate (an observe Operation and a predicate on what it returns), an observe_absent (an observe Operation that declares which answers mean "not there", met only when the gate answers the call that way — for a goal that deletes or removes something, its params naming exactly what the goal removes: before any step starts the platform makes the same call, and a thing already not there, or a call the platform cannot make, pauses the goal for the person) or a fact_predicate (a Fact of the graph a gate or a collector records, observed again after the check starts — never one this goal's own steps produced), each able to come out false; a requester_confirm check is only the person's word. An observe_predicate or a fact_predicate says what it expects of the time before the work with intent: change (the default) — it does not hold yet, and this goal is to make it hold — or hold — it holds already, and must still at the end. Before any step starts the platform makes each of them once: one that holds already without intent: hold, one that says hold and does not hold, or one the platform cannot make pauses the goal for the person. A plan with a step that can act and any check the platform makes needs one that expects a change (an observe_absent does), or it is refused; a goal that only looks says hold. For a quality no check can read, a review may come on top (at most ${MAX_PLAN_REVIEW_CHECKS}): subjects (steps of the plan, each once), criteria (each a key, a description and a weight of 1 to ${REVIEW_WEIGHT_MAX}; when a criterion compares a step with an earlier one it works from, name both as subjects: the reviewer sees nothing of a step that is not one), passAt (per cent of the points) and optionally model (else the requester's model). Once every check the platform makes has passed, an independent reviewer the platform starts scores those steps' output and files against the criteria (0 to ${REVIEW_SCORE_MAX} each, or none when it cannot judge) and the platform decides from the scores — a review that does not pass, or cannot decide, pauses the goal for the person. Acceptance of reviews alone — no check the platform makes, no requester_confirm — achieves the goal on a model's scores (the result's hints say so); a requester_confirm next to them asks the person after the reviews pass. plan.deliverable ({ step, field }, optional) names the one text the goal hands the person to read: a property at the top level of that step's outputSchema, type string and listed in its required (with a minLength: an empty text is still a string). Without one the text stays inside the step's output, for the platform never guesses from a field's name. Name it whenever the person wants something to read (a report, a summary, an answer), and have that step's Worker write the whole text there, as Markdown — a step's output is at most ${OUTPUT_MAX_CHARS} characters in all; when several steps each write a part, a last step puts them together. It decides nothing of whether the goal is achieved. A step may be a checkpoint instead of a Worker's (kind: approval): a person answers its prompt before the steps that depend on it start — the requester (approver: { kind: requester }) or whoever may approve actions on a gate (approver: { kind: gate, gatekeeperId }; the requester is one of them only with requesterMayDecide: true). timeoutSeconds is how long it waits (${MIN_STEP_APPROVAL_TIMEOUT_SECONDS} to ${MAX_STEP_APPROVAL_TIMEOUT_SECONDS}, a day when absent); waiting counts against the wall-clock budget, and no answer in time is a no, which pauses the goal for the requester. Put one in where the person wants somebody to look before the work goes on, not before every write: it approves no action (one a later step asks for is approved on its own, as always) and hands nothing on. A gate's approver sees the prompt and not what the steps before it reported, so write into it what they have to judge. The proposal: statement — what is wanted, in a sentence or two (at most ${MAX_GOAL_STATEMENT_CHARS} characters) — the plan, revision 1 — written out (plan: its steps, each a published Worker version, their dependencies, inputs and checks — a step may declare the output its Worker reports (outputSchema) and take input fields from earlier steps' outputs (bindings: to, from a step it depends on that declares an outputSchema, a JMESPath path) — the acceptance checks of the goal, and its deliverable; a step whose spec.capabilities — or, without them, its Worker’s — leave out assert_fact writes no Facts: every factsToAssert entry it reports is refused, the rest of its report stands) or made from a published Procedure (fromProcedure: procedureId, version — its latest published version when absent — and the parameters its parameters schema asks for: its worker steps become the plan's steps, each after the one before unless it says otherwise, its $params bindings filled in from the parameters, and its verify steps the goal's acceptance checks — the platform makes a check a verify step carries, and the requester confirms the others — and the deliverable the one a worker step says is its own; a Procedure with an operation or approval step makes no plan), exactly one of the two — and the budget (tokens, step attempts, revisions, wall-clock seconds from confirmation). Nothing runs until the requester confirms it in the console (confirm_goal); the budget cannot be changed there — propose again to change it. The requester must be a person: a call for a service or agent Principal is refused (403). A requester has at most a deployment-set number of goals waiting to be confirmed or rejected (5 unless configured): one more is refused, nothing written (409 proposed_goal_limit with details.limit and details.proposed) — ask them to confirm or reject one first; a retry of a run already proposed is still answered. The plan is checked (400 invalid_params with details.problems — for fromProcedure, also an unknown or unpublished Procedure, parameters its schema refuses at fromProcedure.parameters.<field>, and a step it cannot make); a plan made from a Procedure is checked exactly like one written out, and the revision records the Procedure (fromProcedure on get_goal and get_goal_revision). The statement, the plan and the parameters must not carry credentials — refused, nothing written (400 credentials_in_text with details.field and, for the plan, details.suspectedSecretPaths: a gate authenticates with the credentials configured on it), nor the [redacted] mark a read shows where one stood (400 redacted_text_submitted with details.field and, for the plan, details.paths). Plan places read plan.steps.<i>.input.<field>, plan.acceptance.<i>.prompt and so on, i from 0. precedents: the ids of the person's earlier goals this plan was written from — those find_goal_precedents or your entry context's precedents gave you whose plan or outcome shaped this one — each once, at most ${GOAL_PRECEDENT_MAX_CITED}; each must be one of their own completed goals (400 invalid_params with details.problems at precedents.<i> otherwise, nothing written). The revision records them (citedPrecedents on get_goal and get_goal_revision) and the person sees which goals the plan learned from; citing one changes nothing the plan is checked against. The result's hints say what the person confirming should know: a plan the platform checks nothing of (or that only reviews decide), a step a review cannot see though a step it scores works from it, a checkpoint nobody may decide now, checkpoints that may wait longer than the goal has, and any step the requester could not start now (a gate they cannot act on, a capability they do not hold, a Worker their profile excludes). idempotencyKey: the same key returns the run it first proposed, whatever its status (changed: false); without one, the same statement, plan (or fromProcedure) and budget from the same session return the run still proposed.`,
   },
   {
     name: 'confirm_goal',
@@ -6796,6 +6958,10 @@ const HUMAN_ONLY_CAPABILITY_NAMES: ReadonlySet<string> = new Set<CapabilityName>
   'create_connection',
   'publish_manifest',
   'connect_gatekeeper',
+  // C-011: what the workspace uses at all is its owner's decision, never an agent's.
+  'preview_gatekeeper_detach',
+  'detach_gatekeeper',
+  'reattach_gatekeeper',
   'list_connection_requests',
   'publish_skill',
   'publish_procedure',
@@ -6813,6 +6979,8 @@ const HUMAN_ONLY_CAPABILITY_NAMES: ReadonlySet<string> = new Set<CapabilityName>
   'get_action',
   // S5.5 leftover 21 — same human-only defense-in-depth as its two siblings right above.
   'list_action_requests',
+  // C-017: a person follows their own requests; what an agent asked for, its own run already knows.
+  'list_my_action_requests',
   'set_auto_approved_action_kind',
   'grant_capability',
   'revoke_capability',
@@ -6923,6 +7091,11 @@ const HUMAN_ONLY_CAPABILITY_NAMES: ReadonlySet<string> = new Set<CapabilityName>
   'set_agent_profile',
   'get_agent_policy',
   'set_agent_policy',
+  // RS4: the workspace's goal statistics — for the people who maintain it, not for an agent to plan by.
+  'get_goal_stats',
+  // RS4-3: and what goals cost, the owner's read as `get_llm_usage_daily` is.
+  'get_goal_cost_stats',
+  'get_goal_cost',
   // S11 GO5b: a person's operations on a GoalRun — the requester's decisions and the owner's stops
   // (the `goal` group comment). Never a Handle-scope member: an agent proposes a goal (GO5c), a
   // person confirms, steers and judges it.

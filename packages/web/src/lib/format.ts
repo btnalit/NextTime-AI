@@ -129,6 +129,14 @@ export function formatDateTime(iso: string | null | undefined, now: number = Dat
   return `${formatShortDate(ms, now)} ${timePart} (${timeZoneLabel(ms)})`;
 }
 
+/** `formatRelative` against an instant the reader went back to: what happened after that instant is
+ *  said by its date and time, since 「明天」 there is a day that is already over. */
+export function formatSeen(iso: string | null | undefined, t: Translate, asOf: number): string {
+  const ms = parse(iso);
+  if (ms === undefined || iso == null || ms <= asOf + 60_000) return formatRelative(iso, t, asOf);
+  return `${formatShortDate(ms, asOf)} ${formatTime(iso)}`;
+}
+
 /** Clock time only (`HH:mm`, local zone, no date/zone label) — for an inline per-message
  *  timestamp that already sits next to a full `formatDateTime` in its `title` tooltip (S8 W1-A2,
  *  `components/ChatPage.tsx`'s message rows). */
@@ -325,7 +333,7 @@ export function formatAuditActor(
   if (row.actorLogin) return row.actorLogin;
   if (row.actorUserId) return shortId(row.actorUserId);
   if (row.actingThrough === 'system') return t('平台（自动）', 'Platform (automatic)');
-  return t('主机操作员（未署名）', 'Host operator (unattributed)');
+  return t('能登录主机的人（未署名）', 'Host operator (unattributed)');
 }
 
 /** 「挂载的 Skill 增加」, 「带来的 Skill 版本」, 「正文有改动」, 「调整了 Skill」: a space only where a

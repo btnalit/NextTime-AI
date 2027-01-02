@@ -91,6 +91,19 @@ export function inheritedBaseFields(
   );
 }
 
+/** Legacy 1186: whether the facts a step reports go into the graph, by the kernel's rule
+ *  (`application/task/fact-declaration.ts`): the step's own list decides where it sets one, an empty
+ *  one too; else its definition's; else the platform's default, which has `assert_fact`. `undefined`
+ *  while the definition is read, `null` where it cannot be. */
+export function stepWritesFacts(
+  own: readonly string[] | null | undefined,
+  base: WorkerSpecBase | null | undefined,
+): boolean | null | undefined {
+  if (own) return own.includes('assert_fact');
+  if (!base) return base;
+  return base.capabilities?.includes('assert_fact') ?? true;
+}
+
 // ---------------------------------------------------------------------------------------------
 // The admission verdict
 // ---------------------------------------------------------------------------------------------
@@ -181,7 +194,7 @@ function admissionReason(
     const names = gates.map((id) => gateNames.get(id) ?? shortId(id));
     return t(
       `请求人不能操作门 ${names.join('、')}`,
-      `The requester cannot act on Gatekeeper${names.length > 1 ? 's' : ''} ${names.join(', ')}`,
+      `The requester cannot act on gate${names.length > 1 ? 's' : ''} ${names.join(', ')}`,
     );
   }
   return (

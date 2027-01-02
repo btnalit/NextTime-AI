@@ -28,6 +28,8 @@ const PLATFORM: RouteRequirement = { platformAdmin: true };
 
 export const ROUTE_REQUIRES: Readonly<Partial<Record<Route['kind'], RouteRequirement>>> = {
   approvals: { capability: 'list_pending' },
+  // C-017: 审批中心's 我发起的 — every member follows their own requests; an auditor has none.
+  myActionRequests: { capability: 'list_my_action_requests' },
   members: { capability: 'list_principals' },
   // Batch 5: another member's agent is an owner's to read and change (the kernel's own rule for
   // `get_agent_profile` / `set_agent_profile` on a different principal); `set_principal_role` is
@@ -74,4 +76,16 @@ export function roleMayOpen(role: Role, href: string): boolean {
     !('capability' in requirement) ||
     roleMayUseCapability(role, getCapability(requirement.capability))
   );
+}
+
+/** Where a nav item leads a reader with this role: its own page, else the part of it their role
+ *  opens (`memberHref`), else nowhere — the item is not shown. */
+export function navHrefFor(
+  role: Role,
+  item: { readonly href: string; readonly memberHref?: string },
+): string | null {
+  if (roleMayOpen(role, item.href)) return item.href;
+  return item.memberHref !== undefined && roleMayOpen(role, item.memberHref)
+    ? item.memberHref
+    : null;
 }

@@ -13,6 +13,7 @@
 #   sh scripts/accept_s2.sh --real <provider/model> [--runs N] [--extended] [--keep]   # W7 real-model mode
 #   sh scripts/accept_s2.sh --real <provider/model> --journeys [--runs N] [--keep]     # its goal journeys
 #        [--journey-templates <dir> [--skill-addendum <file>]]                         # the skill screen
+#        [--house-rule [--skill-addendum <file>]]                                      # its patrol with a rule of the house
 #   sh scripts/accept_s2.sh --real <provider/model> --documents [--runs N] [--keep]    # PDFs in a chat
 #   ssh <TARGET_HOST> 'cd <CODE_DIR> && sh scripts/accept_s2.sh' </dev/null
 #
@@ -141,6 +142,7 @@ DOCUMENTS=0
 REAL_SCREEN=0
 JOURNEY_TEMPLATES=""
 SKILL_ADDENDUM=""
+HOUSE_RULE=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --keep) KEEP=1 ;;
@@ -152,6 +154,11 @@ while [ "$#" -gt 0 ]; do
       REAL_SCREEN=1
       JOURNEY_TEMPLATES=$2
       shift
+      ;;
+    --house-rule)
+      HOUSE_RULE=1
+      REAL_SCREEN=1
+      JOURNEY_TEMPLATES=deploy/accept-s2/house-rule
       ;;
     --skill-addendum)
       [ "$#" -ge 2 ] || { echo "accept_s2: --skill-addendum needs <file>" >&2; exit 1; }
@@ -186,14 +193,18 @@ RUNS=$((RUNS + 0))
 [ "$JOURNEYS" -eq 0 ] || [ "$EXTENDED" -eq 0 ] || { echo "accept_s2: --journeys runs instead of the regression scenarios; --extended adds to those" >&2; exit 1; }
 [ "$DOCUMENTS" -eq 0 ] || [ "$REAL" -eq 1 ] || { echo "accept_s2: --documents needs --real" >&2; exit 1; }
 [ "$DOCUMENTS" -eq 0 ] || [ "$((JOURNEYS + EXTENDED))" -eq 0 ] || { echo "accept_s2: --documents runs alone, without --journeys or --extended" >&2; exit 1; }
-[ "$REAL_SCREEN" -eq 0 ] || [ "$JOURNEYS" -eq 1 ] || { echo "accept_s2: --journey-templates needs --journeys" >&2; exit 1; }
-[ -z "$SKILL_ADDENDUM" ] || [ "$REAL_SCREEN" -eq 1 ] || { echo "accept_s2: --skill-addendum needs --journey-templates" >&2; exit 1; }
+[ "$REAL_SCREEN" -eq 0 ] || [ "$JOURNEYS" -eq 1 ] || { echo "accept_s2: --journey-templates and --house-rule need --journeys" >&2; exit 1; }
+[ -z "$SKILL_ADDENDUM" ] || [ "$REAL_SCREEN" -eq 1 ] || { echo "accept_s2: --skill-addendum needs --journey-templates or --house-rule" >&2; exit 1; }
 [ -z "$SKILL_ADDENDUM" ] || [ -s "$SKILL_ADDENDUM" ] || { echo "accept_s2: no addendum at $SKILL_ADDENDUM" >&2; exit 1; }
 if [ "$REAL_SCREEN" -eq 1 ]; then
-  for t in patrol images logs; do
+  screen_prompts="patrol images logs"
+  [ "$HOUSE_RULE" -eq 0 ] || screen_prompts=patrol
+  for t in $screen_prompts; do
     [ -s "$JOURNEY_TEMPLATES/$t.txt" ] || { echo "accept_s2: no template $JOURNEY_TEMPLATES/$t.txt" >&2; exit 1; }
   done
 fi
+# Every run of the house rule has a mark and a workspace of its own.
+[ "$HOUSE_RULE" -eq 0 ] || [ "$RUNS" -eq 1 ] || { echo "accept_s2: --house-rule makes one run at a time: --runs 1" >&2; exit 1; }
 [ "$RUNS" -gt 0 ] || { echo "accept_s2: --runs must be a positive integer" >&2; exit 1; }
 
 if [ ! -f "./docker-compose.yml" ]; then
@@ -227,6 +238,10 @@ fi
 # Goal journeys followed to their end and checked against Docker itself (journey_scenarios_step,
 # after the goal scenarios), and the containers they plant — see that file's own header comment.
 . "$(dirname "$0")/lib/accept-s2-journeys.sh"
+# The patrol where a rule of the house says which stopped containers are in order: its scenario on the
+# fake path (journey_house_rule_fake, among the journeys) and its world with --real --house-rule —
+# see that file's own header comment.
+. "$(dirname "$0")/lib/accept-s2-house-rule.sh"
 # S11 AA4d: a platform administrator's admin agent, real pi in its admin container, proposes once
 # (admin_agent_step, after step 9; only while the kernel has ADMIN_AGENT_ENABLED on) and its
 # cleanup (admin_agent_cleanup) — see that file's own header comment.
@@ -858,7 +873,9 @@ ontology_step() {
 # — not seeded by create-workspace, unlike entry-agent.yaml) with `capabilities`/`gates` extended
 # to what this script's Workers need: `request_action` (execute-class — omitted defaults to the
 # worker ceiling *minus* every execute-class capability, packages/shared/src/worker-definition.ts's
-# own doc comment) and the three Gatekeeper ids just connected above. Reads the real checked-in
+# own doc comment), `assert_fact` (legacy 1186: a list without it declares a Worker that writes no
+# Facts, and the docker restart's report writes the one step 7 reads) and the three Gatekeeper ids
+# just connected above. Reads the real checked-in
 # YAML (via the `yaml` package already vendored in the kernel image) rather than reinventing its
 # prompt text. `name`/`description` (optional per that same schema) are added here — the literal
 # word "restart" in the description is what makes `find_workers({need:"restart"})` (S2.12 step 2's
@@ -876,7 +893,7 @@ import('yaml').then(({ parse }) => import('node:fs/promises').then(async ({ read
   delete doc.kind;
   doc.name = 'ops-runner';
   doc.description = 'General-purpose Worker for delegated tasks: restart containers, run commands on connected systems, and observe connected APIs.';
-  doc.capabilities = ['request_action'];
+  doc.capabilities = ['request_action', 'assert_fact'];
   doc.gates = ['$GATEKEEPER_ID_SSH', '$GATEKEEPER_ID_HTTP', '$GATEKEEPER_ID_DOCKER'];
   // Same fake model as alice's entry agent — a Worker without \`model\` falls back to the host's
   // default provider, which is the real one outside this script.
@@ -1660,7 +1677,10 @@ cleanup_step() {
   # three, the scheduled task scenario's Trigger if its time never came, and the platform's switch
   # for scheduled tasks if that scenario turned it on — the administrator's call (trigger_cleanup);
   # and alice's model and the platform's attachment switches as they were, if the image scenario
-  # stopped before putting them back (image_cleanup), and the document scenario's (doc_cleanup).
+  # stopped before putting them back (image_cleanup), and the document scenario's (doc_cleanup);
+  # and the administrator's list of platform logs the docker gate may read, if the journeys stopped
+  # with their service on it (journey_log_scope_restore).
+  journey_log_scope_restore
   image_cleanup
   doc_cleanup
   trigger_cleanup
@@ -1696,6 +1716,7 @@ cleanup_step() {
     echo "cleanup: docker compose --profile accept-s2 rm -sf failed: $down_out" >&2
   fi
   journey_cleanup
+  house_rule_off
   restart_target_disallow || echo "cleanup: $RESTART_TARGET_ERROR" >&2
   restart_target_down || echo "cleanup: $RESTART_TARGET_ERROR" >&2
   # Workspace/principal/chat/activity/graph rows are the audit trail (design doc §12) — left in
@@ -2374,7 +2395,12 @@ else
 fi
 if [ "$JOURNEYS" -eq 1 ]; then
   real_smoke_step
+  if [ "$HOUSE_RULE" -eq 1 ]; then
+    REAL_JOURNEYS=patrol
+    house_rule_on
+  fi
   [ "$REAL_SCREEN" -eq 0 ] || real_screen_skill_step
+  [ "$HOUSE_RULE" -eq 0 ] || house_rule_kept_apart
   real_journeys_step
   cleanup_step
   if [ "$REAL_SCREEN" -eq 1 ]; then real_screen_summary_step; else real_journeys_summary_step; fi

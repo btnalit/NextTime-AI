@@ -129,7 +129,7 @@ describe('PrincipalDetail role change (design review P1-8)', () => {
     render(<Harness http={http} notify={vi.fn()} />);
     fireEvent.change(screen.getByLabelText(/角色/), { target: { value: 'operator' } });
     const confirm = await screen.findByTestId('principal-role-confirm');
-    expect(confirm.textContent).toContain('批准或驳回动作请求');
+    expect(confirm.textContent).toContain('批准或拒绝动作请求');
     expect(confirm.textContent).toContain('不再能：在能力目录里提议、发布和下线');
     expect(rolesSent(http)).toEqual([]);
   });

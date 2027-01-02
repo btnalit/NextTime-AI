@@ -5,7 +5,7 @@ import {
   isGenericConnector,
 } from '@nexttime/shared';
 import { useMemo } from 'react';
-import { useCapabilityList } from '../../../hooks/useCapability.js';
+import { type CapabilityListResult, useCapabilityList } from '../../../hooks/useCapability.js';
 import type { CapabilityCaller } from '../../../lib/clients.js';
 import type { Translate } from '../../../lib/i18n.js';
 import { connectorModeLabel } from '../../../lib/labels.js';
@@ -150,18 +150,30 @@ export function hiddenInstanceExplanation(
   }`;
 }
 
-/** `list_connectors` keyed by name — `null` while it loads or when it cannot be read (then
- *  nothing is flagged rather than guessed). */
+/** `list_connectors` as read, and keyed by name — `byName` is `null` while it loads or when it
+ *  cannot be read (then nothing is flagged rather than guessed). */
+export function useConnectorsRead(
+  http: CapabilityCaller,
+  options: { readonly enabled?: boolean } = {},
+): {
+  readonly read: Pick<CapabilityListResult<ConnectorWire>, 'state' | 'reload'>;
+  readonly byName: ReadonlyMap<string, ConnectorWire> | null;
+} {
+  const read = useCapabilityList<ConnectorWire>(http, 'list_connectors', ALL, {
+    enabled: options.enabled ?? true,
+  });
+  const items = read.state.status === 'ready' ? read.state.data.items : null;
+  const byName = useMemo(
+    () => (items === null ? null : new Map(items.map((row) => [row.name, row]))),
+    [items],
+  );
+  return { read, byName };
+}
+
+/** `useConnectorsRead` for a page that only needs the names. */
 export function useConnectorsByName(
   http: CapabilityCaller,
   options: { readonly enabled?: boolean } = {},
 ): ReadonlyMap<string, ConnectorWire> | null {
-  const connectors = useCapabilityList<ConnectorWire>(http, 'list_connectors', ALL, {
-    enabled: options.enabled ?? true,
-  });
-  const items = connectors.state.status === 'ready' ? connectors.state.data.items : null;
-  return useMemo(
-    () => (items === null ? null : new Map(items.map((row) => [row.name, row]))),
-    [items],
-  );
+  return useConnectorsRead(http, options).byName;
 }

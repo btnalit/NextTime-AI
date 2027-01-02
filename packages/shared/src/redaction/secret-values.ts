@@ -7,23 +7,27 @@ import {
   isSecretFieldValue,
   namesASecretField,
   secretFieldLiterals,
-  sliceKeepingPairs,
-} from '@nexttime/shared';
+} from '../secret-field-name.js';
+import { sliceKeepingPairs } from '../storable-text.js';
 import * as released from './secret-values-v0.70.0.js';
-import { FLAG_SEPARATOR } from './separators.js';
+import { AFTER_JSON_ESCAPE, FLAG_SEPARATOR } from './separators.js';
 import {
   type Segment,
+  SegmentsThrough,
   TailMasker,
   namesASecretInText,
   tailChecked,
+  tailCheckedPlaced,
   tailMarks,
+  textOf,
 } from './tail-check.js';
+import { type PlacedReading, codesIn, readPastCodes, withoutCodes } from './terminal-codes.js';
 
 /**
- * substrate/redaction/secret-values: the kernel's one definition of "a value that looks like a
- * secret", and the scrubs that keep one out of anything an agent produced before a person sees it.
- * (It lives in the substrate so the graph store can apply it where it writes; governance/redaction
- * re-exports it.)
+ * redaction/secret-values: the platform's one definition of "a value that looks like a secret", and
+ * the scrubs that keep one out of anything an agent produced before a person sees it. (It lives in
+ * the domain layer so that what runs beside an agent can read with the kernel's own rule; the kernel
+ * imports it through its substrate/redaction and governance/redaction.)
  *
  * **Why the kernel scrubs.** An agent container runs pi's built-in `bash`/`read` next to its own
  * Handle (`CAPABILITY_HANDLE` in its environment), and the model can be talked — by a user or by an
@@ -116,7 +120,7 @@ export function scrubbedCut(text: string, length: number, scrub: (read: string) 
 /** A field name that names a secret (`apiKey0`, `x-api-key`, `PGPASSWORD`, `accessToken` —
  *  `maxTokens` stays): `@nexttime/shared`'s `namesASecretField`, the one rule the kernel's scrubs,
  *  its suspected-credential count and the console's display mask share. */
-export { namesASecretField } from '@nexttime/shared';
+export { namesASecretField } from '../secret-field-name.js';
 
 /** The words that make a name name a secret, as sources: in an upper-case env name anywhere
  *  (`ENV_SECRET_NAME`); as a name's last word, in any case (`LAST_WORD_SECRET_NAME`) or camel-cased
@@ -550,17 +554,6 @@ const PEM_PRIVATE_KEY: ValuePattern = {
   redact: () => REDACTED,
 };
 
-/**
- * What, written just before a secret, stands for a character the text was encoded from rather
- * than ending a word, though it ends in a letter or a digit: a JSON string escape (`\n`, `\t`,
- * `\r`, `\b`, `\f`, `\u4e2d`). A tool's result is JSON text, so a secret alone on its line of
- * output (`cat` of a file holding only a key) reaches a scrub as `…\nntk_…` or `…\neyJ…`; Python's
- * `json.dumps` writes Chinese as `\uXXXX`, so `密钥：` before it becomes `…\uff1a`. Review #493
- * and #501 on #1571. The rules that start where a run of a secret's characters starts take it as
- * a start too.
- */
-const AFTER_JSON_ESCAPE = String.raw`(?<=\\[bfnrt]|\\u[0-9A-Fa-f]{4})`;
-
 /** A URL-encoded byte (`%20`, `%3D`, `%2F`) just before a secret, likewise: a query string
  *  `q=my%20key%20…` or an encoded path. Not for a rule that is never taken after `/` or `+`
  *  (`MINTED_PLATFORM_KEY`), which `%2F` and `%2B` stand for. */
@@ -577,11 +570,12 @@ const COMPACT_JWT: ValuePattern = {
   redact: () => REDACTED,
 };
 
-// A vendor's key by its prefix, where a word starts (`\b`), or after a JSON escape or a
-// URL-encoded byte.
+// A vendor's key by its prefix, found where `PREFIXED_PLATFORM_KEY` finds a platform key: inside a
+// longer run after `_`, `-` or `/` too, not after a letter or a digit, where the prefix ends some
+// other word (`task-…` is no `sk-…`), unless it ends a JSON escape or a URL-encoded byte.
 const VENDOR_KEY: ValuePattern = {
   pattern: new RegExp(
-    String.raw`(?:\b|${AFTER_JSON_ESCAPE}|${AFTER_URL_ENCODED_BYTE})(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|hf_[A-Za-z0-9]{30,})`,
+    String.raw`(?:(?<![A-Za-z0-9])|${AFTER_JSON_ESCAPE}|${AFTER_URL_ENCODED_BYTE})(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}|[sr]k_(?:live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|hf_[A-Za-z0-9]{30,})`,
     'g',
   ),
   redact: () => REDACTED,
@@ -659,7 +653,10 @@ const PLACEHOLDER = /^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})$/;
 // `PGPASSWORD=…`, `export API_TOKEN="…"` — an `env` / `.env` line. Upper case only, the env-var
 // convention; the name is matched whole and judged afterwards.
 const ENV_PAIR: ValuePattern = {
-  pattern: /(?<![A-Za-z0-9_])([A-Z][A-Z0-9_]{0,127})=/g,
+  pattern: new RegExp(
+    String.raw`(?:(?<![A-Za-z0-9_])|${AFTER_JSON_ESCAPE})([A-Z][A-Z0-9_]{0,127})=`,
+    'g',
+  ),
   value: {
     names: (name) => ENV_SECRET_NAME.test(name),
     pattern: new RegExp(`${NOT_ALREADY_REDACTED}${ENV_VALUE}`, 'y'),
@@ -685,7 +682,7 @@ const NAME_PAIR: ValuePattern = {
 // `--password hunter2`, `--api-key=…`.
 const FLAG_PAIR: ValuePattern = {
   pattern: new RegExp(
-    String.raw`(?<![A-Za-z0-9-])(--[A-Za-z][A-Za-z0-9-]{0,63})(${FLAG_SEPARATOR})`,
+    String.raw`(?:(?<![A-Za-z0-9-])|${AFTER_JSON_ESCAPE})(--[A-Za-z][A-Za-z0-9-]{0,63})(${FLAG_SEPARATOR})`,
     'g',
   ),
   value: {
@@ -829,13 +826,18 @@ export const SECRET_VALUE_PATTERNS: readonly SecretPattern[] = [
   // that is only `[redacted]` (this pattern's own output) is left as it is (legacy 420); anything
   // after it on the line is not.
   {
-    pattern:
-      /(?<![A-Za-z0-9-])((?:proxy-)?authorization|(?:set-)?cookie)([ \t]{0,8}:[ \t]{0,8})(?![ \t]*\[redacted\][ \t]*(?:[\r\n]|$))[^\r\n]+/gi,
+    pattern: new RegExp(
+      String.raw`(?:(?<![A-Za-z0-9-])|${AFTER_JSON_ESCAPE})((?:proxy-)?authorization|(?:set-)?cookie)([ \t]{0,8}:[ \t]{0,8})(?![ \t]*\[redacted\][ \t]*(?:[\r\n]|$))[^\r\n]+`,
+      'gi',
+    ),
     redact: (_match, [name, separator]) => `${name}${separator}${REDACTED}`,
   },
   COMPACT_JWT,
   {
-    pattern: /\b(Bearer|Basic)([ \t]{1,16})([A-Za-z0-9._~+/=-]{8,})/gi,
+    pattern: new RegExp(
+      String.raw`(?:\b|${AFTER_JSON_ESCAPE})(Bearer|Basic)([ \t]{1,16})([A-Za-z0-9._~+/=-]{8,})`,
+      'gi',
+    ),
     redact: (_match, [scheme, space, value]) =>
       value !== undefined &&
       (looksIssued(value) || (scheme?.toLowerCase() === 'basic' && decodesToUserPass(value)))
@@ -928,6 +930,19 @@ export function repairSplitQuotedMasks(text: string): Scrubbed<string> {
  * it.
  */
 export function platformKeyShapes(text: string): string[] {
+  return pastCodes(text, platformKeyShapesAsWritten);
+}
+
+/** What `find` finds in `text` without its terminal codes, then what it finds only with them
+ *  (`terminal-codes.ts`). */
+function pastCodes(text: string, find: (text: string) => string[]): string[] {
+  const codes = codesIn(text);
+  if (codes.length === 0) return find(text);
+  const found = find(withoutCodes(text, codes));
+  return [...found, ...find(text).filter((value) => !found.includes(value))];
+}
+
+function platformKeyShapesAsWritten(text: string): string[] {
   const found: string[] = [];
   for (const { start, end, replacement } of secretMatches(MINTED_PLATFORM_KEY, text)) {
     if (replacement !== undefined) found.push(text.slice(start, end));
@@ -942,6 +957,10 @@ export function platformKeyShapes(text: string): string[] {
  * `liveApiKeys`): hash each one and drop it, never store, log or show it.
  */
 export function platformApiKeys(text: string): string[] {
+  return pastCodes(text, platformApiKeysAsWritten);
+}
+
+function platformApiKeysAsWritten(text: string): string[] {
   const found: { readonly start: number; readonly key: string }[] = [];
   for (const valuePattern of [PREFIXED_PLATFORM_KEY, MINTED_PLATFORM_KEY]) {
     for (const { start, end, replacement } of secretMatches(valuePattern, text)) {
@@ -973,20 +992,28 @@ export const HIGH_CONFIDENCE_SECRET_PATTERNS: readonly ValuePattern[] = [
   PEM_PRIVATE_KEY,
   COMPACT_JWT,
   {
-    pattern: /\b(Bearer)([ \t]{1,16})([A-Za-z0-9._~+/=-]{20,})/gi,
+    pattern: new RegExp(
+      String.raw`(?:\b|${AFTER_JSON_ESCAPE})(Bearer)([ \t]{1,16})([A-Za-z0-9._~+/=-]{20,})`,
+      'gi',
+    ),
     redact: (_match, [scheme, space, value]) =>
       value !== undefined && /\d/.test(value) ? `${scheme}${space}${REDACTED}` : undefined,
   },
   {
-    pattern: /\b(Basic)([ \t]{1,16})([A-Za-z0-9._~+/=-]{8,})/gi,
+    pattern: new RegExp(
+      String.raw`(?:\b|${AFTER_JSON_ESCAPE})(Basic)([ \t]{1,16})([A-Za-z0-9._~+/=-]{8,})`,
+      'gi',
+    ),
     redact: (_match, [scheme, space, value]) =>
       value !== undefined && decodesToUserPass(value) ? `${scheme}${space}${REDACTED}` : undefined,
   },
   // `Authorization: token …` (GitHub's scheme). Only right after the header's name: `token` alone
   // is an ordinary word in text.
   {
-    pattern:
-      /(?<=(?<![A-Za-z0-9-])(?:proxy-)?authorization[ \t]{0,8}:[ \t]{0,8})(token)([ \t]{1,16})([A-Za-z0-9._~+/=-]{20,})/gi,
+    pattern: new RegExp(
+      String.raw`(?<=(?:(?<![A-Za-z0-9-])|${AFTER_JSON_ESCAPE})(?:proxy-)?authorization[ \t]{0,8}:[ \t]{0,8})(token)([ \t]{1,16})([A-Za-z0-9._~+/=-]{20,})`,
+      'gi',
+    ),
     redact: (_match, [scheme, space, value]) =>
       value !== undefined && /\d/.test(value) ? `${scheme}${space}${REDACTED}` : undefined,
   },
@@ -2075,14 +2102,25 @@ export function floorReadSpans(text: string, from = 0): { start: number; end: nu
 }
 
 /** `text` with the literals, then every value pattern, replaced — `SECRET_VALUE_PATTERNS` composed
- *  with the tail check unless `tailCheck` is false (`RedactSecretsOptions.tailCheck`). */
+ *  with the tail check unless `tailCheck` is false (`RedactSecretsOptions.tailCheck`). Text with
+ *  terminal codes in it is read without them as well (`terminal-codes.ts`). */
 function scrubPlain(
   text: string,
   literals: readonly string[],
   patterns: readonly SecretPattern[],
-  readFrom = 0,
   tailCheck = true,
 ): Scrubbed<string> {
+  const codes = codesIn(text);
+  if (codes.length > 0) {
+    const checked = patterns === SECRET_VALUE_PATTERNS && tailCheck;
+    const { value, redactedValues, tails, tailChars } = readPastCodes(
+      text,
+      codes,
+      (read) => placedPlain(read, literals, patterns, checked),
+      checked,
+    );
+    return withTailCounts({ value, redactedValues }, tails, tailChars);
+  }
   let out = text;
   let redactedValues = 0;
   if (literals.length > 0) {
@@ -2091,15 +2129,57 @@ function scrubPlain(
     out = literal.value;
   }
   const floor = FLOORS.get(patterns);
-  if (floor !== undefined && patterns === SECRET_VALUE_PATTERNS && readFrom === 0 && tailCheck) {
+  if (floor !== undefined && patterns === SECRET_VALUE_PATTERNS && tailCheck) {
     const composed = composeWithTailCheck(out, floor);
     return { ...composed, redactedValues: redactedValues + composed.redactedValues };
   }
   const read =
     floor === undefined
-      ? readWith(out, ownPasses(patterns, readFrom))
-      : withFloor(out, patterns, floor, readFrom);
+      ? readWith(out, ownPasses(patterns, 0))
+      : withFloor(out, patterns, floor, 0);
   return { value: read.value, redactedValues: redactedValues + read.redactedValues };
+}
+
+/** What `scrubPlain` makes of a text without codes, and where each stretch of it comes from. */
+function placedPlain(
+  text: string,
+  literals: readonly string[],
+  patterns: readonly SecretPattern[],
+  checkTails: boolean,
+): PlacedReading {
+  const literal = readWith(text, literals.map(literalPass));
+  const first = new SegmentsThrough();
+  first.add(segmentsOf(runsOf(text, literal), literal.value));
+  const floor = FLOORS.get(patterns);
+  let read: FloorReading;
+  if (floor === undefined) {
+    const own = readWith(literal.value, ownPasses(patterns, 0));
+    read = { ...own, segments: segmentsOf(runsOf(literal.value, own), own.value) };
+  } else {
+    read = floorReading(literal.value, patterns, floor, 0, true);
+  }
+  let segments = read.segments ?? [];
+  let redactedValues = literal.redactedValues + read.redactedValues;
+  if (!checkTails) {
+    return { segments: first.through(segments), redactedValues, tails: 0, tailChars: 0 };
+  }
+  const checked = tailMarks(literal.value);
+  const masker = new TailMasker();
+  masker.add(segments);
+  segments = [
+    ...masker.composePlaced(literal.value.length, checked.marks),
+    ...masker.finishPlaced(),
+  ];
+  redactedValues += masker.redactedValues;
+  const second = new SegmentsThrough();
+  second.add(segments);
+  const again = tailCheckedPlaced(textOf(segments));
+  return {
+    segments: first.through(second.through(again.segments)),
+    redactedValues: redactedValues + again.redactedValues,
+    tails: checked.tails + again.tails,
+    tailChars: checked.tailChars + again.tailChars,
+  };
 }
 
 /**
@@ -2154,7 +2234,7 @@ export function placedSecretValues(
 function scrubInto(text: string, state: WalkState): string {
   // Each part read counts its tails here; its values are summed by whoever reads it.
   const plain = (part: string): Scrubbed<string> => {
-    const scrubbed = scrubPlain(part, state.literals, state.patterns, 0, state.tailCheck);
+    const scrubbed = scrubPlain(part, state.literals, state.patterns, state.tailCheck);
     state.tails += scrubbed.redactedTails ?? 0;
     state.tailChars += scrubbed.redactedTailChars ?? 0;
     return scrubbed;
@@ -2798,6 +2878,20 @@ export function scrubSecretLiterals(text: string, literals: readonly string[]): 
   return { value: out, redactedValues };
 }
 
+/** `scrubSecretLiterals` for one of them, as a pass. */
+function literalPass(literal: string): Pass {
+  return (text) => {
+    const matches: SecretMatch[] = [];
+    if (literal.length < MIN_SECRET_LITERAL_CHARS || REDACTED.includes(literal)) return matches;
+    for (let at = text.indexOf(literal); at !== -1; at = text.indexOf(literal, at)) {
+      const end = at + literal.length;
+      matches.push({ start: at, end, replacement: REDACTED });
+      at = end;
+    }
+    return matches;
+  };
+}
+
 /** A JSON value with `scrubSecretLiterals` applied to every string in it (keys stay). */
 export function scrubSecretLiteralsIn(
   value: unknown,
@@ -2924,6 +3018,7 @@ function childPath(
 function shownKey(
   key: string,
   taken: ReadonlyMap<string, unknown>,
+  nextAlike: Map<string, number>,
   state: WalkState,
   path: string | undefined,
   options: RedactSecretsOptions,
@@ -2940,7 +3035,10 @@ function shownKey(
     scrubbed = `${scrubbedCut(key, length, (read) => scrubInto(read, state))}…`;
   }
   let shown = scrubbed;
-  for (let n = 2; taken.has(shown); n += 1) shown = `${scrubbed} (${n})`;
+  // Where the last key that came out the same stopped: every number before it is taken.
+  let n = nextAlike.get(scrubbed) ?? 2;
+  for (; taken.has(shown); n += 1) shown = `${scrubbed} (${n})`;
+  nextAlike.set(scrubbed, n);
   noted(state, childPath(path, shown, options), before);
   return shown;
 }
@@ -3012,6 +3110,7 @@ function redactInto(
   // The copy's fields, in the order read, become its own data properties only at the end
   // (`Object.fromEntries`): a `"__proto__"` key stays a field, never the copy's prototype.
   const out = new Map<string, unknown>();
+  const nextAlike = new Map<string, number>();
   const record = value as Record<string, unknown>;
   for (const key of Object.keys(record)) {
     if (spent(state)) {
@@ -3033,7 +3132,7 @@ function redactInto(
     else
       innerWithin =
         options.schemaLiterals === true && namesASecretField(key) ? 'property' : 'plain';
-    const written = shownKey(key, out, state, path, options);
+    const written = shownKey(key, out, nextAlike, state, path, options);
     out.set(
       written,
       redactInto(inner, options, state, innerWithin, childPath(path, written, options)),

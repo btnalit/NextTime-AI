@@ -1,6 +1,6 @@
-import type { WorkerDefinitionWire } from '@nexttime/shared';
 import { type ReactNode, useEffect, useState } from 'react';
 import { useCapability, useCapabilityList } from '../../hooks/useCapability.js';
+import { useWorkerSpecBase } from '../../hooks/useWorkerSpecBase.js';
 import type { AgentPolicy } from '../../lib/agent-profile.js';
 import { narrowByPolicyAllowList } from '../../lib/agent-profile.js';
 import { actionLabel } from '../../lib/capability-labels.js';
@@ -22,7 +22,6 @@ import {
 import { skillRefShown, workerSpecFieldLabel } from '../../lib/goals.js';
 import type { CapabilityNameRow, ModelRow, SkillRow } from '../../lib/governance.js';
 import { type Translate, useT } from '../../lib/i18n.js';
-import { type WorkerSpecBase, workerSpecBaseOf } from '../../lib/worker-spec-detail.js';
 import { useGatekeeperDirectory } from '../approvals/useDirectoryNames.js';
 import {
   CapabilityPickerField,
@@ -35,6 +34,7 @@ import { Field, describedBy } from '../kit/field.js';
 import { ModelHealthNote, ModelOption, withModelHealthNote } from '../kit/model-health.js';
 import { Select } from '../kit/select.js';
 import { Textarea } from '../kit/textarea.js';
+import { StepFactsLine } from './StepFactsLine.js';
 
 /** The Skill directory (`list_skills`) the plan editor reads once for every step: `complete` once
  *  every page is in — only then is a Skill that is not in it known not to be there. */
@@ -140,22 +140,10 @@ function SpecFields({
   t,
 }: StepSpecEditorProps & { readonly t: Translate }) {
   const ready = step.definitionId !== '' && step.version !== '';
-  const read = useCapability<WorkerDefinitionWire | null>(
+  const base = useWorkerSpecBase(
     http,
-    'get_worker_definition',
-    { definitionId: step.definitionId, version: Number(step.version) },
-    { enabled: ready },
+    ready ? { definitionId: step.definitionId, version: Number(step.version) } : null,
   );
-  const definition = read.state.status === 'ready' ? read.state.data : undefined;
-  const base: WorkerSpecBase | null | undefined = !ready
-    ? null
-    : definition === undefined
-      ? read.state.status === 'error'
-        ? null
-        : undefined
-      : definition
-        ? workerSpecBaseOf(definition.definition)
-        : null;
   const gatekeepers = useGatekeeperDirectory(http);
   const capabilityNames = useCapabilityList<CapabilityNameRow>(http, 'list_capability_names');
   const models = useCapabilityList<ModelRow>(http, 'list_models');
@@ -188,8 +176,8 @@ function SpecFields({
     if (field === 'capabilities') {
       if (items === undefined) {
         return t(
-          '定义：没有列出能力（Worker 默认只有观察和提议类能力）',
-          'Definition: no capabilities listed (by default a Worker holds observe and propose ones only)',
+          '定义：没有列出能力（Worker 默认能读取、提议和写事实，不能执行动作）',
+          'Definition: no capabilities listed (by default a Worker reads, proposes and writes facts, and takes no action)',
         );
       }
       const shown = items.slice(0, 6).map((name) => actionLabel(name, t));
@@ -270,10 +258,10 @@ function SpecFields({
           ? t('一个都没选：这一步不作用于任何门。', 'None ticked: the step acts on no gate.')
           : field === 'capabilities'
             ? t(
-                '一个都没选：这一步只有每个 Worker 都有的几项基础能力（报告结果、读自己的 Task 等）。',
-                'None ticked: the step holds only what every Worker has (reporting its result, reading its Task and the like).',
+                '一个都没选：这一步只有每个 Worker 都有的几项基础能力（报告结果、读自己的任务等）。',
+                'None ticked: the step holds only what every Worker has (reporting its result, reading its task and the like).',
               )
-            : t('一个都没选：这一步不能观察任何门。', 'None ticked: the step may observe no gate.');
+            : t('一个都没选：这一步不能读取任何门。', 'None ticked: the step may read no gate.');
     return (
       <span className="text-3 text-small" data-testid="goal-plan-spec-none" data-field={field}>
         {text}
@@ -431,6 +419,7 @@ function SpecFields({
           'capabilities',
           capabilityNames.state.status === 'ready' && capabilityNames.state.data.items.length > 0,
         )}
+        {ready ? <StepFactsLine own={spec.capabilities} base={base} t={t} /> : null}
         {listError('capabilities')}
       </div>
 
@@ -496,14 +485,14 @@ function SpecFields({
         <span className="field-label">{workerSpecFieldLabel('observeScope', t)}</span>
         <span className="text-3 text-small">
           {t(
-            '这一步的 Task 能观察哪些门：不限时就是请求人的智能体能观察的门；限定后只读勾选的门。',
-            'The gates this step’s Task may observe: with no limit, the ones the requester’s agent may; limited, only the ones ticked.',
+            '这一步的任务能读取哪些门：不限时就是请求人的智能体能读取的门；限定后只能读取勾选的门。',
+            'The gates this step’s task may read: with no limit, the ones the requester’s agent may; limited, only the ones ticked.',
           )}
         </span>
         {inherit('observeScope', t('不限', 'No limit'))}
         {spec.observeScope !== null ? (
           <CheckboxListField
-            legend={t('只观察这些门', 'Observe only these gates')}
+            legend={t('只读取这些门', 'Read only these gates')}
             options={gateOptions(spec.observeScope)}
             selected={spec.observeScope}
             onToggle={(gateId) =>

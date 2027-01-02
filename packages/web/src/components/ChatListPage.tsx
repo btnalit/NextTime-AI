@@ -31,8 +31,8 @@ export function ChatListPage({ client, onSelectChat, adminAgent }: ChatListPageP
           <EmptyState
             title={t('选一个对话，或开始新对话', 'Pick a chat, or start a new one')}
             body={t(
-              '入口 agent 可以观察系统、提出动作并代表你派发 Worker。',
-              'The entry agent can observe systems, propose actions and spawn Workers on your behalf.',
+              '智能体可以查看系统、提出动作并代表你派发 Worker。',
+              'The agent can look at systems, propose actions and spawn Workers on your behalf.',
             )}
             testId="chat-conversation-empty"
           />

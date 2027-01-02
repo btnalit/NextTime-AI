@@ -18,10 +18,13 @@ import { describe, expect, it } from 'vitest';
  */
 
 const SRC = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+/** The rules themselves (`@nexttime/shared/redaction`), listed below as `shared/redaction/…`. */
+const RULES = path.resolve(SRC, '..', '..', 'shared', 'src', 'redaction');
 
 /** Define the option, or pass the caller's on as it came. */
 const FORWARDERS = [
-  'substrate/redaction/secret-values.ts', // `RedactSecretsOptions.tailCheck`, `scrubSecretValues`
+  'shared/redaction/secret-values.ts', // `RedactSecretsOptions.tailCheck`, `scrubSecretValues`
+  'shared/redaction/terminal-codes.ts', // `readPastCodes`, for `scrubSecretValues`
   'governance/redaction/credential-review.ts', // `SuspectedSecretsOptions`, `redactedForAudit`
   'governance/approval/execution.ts', // `resultAuditFields`, `reasonAuditFields`
   'substrate/graph/scrub-properties.ts', // `scrubGraphProperties`
@@ -46,10 +49,12 @@ const NAMES_IT = /\btailCheck\b/;
 const TURNS_IT_OFF = /\btailCheck\s*:\s*false\b|\btailCheck\s*=\s*false\b/;
 
 describe('the tail check is turned off only by the scrub report', () => {
-  const files = productionFiles(SRC).map((file) => ({
-    rel: path.relative(SRC, file).split(path.sep).join('/'),
-    text: readFileSync(file, 'utf8'),
-  }));
+  const read = (dir: string, prefix: string) =>
+    productionFiles(dir).map((file) => ({
+      rel: prefix + path.relative(dir, file).split(path.sep).join('/'),
+      text: readFileSync(file, 'utf8'),
+    }));
+  const files = [...read(SRC, ''), ...read(RULES, 'shared/redaction/')];
 
   it('is named only where it is defined, passed on, or read both ways', () => {
     const naming = files.filter((file) => NAMES_IT.test(file.text)).map((file) => file.rel);

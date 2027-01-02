@@ -537,8 +537,8 @@ export function DraftEvaluationDetail({
               }
               title={t('取消这次评测？', 'Cancel this evaluation?')}
               description={t(
-                '排队的试跑作废，正在跑的评测任务被终止，后面的阶段不再开始，也不会给出结论。已经跑完的结果和花费保留。',
-                'Queued trials are dropped, running evaluation tasks are terminated, no later stage starts, and there is no verdict. What already ran, and its cost, stay.',
+                '排队的试跑作废，正在跑的评测任务被停止，后面的阶段不再开始，也不会给出结论。已经跑完的结果和花费保留。',
+                'Queued trials are dropped, running evaluation tasks are stopped, no later stage starts, and there is no verdict. What already ran, and its cost, stay.',
               )}
               target={comparisonText(row, t)}
               danger

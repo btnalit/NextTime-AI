@@ -18,7 +18,13 @@ import { loadGateKernelToken } from './gate-auth.js';
 import { GatekeeperBase } from './gatekeeper-base.js';
 import { startGateHost } from './host.js';
 import { JsonFileIdempotencyStore } from './idempotency-store.js';
-import { CliTransport, HttpTransport, McpTransport, SshTransport } from './kinds/index.js';
+import {
+  CliTransport,
+  HttpTransport,
+  McpTransport,
+  SshPolicyTableSchema,
+  SshTransport,
+} from './kinds/index.js';
 import type { SshPolicyRule, SshTarget, Transport } from './kinds/index.js';
 import { parseManifestJson } from './manifest.js';
 import { createGatekeeperServer } from './server.js';
@@ -45,6 +51,8 @@ export {
 export type { AnnounceBody, Announcer, AnnouncerOptions } from './announce.js';
 export { ChangeScopeUnavailableError, createChangeScopeReader } from './change-scope.js';
 export type { ChangeScopeReader, ChangeScopeReaderOptions } from './change-scope.js';
+export { LogScopeUnavailableError, createLogScopeReader } from './log-scope.js';
+export type { LogScopeReader, LogScopeReaderOptions } from './log-scope.js';
 export {
   assertTlsNotDisabled,
   buildTlsFetch,
@@ -290,11 +298,25 @@ export function parseSshPort(raw: string | undefined): number | undefined {
 export async function loadSshPolicyTable(raw: string | undefined): Promise<SshPolicyRule[]> {
   if (!raw) return [];
   const trimmed = raw.trim();
-  if (trimmed.startsWith('[')) {
-    return JSON.parse(trimmed) as SshPolicyRule[];
+  let table: unknown;
+  try {
+    table = JSON.parse(trimmed.startsWith('[') ? trimmed : await readFile(raw, 'utf8'));
+  } catch (err) {
+    // Which variable, and only that: Node's own message may repeat what the file holds.
+    const problem =
+      err instanceof SyntaxError
+        ? 'not valid JSON'
+        : `the file could not be read (${(err as NodeJS.ErrnoException).code ?? 'unknown'})`;
+    throw new Error(`GATE_SSH_POLICY_FILE: ${problem}`);
   }
-  const contents = await readFile(raw, 'utf8');
-  return JSON.parse(contents) as SshPolicyRule[];
+  const parsed = SshPolicyTableSchema.safeParse(table);
+  if (parsed.success) return parsed.data;
+  const problems = parsed.error.issues.map((issue) => {
+    const [index, ...field] = issue.path;
+    const where = index === undefined ? 'the table' : `rule ${Number(index) + 1}`;
+    return `${where}${field.length > 0 ? ` ${field.join('.')}` : ''}: ${issue.message}`;
+  });
+  throw new Error(`GATE_SSH_POLICY_FILE: ${problems.join('; ')}`);
 }
 
 async function buildTransport(kind: string, env: NodeJS.ProcessEnv): Promise<Transport> {
@@ -371,7 +393,17 @@ export async function startGatekeeperServer(
   await app.listen({ port, host });
 
   // P-B1: self-registration with the kernel (announce.ts) — a no-op unless GATE_ID etc. are set.
-  const announcer = createAnnouncer({ env, manifest });
+  const unusableOperations = gate.unusableOperations();
+  if (unusableOperations.length > 0) {
+    console.error(
+      JSON.stringify({
+        level: 'warn',
+        msg: 'gate: these Operations are refused whatever their params are — no rule of GATE_SSH_POLICY_FILE lets them run (docs/runbooks/add-gatekeeper.md §4b)',
+        unusableOperations,
+      }),
+    );
+  }
+  const announcer = createAnnouncer({ env, manifest, unusableOperations });
   announcer.start();
 
   return {

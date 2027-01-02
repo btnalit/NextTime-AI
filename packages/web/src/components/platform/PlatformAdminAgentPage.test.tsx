@@ -468,7 +468,7 @@ describe('PlatformAdminAgentPage (平台 · 管理员智能体, S11 AA4c-3)', ()
     const confirm = await screen.findByTestId('admin-agent-stop-confirm');
     expect(text(within(confirm).getByTestId('confirm-target'))).toContain('试验场');
     const impact = within(confirm).getByTestId('confirm-impact');
-    expect(text(impact)).toContain('它的会话和 Handle 立刻吊销');
+    expect(text(impact)).toContain('它的会话和会话凭证立刻吊销');
     expect(text(impact)).toContain('对话都还在');
     expect(text(impact)).toContain('已经提出的管理员提案不受影响');
     fireEvent.click(within(confirm).getByTestId('confirm-button'));

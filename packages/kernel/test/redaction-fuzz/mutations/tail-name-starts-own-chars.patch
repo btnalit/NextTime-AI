@@ -1,12 +1,12 @@
-diff --git a/packages/kernel/src/substrate/redaction/tail-check.ts b/packages/kernel/src/substrate/redaction/tail-check.ts
---- a/packages/kernel/src/substrate/redaction/tail-check.ts
-+++ b/packages/kernel/src/substrate/redaction/tail-check.ts
-@@ -68,7 +68,7 @@ const QUOTE_MAX = 8;
+diff --git a/packages/shared/src/redaction/tail-check.ts b/packages/shared/src/redaction/tail-check.ts
+--- a/packages/shared/src/redaction/tail-check.ts
++++ b/packages/shared/src/redaction/tail-check.ts
+@@ -79,7 +79,7 @@
   *  one run before what follows it is tried. Each form starts with a `-`, a letter, a backslash or a
   *  quote: the lookahead in front passes over every other position before a lookbehind is tried. */
  const NAME = new RegExp(
--  String.raw`(?=[-A-Za-z\\"'])(?:(?<![A-Za-z0-9-])(--)([A-Za-z][A-Za-z0-9-]{0,63})(${FLAG_SEPARATOR})|(?:(?<![A-Za-z0-9_.-])|(?<![A-Za-z0-9_])(?=[A-Z][A-Z0-9_]{0,${NAME_MAX - 1}}=))((?:\\{0,${QUOTE_MAX - 1}}["'])?)([A-Za-z][A-Za-z0-9_.-]{0,${NAME_MAX - 1}})((?:\\{0,${QUOTE_MAX - 1}}["'])?)${BLANKS}(${ASSIGN})${BLANKS}|(?<![A-Za-z0-9_.-])(\\{0,${QUOTE_MAX - 1}})"([^"'\s:=]{1,${NAME_MAX}}?)\8"${BLANKS}(${ASSIGN})${BLANKS})`,
-+  String.raw`(?<![A-Za-z0-9_.-])(?:(--)([A-Za-z][A-Za-z0-9-]{0,63})(${FLAG_SEPARATOR})|((?:\\{0,${QUOTE_MAX - 1}}["'])?)([A-Za-z][A-Za-z0-9_.-]{0,${NAME_MAX - 1}})((?:\\{0,${QUOTE_MAX - 1}}["'])?)${BLANKS}(${ASSIGN})${BLANKS}|(\\{0,${QUOTE_MAX - 1}})"([^"'\s:=]{1,${NAME_MAX}}?)\8"${BLANKS}(${ASSIGN})${BLANKS})`,
+-  String.raw`(?=[-A-Za-z\\"'])(?:(?:(?<![A-Za-z0-9-])|${AFTER_JSON_ESCAPE})(--)([A-Za-z][A-Za-z0-9-]{0,63})(${FLAG_SEPARATOR})|(?:(?<![A-Za-z0-9_.-])|(?<![A-Za-z0-9_])(?=[A-Z][A-Z0-9_]{0,${NAME_MAX - 1}}=))((?:\\{0,${QUOTE_MAX - 1}}["'])?)([A-Za-z][A-Za-z0-9_.-]{0,${NAME_MAX - 1}})((?:\\{0,${QUOTE_MAX - 1}}["'])?)${BLANKS}(${ASSIGN})${BLANKS}|(?<![A-Za-z0-9_.-])(\\{0,${QUOTE_MAX - 1}})"([^"'\s:=]{1,${NAME_MAX}}?)\8"${BLANKS}(${ASSIGN})${BLANKS})`,
++  String.raw`(?=[-A-Za-z\\"'])(?:(?:(?<![A-Za-z0-9_.-])|${AFTER_JSON_ESCAPE})(--)([A-Za-z][A-Za-z0-9-]{0,63})(${FLAG_SEPARATOR})|(?<![A-Za-z0-9_.-])((?:\\{0,${QUOTE_MAX - 1}}["'])?)([A-Za-z][A-Za-z0-9_.-]{0,${NAME_MAX - 1}})((?:\\{0,${QUOTE_MAX - 1}}["'])?)${BLANKS}(${ASSIGN})${BLANKS}|(?<![A-Za-z0-9_.-])(\\{0,${QUOTE_MAX - 1}})"([^"'\s:=]{1,${NAME_MAX}}?)\8"${BLANKS}(${ASSIGN})${BLANKS})`,
    'g',
  );
  

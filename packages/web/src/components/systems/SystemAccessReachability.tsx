@@ -1,5 +1,6 @@
 import type { ExecutionReadinessGateWire, ExecutionReadinessWire } from '@nexttime/shared';
 import type { CapabilityCaller } from '../../lib/clients.js';
+import type { GateRefusal } from '../../lib/governance.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { hrefs } from '../../lib/router.js';
 import { InfoLabel } from '../kit/info-tip.js';
@@ -39,8 +40,14 @@ export function gateStatusLabel(
     case 'via_worker':
       return t('需委派', 'Via a Worker');
     case 'unreachable':
-      return t('用不了', 'Unusable');
+      return t('用不了', 'Not usable');
   }
+}
+
+/** Legacy 874: one word for a gate the platform suspended, in the list and in its detail. It is so
+ *  for everyone, so it names no reader. */
+export function gateSuspendedLabel(t: Translate): string {
+  return t('平台已暂停', 'Suspended');
 }
 
 /** Bugfix (PR #324 review, "remove the reason link that points to the page you are already
@@ -65,8 +72,8 @@ function reasonHere(
 ): string {
   if (reason === 'suspended_by_platform') {
     return t(
-      '平台暂停了它，对它的每次调用都被拒绝。工作区里解除不了，要请平台管理员恢复。',
-      'The platform suspended it, so every call to it is refused. Nothing in this workspace lifts it; ask a platform administrator to resume it.',
+      '平台暂停了它，对它的每次调用都被拒绝。工作区里解除不了，需要平台管理员恢复。',
+      'The platform suspended it, so every call to it is refused. Nothing in this workspace lifts it; a platform administrator can resume it.',
     );
   }
   return gateReasonText(reason, t, about, refusalKind(mismatch));
@@ -86,36 +93,84 @@ export function downNow(
   return { health, status };
 }
 
+/** Legacy 1185: an access that reads usable on a gate whose own configuration refuses some of its
+ *  Operations — never 「可直接调用」 alone. The detail above the tabs names them. */
+function ExceptRefused({ refusal }: { readonly refusal: GateRefusal | undefined }) {
+  const t = useT();
+  return refusal !== undefined ? (
+    <span className="text-3 text-small">
+      {t('门自己不放行的动作除外', 'except the actions the gate itself refuses')}
+    </span>
+  ) : null;
+}
+
+/** Legacy 1185: the refusal when it leaves nothing of an access that reads usable — all of the
+ *  gate's Operations, or the reads that make it `direct`. Its writes may still go through then, so
+ *  the chip says which part is unusable. */
+export function refusedNow(
+  status: ExecutionReadinessGateWire['status'],
+  refusal: GateRefusal | undefined,
+): 'all' | 'reads' | undefined {
+  if (status === 'unreachable') return undefined;
+  if (refusal === 'all') return 'all';
+  return refusal === 'reads' && status === 'direct' ? 'reads' : undefined;
+}
+
+function refusedLabel(refused: 'all' | 'reads', t: Translate): string {
+  return refused === 'all' ? t('用不了', 'Not usable') : t('只读用不了', 'Reads not usable');
+}
+
+function refusedText(refused: 'all' | 'reads', t: Translate): string {
+  return refused === 'all'
+    ? t(
+        '门自己的配置不放行它的任何动作，每次调用都会被拒绝；授权解决不了。',
+        'The gate’s own configuration refuses every one of its actions; no grant changes that.',
+      )
+    : t(
+        '门自己的配置不放行它的任何只读动作，每次调用都会被拒绝。',
+        'The gate’s own configuration refuses every one of its reads.',
+      );
+}
+
 /** The reader's own: the chip, then why not and who can fix it — written out, with a link where it
  *  leads somewhere else (`isSelfPageHref`) and the reader can make the fix (audit P1-5). Their
  *  status is on `gate` itself (`execution_readiness`'s own read), no extra lookup. */
 export function MyReachability({
   gate,
   health,
+  refusal,
   reader,
 }: {
   readonly gate: ExecutionReadinessGateWire;
   readonly health: string | undefined;
+  /** Legacy 1185: what the gate's own configuration refuses of it. */
+  readonly refusal: GateRefusal | undefined;
   readonly reader: ReadinessReader;
 }) {
   const t = useT();
   const href = gate.reason !== undefined ? gateReasonHref(gate.reason, reader) : undefined;
   // Legacy 872: a gate that is down now reads 「用不了」 here too, as on the readiness strip.
   const down = downNow(gate.status, health);
-  const shown = down ? 'unreachable' : gate.status;
+  const refused = refusedNow(gate.status, refusal);
+  const shown = down || refused ? 'unreachable' : gate.status;
+  const label = refused ? refusedLabel(refused, t) : gateStatusLabel(shown, t);
   return (
     <div className="row-wrap" data-testid="system-access-my-reachability">
       <span
         className={`chip chip-s ${GATE_STATUS_TONE[shown]}`}
         data-testid="gatekeeper-reachability"
         data-status={gate.status}
-        data-health={down?.health}
+        data-health={down?.health ?? (refused ? health : undefined)}
       >
         {/* Legacy 245 e: whose it is, so it never reads as a member's or the system's own. */}
-        {t(`你：${gateStatusLabel(shown, t)}`, `You: ${gateStatusLabel(shown, t)}`)}
+        {gate.reason === 'suspended_by_platform'
+          ? gateSuspendedLabel(t)
+          : t(`你：${label}`, `You: ${label}`)}
       </span>
       {down ? (
         <span className="text-3 text-small">{gateDownText(down.health, down.status, t)}</span>
+      ) : refused ? (
+        <span className="text-3 text-small">{refusedText(refused, t)}</span>
       ) : gate.status === 'unreachable' ? (
         <>
           <span className="text-3 text-small">
@@ -129,7 +184,9 @@ export function MyReachability({
             />
           ) : null}
         </>
-      ) : null}
+      ) : (
+        <ExceptRefused refusal={refusal} />
+      )}
     </div>
   );
 }
@@ -143,6 +200,7 @@ export function MemberReachability({
   pending,
   gateId,
   health,
+  refusal,
   isSelf,
 }: {
   readonly http: CapabilityCaller;
@@ -152,6 +210,8 @@ export function MemberReachability({
   /** Legacy 872: the gate's own health — a gate that is down fails every member's calls, whatever
    *  their access reads. */
   readonly health: string | undefined;
+  /** Legacy 1185: what the gate's own configuration refuses of it, for every member alike. */
+  readonly refusal: GateRefusal | undefined;
   readonly isSelf: boolean;
 }) {
   const t = useT();
@@ -161,6 +221,7 @@ export function MemberReachability({
   // setting only they change gets no link to the reader's own page.
   const about: ReasonSubject = isSelf ? 'me' : 'them';
   const down = gateStatus !== undefined ? downNow(gateStatus.status, health) : undefined;
+  const refused = gateStatus !== undefined ? refusedNow(gateStatus.status, refusal) : undefined;
   return (
     <span className="access-reach" data-testid="system-access-reachability">
       {readiness === undefined ? (
@@ -180,21 +241,38 @@ export function MemberReachability({
             {gateDownText(down.health, down.status, t, about)}
           </span>
         </>
+      ) : refused ? (
+        <>
+          <span className="chip chip-warn chip-s" data-health={health}>
+            {refusedLabel(refused, t)}
+          </span>
+          <span className="text-3 text-small">{refusedText(refused, t)}</span>
+        </>
       ) : gateStatus.status === 'direct' ? (
-        <span className="chip chip-ok chip-s">{t('可直接调用', 'Callable directly')}</span>
+        <>
+          <span className="chip chip-ok chip-s">{t('可直接调用', 'Callable directly')}</span>
+          <ExceptRefused refusal={refusal} />
+        </>
       ) : gateStatus.status === 'via_worker' ? (
-        <InfoLabel
-          className="chip chip-info chip-s"
-          tip={t(
-            '写操作由 Worker 去做，入口智能体不能直接调用。',
-            'Writes go through a Worker; the entry agent cannot call it directly.',
-          )}
-        >
-          {t('需委派', 'Via a Worker')}
-        </InfoLabel>
+        <>
+          <InfoLabel
+            className="chip chip-info chip-s"
+            tip={t(
+              '执行类动作由 Worker 去做，智能体不能直接调用。',
+              'Writes go through a Worker; the agent cannot call it directly.',
+            )}
+          >
+            {t('需委派', 'Via a Worker')}
+          </InfoLabel>
+          <ExceptRefused refusal={refusal} />
+        </>
       ) : (
         <>
-          <span className="chip chip-warn chip-s">{t('用不了', 'Not usable')}</span>
+          <span className="chip chip-warn chip-s">
+            {gateStatus.reason === 'suspended_by_platform'
+              ? gateSuspendedLabel(t)
+              : t('用不了', 'Not usable')}
+          </span>
           <span className="text-3 text-small">
             {reasonHere(gateStatus.reason, t, about, gateStatus.definitionMismatch)}
           </span>

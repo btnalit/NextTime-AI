@@ -1130,6 +1130,117 @@ describe('SshTransport', () => {
 
 // Legacy 287: ssh exits 255 both when the session never started (nothing ran) and when it dropped
 // mid-command (it may have run). Only ssh's own last word, in its own log (`-E`), tells them apart.
+describe('legacy 1185: Operations the policy refuses whatever their params are', () => {
+  const op = (name: string, over: Partial<Operation> & { template?: string } = {}): Operation => {
+    const { template = 'uptime', ...rest } = over;
+    return {
+      name,
+      binding: { kind: 'ssh', command_template: template },
+      params_schema: {},
+      mode: 'observe',
+      blast_radius: 'low',
+      reversibility: false,
+      auto_approvable: true,
+      await_decision: false,
+      reads: [],
+      writes: [],
+      ...rest,
+    };
+  };
+  const observeLow = (pattern: string): SshPolicyRule => ({
+    pattern,
+    mode: 'observe',
+    blastRadius: 'low',
+    autoApprovable: true,
+  });
+  const transport = (policyTable: readonly SshPolicyRule[]) =>
+    new SshTransport({
+      target: { host: 'h', user: 'u' },
+      policyTable,
+      execImpl: async () => ({ stdout: 'ran', stderr: '' }),
+    });
+  const ctx = { onBehalfOf: undefined, credential: {} };
+
+  it('names every read when there is no policy, and none once a rule matches', () => {
+    const reads = [op('up'), op('route', { template: 'ip route show {table}' })];
+    expect(transport([]).unusableOperations(reads)).toEqual(['up', 'route']);
+    expect(transport([observeLow('^(uptime|ip route)')]).unusableOperations(reads)).toEqual([]);
+  });
+
+  it('names a fixed command no rule lets run, though the table has other read rules', () => {
+    const table = [observeLow('^df$'), { ...observeLow('^free$'), blastRadius: 'high' as const }];
+    const ops = [
+      op('up'),
+      op('disk', { template: 'df' }),
+      op('memory', { template: 'free' }),
+      op('both', { template: 'df; uptime' }),
+    ];
+    expect(transport(table).unusableOperations(ops)).toEqual(['up', 'memory', 'both']);
+  });
+
+  it('claims nothing about a command that depends on its params while some rule could allow it', () => {
+    const table = [observeLow('^df$')];
+    const byPattern = op('any', { binding: { kind: 'ssh', command_pattern: 'uptime.*' } });
+    expect(
+      transport(table).unusableOperations([op('p', { template: 'x {a}' }), byPattern]),
+    ).toEqual([]);
+  });
+
+  it('names a command that depends on its params exactly while no rule within its declared blast radius could let it run', () => {
+    const rule = (mode: 'observe' | 'execute', blastRadius: 'low' | 'medium' | 'high') => ({
+      ...observeLow('^x a$'),
+      mode,
+      blastRadius,
+    });
+    const named = (over: Partial<Operation>, ...table: SshPolicyRule[]) =>
+      transport(table).unusableOperations([op('p', { template: 'x {a}', ...over })]).length > 0;
+    // A read needs a read rule, and one within what it declares.
+    expect(named({}, rule('execute', 'low'))).toBe(true);
+    expect(named({}, rule('observe', 'medium'))).toBe(true);
+    expect(named({ blast_radius: 'medium' }, rule('observe', 'medium'))).toBe(false);
+    // A low change needs any rule within low; a medium one needs none.
+    const change = { mode: 'execute' as const };
+    expect(named({ ...change, blast_radius: 'low' }, rule('execute', 'medium'))).toBe(true);
+    expect(named({ ...change, blast_radius: 'low' }, rule('execute', 'low'))).toBe(false);
+    expect(named({ ...change, blast_radius: 'medium' })).toBe(false);
+  });
+
+  it('holds a change only to its declared blast radius: unmatched is medium', () => {
+    const change = { mode: 'execute' as const, template: 'systemctl restart app' };
+    const ops = [
+      op('medium', { ...change, blast_radius: 'medium' }),
+      op('low', { ...change, blast_radius: 'low' }),
+      op('low-param', { ...change, template: 'restart {a}', blast_radius: 'low' }),
+    ];
+    expect(transport([]).unusableOperations(ops)).toEqual(['low', 'low-param']);
+  });
+
+  it('says exactly what a call to a fixed command meets', async () => {
+    const table = [observeLow('^df$'), { ...observeLow('^reboot'), mode: 'execute' as const }];
+    const t = transport(table);
+    const ops = ['uptime', 'df', 'reboot', 'df && reboot', '-la'].flatMap((template) =>
+      (['observe', 'execute'] as const).flatMap((mode) =>
+        (['low', 'medium', 'high'] as const).map((blast_radius) =>
+          op(`${mode}-${blast_radius}-${template}`, { template, mode, blast_radius }),
+        ),
+      ),
+    );
+    const named = new Set(t.unusableOperations(ops));
+    for (const operation of ops) {
+      const outcome = await t.invoke(operation, {}, ctx).then(
+        () => 'ran',
+        (err: unknown) => (err instanceof SshCommandRejectedError ? 'refused' : 'failed'),
+      );
+      expect([operation.name, outcome]).toEqual([
+        operation.name,
+        named.has(operation.name) ? 'refused' : 'ran',
+      ]);
+    }
+    expect(named.size).toBeGreaterThan(0);
+    expect(named.size).toBeLessThan(ops.length);
+  });
+});
+
 describe('sshFailureOutcomeUnknown', () => {
   const exit255 = (sshClientLog: string | undefined, stderr = '') =>
     Object.assign(new Error('Command failed: ssh'), {

@@ -32,7 +32,7 @@ import { Confirm } from '../kit/confirm.js';
 import { EmptyState } from '../kit/empty-state.js';
 import { ErrorBanner } from '../kit/error-banner.js';
 import { KeyValue } from '../kit/key-value.js';
-import { List, ListRow } from '../kit/list-row.js';
+import { List } from '../kit/list-row.js';
 import { MasterDetail } from '../kit/master-detail.js';
 import { Notice } from '../kit/notice.js';
 import { RedactedNote } from '../kit/redacted-note.js';
@@ -41,6 +41,7 @@ import { SkeletonRows } from '../kit/skeleton.js';
 import { StatusChip } from '../kit/status-chip.js';
 import { StillNeeded } from '../kit/still-needed.js';
 import { announceReadinessChange } from '../readiness/useExecutionReadiness.js';
+import { CATALOG_LIST, CatalogFold, CatalogRow } from './CatalogLayout.js';
 import { ChangeVerificationSection } from './ChangeVerification.js';
 
 export interface ChangesTabProps {
@@ -48,6 +49,9 @@ export interface ChangesTabProps {
   /** The selected install record's id (`#/govern/catalog/changes/<id>`). */
   readonly itemId: string | undefined;
   readonly onSelectItem: (itemId: string | null, options?: NavigateOptions) => void;
+  /** A roll-back changed what is installed: 能力包 reads its packs again (its other tabs list and
+   *  count them). */
+  readonly onPacksChanged?: () => void;
 }
 
 /** 「能力包 ops-assets v2」 — what an install record installed: a pack (S11 P1-C: a module is a
@@ -148,7 +152,7 @@ function contentWideningText(
           'adds this Skill: a Worker that mounts it reads all of it',
         )
       : t(
-          '新增这个 Worker：能委派任务的助手都可以调用它',
+          '新增这个 Worker：能委派任务的智能体都可以调用它',
           'adds this Worker: any agent that delegates may invoke it',
         );
   }
@@ -167,7 +171,7 @@ function contentWideningText(
 
 const CONTENT_WIDENING_PATH = /^(skill|worker)(?:\.(.+))?$/;
 
-/** 「Operation 改为可自动批准」 — an Operation's widening reason (path `operation` or one of its
+/** 「动作改为可自动批准」 — an Operation's widening reason (path `operation` or one of its
  *  fields, S11 P1-E): the looser way of each governance field in words, other fields by label. */
 function operationWideningText(
   field: string | undefined,
@@ -176,35 +180,35 @@ function operationWideningText(
 ): string {
   if (field === undefined) {
     return t(
-      '新增这个 Operation：助手可以请求调用它',
-      'adds this Operation: agents may request calls of it',
+      '新增这个动作：智能体可以请求调用它',
+      'adds this action: agents may request calls of it',
     );
   }
   if (reason === 'loosened') {
     switch (field) {
       case 'auto_approvable':
-        return t('Operation 改为可自动批准', 'Operation becomes auto-approvable');
+        return t('动作改为可自动批准', 'Action becomes auto-approvable');
       case 'await_decision':
-        return t('Operation 不再等审批结果', 'Operation no longer waits for the decision');
+        return t('动作不再等审批结果', 'Action no longer waits for the decision');
       case 'blast_radius':
-        return t('Operation 影响级调低', 'Operation blast radius lowered');
+        return t('动作影响级别调低', 'Action impact lowered');
       case 'reads':
-        return t('Operation 读取的资源增加', 'Operation reads more');
+        return t('动作读取的资源增加', 'Action reads more');
       case 'writes':
-        return t('Operation 写入的资源增加', 'Operation writes more');
+        return t('动作写入的资源增加', 'Action writes more');
       case 'target':
         return t(
-          'Operation 改为按目标排队：别的目标上的请求不再等它',
-          'Operation queues per target: requests on other targets no longer wait for it',
+          '动作改为按目标排队：别的目标上的请求不再等它',
+          'Action queues per target: requests on other targets no longer wait for it',
         );
     }
   }
   const label = operationFieldLabel(field, t);
   return reason === 'unrecognized'
-    ? t(`Operation 字段 ${field}：无法识别`, `Operation field ${field}: not recognized`)
+    ? t(`动作字段 ${field}：无法识别`, `Action field ${field}: not recognized`)
     : reason === 'loosened'
-      ? t(`Operation ${zhJoin(label, '放宽')}`, `Operation ${label} loosened`)
-      : t(`Operation ${zhJoin(label, '有改动')}`, `Operation ${label} changed`);
+      ? t(`动作${zhJoin(label, '放宽')}`, `Action ${label} loosened`)
+      : t(`动作${zhJoin(label, '有改动')}`, `Action ${label} changed`);
 }
 
 const OPERATION_WIDENING_PATH = /^operation(?:\.(.+))?$/;
@@ -236,7 +240,7 @@ export function wideningText(widening: ChangeWideningReasonWire, t: Translate): 
 }
 
 /** What a change item changes, by kind: 「本体 ops-assets」, 「Skill docker-triage」, 「Worker
- *  ops-runner」 (S11 P1-D), 「Operation container.restart（门 docker）」 (P1-E). */
+ *  ops-runner」 (S11 P1-D), 「动作 container.restart（门 docker）」 (P1-E). */
 export type ChangeSubject =
   | { readonly kind: 'ontology_version'; readonly target: { readonly family: string } }
   | {
@@ -258,8 +262,8 @@ export function changeSubjectText(item: ChangeSubject, t: Translate): string {
       return `Worker ${item.target.name}`;
     case 'operation_version':
       return t(
-        `Operation ${item.target.name}（门 ${item.target.gatekeeperName}）`,
-        `Operation ${item.target.name} (gate ${item.target.gatekeeperName})`,
+        `动作 ${item.target.name}（门 ${item.target.gatekeeperName}）`,
+        `Action ${item.target.name} (gate ${item.target.gatekeeperName})`,
       );
   }
 }
@@ -274,7 +278,7 @@ function familyNoun(kind: ChangeItemWire['kind'], t: Translate): string {
     case 'worker_definition_version':
       return 'Worker';
     case 'operation_version':
-      return 'Operation';
+      return t('动作', 'Action');
   }
 }
 
@@ -366,7 +370,7 @@ export function typeNamesText(names: OntologyTypeNamesWire, t: Translate): strin
 }
 
 /**
- * components/catalog/ChangesTab: 能力包 · 安装历史 (`#/govern/catalog/changes`, S11 P1-B). Every
+ * components/catalog/ChangesTab: 能力包 · 安装记录 (`#/govern/catalog/changes`, S11 P1-B). Every
  * pack install or upgrade since the ChangePlan core is one **安装记录** (a ChangePlan segment);
  * what it changed are its **改动项** (a new version of an ontology family, a Skill or a Worker,
  * P1-D; a revision of an Operation's approval settings, P1-E). Members read the list
@@ -377,7 +381,7 @@ export function typeNamesText(names: OntologyTypeNamesWire, t: Translate): strin
  * A pack installed before records were kept, or published some other way, has no record and is
  * not here (its 能力包 pane says so, per component).
  */
-export function ChangesTab({ http, itemId, onSelectItem }: ChangesTabProps) {
+export function ChangesTab({ http, itemId, onSelectItem, onPacksChanged }: ChangesTabProps) {
   const t = useT();
   const canInstall = useRoleCan(http)('install_pack') === true;
   const segments = useCapabilityList<ChangeSegmentWire>(http, 'list_change_segments', {});
@@ -392,6 +396,7 @@ export function ChangesTab({ http, itemId, onSelectItem }: ChangesTabProps) {
     invalidateCapability(http, 'get_change_segment');
     invalidateCapability(http, 'list_packs');
     void segments.reload();
+    onPacksChanged?.();
   }
 
   const rows = segments.state.status === 'ready' ? segments.state.data.items : [];
@@ -403,22 +408,16 @@ export function ChangesTab({ http, itemId, onSelectItem }: ChangesTabProps) {
       : undefined) ?? sourceLabel(segment, t);
   const list =
     segments.state.status === 'loading' ? (
-      <SkeletonRows count={4} label={t('正在加载安装历史…', 'Loading install history')} />
+      <SkeletonRows count={4} label={t('正在加载安装记录…', 'Loading install records')} />
     ) : segments.state.status === 'error' ? (
       <ErrorBanner
         error={segments.state.error}
-        title={t('无法加载安装历史', 'Could not load install history')}
+        title={t('无法加载安装记录', 'Could not load install records')}
         onRetry={() => void segments.reload()}
         testId="catalog-changes-error"
       />
     ) : (
       <div className="stack-s">
-        <p className="text-3 text-small">
-          {t(
-            '每次安装或升级能力包会留下一条安装记录，应用管理员提案也会留下一条：谁做的，改了什么（每个改动项是这次写入的一处变化：一个本体、Skill 或 Worker 的新版本），需要时可以整条撤销。启用安装记录之前装上的能力包不在这里。',
-            'Each pack install or upgrade leaves an install record, and so does applying an admin proposal: who did it and what changed (each change is one thing it wrote: a new version of an ontology, a Skill or a Worker); the whole record can be rolled back if needed. Packs installed before records were kept are not here.',
-          )}
-        </p>
         {rows.length === 0 ? (
           <EmptyState
             title={t('还没有安装记录', 'No install records yet')}
@@ -426,8 +425,8 @@ export function ChangesTab({ http, itemId, onSelectItem }: ChangesTabProps) {
             body={
               canInstall
                 ? t(
-                    '在「可安装」里安装或升级一个能力包后，这里会出现它的安装记录。',
-                    'Install or upgrade a pack under Available and its install record shows up here.',
+                    '安装或升级一个能力包后，这里会出现它的安装记录。',
+                    'Install or upgrade a pack and its install record shows up here.',
                   )
                 : t(
                     '工作区所有者安装或升级能力包后，这里会出现安装记录。',
@@ -437,36 +436,39 @@ export function ChangesTab({ http, itemId, onSelectItem }: ChangesTabProps) {
             testId="catalog-changes-empty"
           />
         ) : (
-          <List ariaLabel={t('安装记录', 'Install records')} testId="catalog-changes-list">
+          <List
+            ariaLabel={t('安装记录', 'Install records')}
+            testId="catalog-changes-list"
+            className={CATALOG_LIST}
+          >
             {rows.map((segment) => (
-              <ListRow
+              <CatalogRow
                 key={segment.id}
                 testId={`catalog-change-row-${segment.id}`}
                 selected={segment.id === itemId}
                 onSelect={() => onSelectItem(segment.id)}
-              >
-                <span className="row-wrap" style={{ justifyContent: 'space-between' }}>
-                  <span className="truncate">{rowTitle(segment)}</span>
-                  <StatusChip machine="changeSegment" status={segment.status} size="s" />
-                </span>
-                <span className="truncate text-3">
-                  {rowTitle(segment) !== sourceLabel(segment, t) ? (
-                    <>
-                      {sourceLabel(segment, t)}
-                      {' · '}
-                    </>
-                  ) : null}
-                  {appliedByText(segment, t)}
-                  {' · '}
-                  <time
-                    dateTime={segment.appliedAt}
-                    title={formatDateTime(segment.appliedAt)}
-                    data-volatile=""
-                  >
-                    {formatRelative(segment.appliedAt, t)}
-                  </time>
-                </span>
-              </ListRow>
+                name={rowTitle(segment)}
+                mark={<StatusChip machine="changeSegment" status={segment.status} size="s" />}
+                line={
+                  <span>
+                    {rowTitle(segment) !== sourceLabel(segment, t) ? (
+                      <>
+                        {sourceLabel(segment, t)}
+                        {' · '}
+                      </>
+                    ) : null}
+                    {appliedByText(segment, t)}
+                    {' · '}
+                    <time
+                      dateTime={segment.appliedAt}
+                      title={formatDateTime(segment.appliedAt)}
+                      data-volatile=""
+                    >
+                      {formatRelative(segment.appliedAt, t)}
+                    </time>
+                  </span>
+                }
+              />
             ))}
           </List>
         )}
@@ -489,6 +491,17 @@ export function ChangesTab({ http, itemId, onSelectItem }: ChangesTabProps) {
             testId="catalog-changes-load-more-error"
           />
         ) : null}
+        <CatalogFold
+          title={t('安装记录里有什么', 'What install records hold')}
+          testId="catalog-changes-about"
+        >
+          <p className="catalog-detail-text text-3">
+            {t(
+              '每次安装或升级能力包会留下一条安装记录，应用管理员提案也会留下一条：谁做的，改了什么（每个改动项是这次写入的一处变化：一个本体、Skill 或 Worker 的新版本），需要时可以整条撤销。启用安装记录之前装上的能力包不在这里。',
+              'Each pack install or upgrade leaves an install record, and so does applying an admin proposal: who did it and what changed (each change is one thing it wrote: a new version of an ontology, a Skill or a Worker); the whole record can be rolled back if needed. Packs installed before records were kept are not here.',
+            )}
+          </p>
+        </CatalogFold>
       </div>
     );
 
@@ -551,7 +564,7 @@ function ChangeSegmentDetail({
     return item ? changeSubjectText(item, t) : `#${ordinal}`;
   };
   return (
-    <div className="stack" data-testid="catalog-change-detail">
+    <div className="catalog-detail" data-testid="catalog-change-detail">
       <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
         <h2 className="catalog-detail-title" data-testid="catalog-change-title">
           {segment.source.kind === 'admin_proposal' ? (
@@ -805,7 +818,7 @@ function ChangeItemView({
               {`${operationFieldLabel(change.field, t)}${t('：', ': ')}${operationValueText(change.field, change.before, t)} → ${operationValueText(change.field, change.after, t)}`}
             </span>
           ))}
-          {/* Legacy 420: a description reads masked, as on the Operations tab; the line says what
+          {/* Legacy 420: a description reads masked, as on the Actions tab; the line says what
               `[redacted]` is. */}
           <RedactedNote
             value={item.fields.map((change) => [change.before, change.after])}
@@ -854,8 +867,8 @@ function ChangeItemView({
             </>
           ) : item.kind === 'operation_version' ? (
             t(
-              '之后在安装记录之外被改过（例如在「Operation」页改了说明，或直接发布了新版本），这里没有它的记录。',
-              'Changed again since outside an install record (such as its description edited on the Operations tab, or a version published directly); there is no record of it here.',
+              '之后在安装记录之外被改过（例如在「动作」页改了说明，或直接发布了新版本），这里没有它的记录。',
+              'Changed again since outside an install record (such as its description edited on the Actions tab, or a version published directly); there is no record of it here.',
             )
           ) : (
             t(
@@ -929,8 +942,8 @@ const BLOCKER_TEXT: Readonly<
     en: 'A type name in the version to return to is now taken by another ontology; going back would give it two owners.',
   },
   revision_pending: {
-    zh: '这个 Operation 有一份待审的修订草稿，撤销会越过它，所以不撤销。先在「Operation」页发布或丢弃那份草稿。',
-    en: 'This Operation has a revision draft under review; rolling back would go past it, so it is not rolled back. Publish or discard that draft on the Operations tab first.',
+    zh: '这个动作有一份待审的修订草稿，撤销会越过它，所以不撤销。先在「动作」页发布或丢弃那份草稿。',
+    en: 'This action has a revision draft under review; rolling back would go past it, so it is not rolled back. Publish or discard that draft on the Actions tab first.',
   },
   // Legacy 303: afterwards a link type would start or end at an object type no ontology declares.
   link_endpoint_undeclared: {
@@ -1191,8 +1204,8 @@ function RollBackSegment({
                         </>
                       ) : item.kind === 'operation_version' ? (
                         t(
-                          '后来的改动不在任何安装记录里（例如在「Operation」页改了说明），这里撤销不了。',
-                          ' The later change is in no install record (such as its description edited on the Operations tab), so it cannot be rolled back here.',
+                          '后来的改动不在任何安装记录里（例如在「动作」页改了说明），这里撤销不了。',
+                          ' The later change is in no install record (such as its description edited on the Actions tab), so it cannot be rolled back here.',
                         )
                       ) : (
                         t(
@@ -1229,7 +1242,7 @@ function RollBackSegment({
                               'Afterwards the workspace no longer has this Skill; no Worker mounts it.',
                             )
                           : t(
-                              '撤销后工作区里不再有这个 Worker，助手不能再调用它。',
+                              '撤销后工作区里不再有这个 Worker，智能体不能再调用它。',
                               'Afterwards the workspace no longer has this Worker; no agent can invoke it.',
                             )}
                       </span>

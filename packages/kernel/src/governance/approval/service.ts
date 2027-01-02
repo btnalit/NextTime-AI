@@ -79,6 +79,7 @@ export {
   getOperationStats,
   type ListActionRequestsFilter,
   listActionRequestsForApprover,
+  listActionRequestsMadeFor,
   listExecutableQueue,
   listPendingForApprover,
   MAX_ACTION_REQUEST_LIST_LIMIT,
@@ -95,6 +96,7 @@ export {
   listExecutingStepActions,
   listStepActionOutcomes,
   listStepsActionOutcomes,
+  readStepActionOutcome,
   listUnresolvedStepActions,
   lockWithdrawableStepActions,
   withdrawStepActions,
@@ -153,6 +155,7 @@ export {
   approveActionRequest,
   assertMayApprove,
   rejectActionRequest,
+  rejectPendingActionRequestsOfGate,
 } from './decide.js';
 
 export {

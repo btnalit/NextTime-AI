@@ -52,9 +52,9 @@ export function label(entry: BilingualLabel, t: Translate): string {
 // -------------------------------------------------------------------------------------------
 
 export const PRINCIPAL_KIND_LABELS: Readonly<Record<PrincipalKind, BilingualLabel>> = {
-  human: { zh: '人类用户', en: 'Human' },
-  agent: { zh: 'Agent', en: 'Agent' },
-  service: { zh: '服务', en: 'Service' },
+  human: { zh: '成员', en: 'Member' },
+  agent: { zh: '智能体', en: 'Agent' },
+  service: { zh: '服务账号', en: 'Service account' },
 };
 
 export function principalKindLabel(kind: PrincipalKind, t: Translate): string {
@@ -145,6 +145,8 @@ export const EXECUTION_READINESS_MISSING_CODE_LABELS: Readonly<
   disabled_by_platform: { zh: '被平台停用', en: 'Disabled by the platform' },
   // Legacy 675: the whole gate, not some of its Operations — the cause line says who lifts it.
   suspended_by_platform: { zh: '被平台暂停', en: 'Suspended by the platform' },
+  // C-011: an owner of this workspace disconnected it.
+  detached: { zh: '已断开', en: 'Disconnected' },
   // Legacy 301: also a gate that no longer provides them (`droppedByGate`) — the cause line under
   // it (`missingCauseText`) says which.
   definition_mismatch: {
@@ -176,7 +178,7 @@ export const AUDIT_RESOURCE_TYPE_LABELS: Readonly<Record<AuditResourceType, Bili
   agent_policy: { zh: '工作区策略', en: 'Agent policy' },
   agent_profile: { zh: '智能体配置', en: 'Agent profile' },
   capability_grant: { zh: '授权', en: 'Capability grant' },
-  // S11 P1-B (UX acceptance of #650, P3-1/P3-2): one name per concept, the 安装历史 tab's — a
+  // S11 P1-B (UX acceptance of #650, P3-1/P3-2): one name per concept, the 安装记录 tab's — a
   // module install or upgrade is one 安装记录, each thing it changed one 改动项.
   change_item: { zh: '改动项', en: 'Change' },
   change_segment: { zh: '安装记录', en: 'Install record' },
@@ -193,15 +195,15 @@ export const AUDIT_RESOURCE_TYPE_LABELS: Readonly<Record<AuditResourceType, Bili
   // Legacy sweep (console batch, 2026-10-16): `gatekeeper` reads 门 now that `gate_instance` (the
   // platform's instance, also written on workspace rows) has its own 门实例 option.
   gate_instance: { zh: '门实例', en: 'Gate instance' },
-  gatekeeper: { zh: '门', en: 'Gatekeeper' },
+  gatekeeper: { zh: '门', en: 'Gate' },
   goal_run: { zh: '目标', en: 'Goal' },
   module: { zh: '模块', en: 'Module' },
   object: { zh: '对象', en: 'Object' },
   ontology_type: { zh: '本体类型', en: 'Ontology type' },
   ontology_version: { zh: '本体版本', en: 'Ontology version' },
-  operation: { zh: 'Operation', en: 'Operation' },
+  operation: { zh: '动作', en: 'Action' },
   plan_revision: { zh: '目标计划版本', en: 'Goal plan revision' },
-  policy: { zh: '审批策略', en: 'Approval policy' },
+  policy: { zh: '审批规则', en: 'Approval rules' },
   // Legacy 615: a Principal is an account (person, agent or service); 「成员」 reads as the role.
   principal: { zh: '账号', en: 'Account' },
   procedure: { zh: '流程', en: 'Procedure' },
@@ -223,9 +225,9 @@ export const AUDIT_RESOURCE_TYPE_LABELS: Readonly<Record<AuditResourceType, Bili
 export const PLATFORM_AUDIT_RESOURCE_TYPE_LABELS: Readonly<
   Record<PlatformAuditResourceType, BilingualLabel>
 > = {
-  connector: { zh: '连接器', en: 'Connector' },
+  connector: { zh: '接入包', en: 'Connector' },
   llm_admin_token: { zh: '模型管理令牌', en: 'LLM admin token' },
-  llm_provider: { zh: '模型服务商', en: 'LLM provider' },
+  llm_provider: { zh: '供应商', en: 'Provider' },
   observations: { zh: '观测', en: 'Observations' },
   platform: { zh: '平台', en: 'Platform' },
   platform_settings: { zh: '平台设置', en: 'Platform settings' },
@@ -315,12 +317,12 @@ const ROLE_DESCRIPTIONS: Readonly<Record<string, BilingualLabel>> = {
     en: 'Manages members, grants, policies, quotas and system connections; can approve every action.',
   },
   operator: {
-    zh: '查看授权、策略和配额，处理审批队列（批准或驳回动作请求）。',
+    zh: '查看授权、策略和配额，处理审批队列（批准或拒绝动作请求）。',
     en: 'Sees grants, policies and quotas; works the approval queue (approves or rejects action requests).',
   },
   builder: {
-    zh: '在能力目录里提议、发布和下线 Operation、Worker、Skill 和流程。',
-    en: 'Proposes, publishes and deprecates Operations, Workers, Skills and procedures in the catalog.',
+    zh: '在能力目录里提议、发布和下线动作、Worker、Skill 和流程。',
+    en: 'Proposes, publishes and deprecates actions, Workers, Skills and procedures in the catalog.',
   },
   member: {
     zh: '和自己的智能体对话、用已授权的系统，可以申请接入新系统。',
@@ -365,8 +367,8 @@ const GATE_TRANSPORT_KIND_LABELS: Readonly<Record<GateTransportKindWire, Bilingu
  *  instead of the ontology's English type name. A workspace's own ObjectTypes keep their names. */
 const PLATFORM_OBJECT_TYPE_LABELS: Readonly<Record<string, BilingualLabel>> = {
   WorkerDefinition: { zh: 'Worker 定义', en: 'Worker definition' },
-  Gatekeeper: { zh: '门', en: 'Gatekeeper' },
-  Operation: { zh: 'Operation', en: 'Operation' },
+  Gatekeeper: { zh: '门', en: 'Gate' },
+  Operation: { zh: '动作', en: 'Action' },
   Capability: { zh: '平台能力', en: 'Platform capability' },
   Skill: { zh: 'Skill', en: 'Skill' },
   Procedure: { zh: 'Procedure', en: 'Procedure' },
@@ -411,7 +413,7 @@ export const OPERATION_FIELD_LABELS: Readonly<Record<string, BilingualLabel>> = 
   result_mapping: { zh: '结果映射', en: 'Result mapping' },
   mode: { zh: '模式', en: 'Mode' },
   reversibility: { zh: '可撤销性', en: 'Reversibility' },
-  blast_radius: { zh: '影响级', en: 'Blast radius' },
+  blast_radius: { zh: '影响级别', en: 'Impact' },
   auto_approvable: { zh: '是否可自动批准', en: 'Auto-approvable' },
   await_decision: { zh: '是否等审批结果', en: 'Waits for the decision' },
   reads: { zh: '读取的资源', en: 'Reads' },
@@ -504,7 +506,7 @@ export const TASK_FAILURE_REASON_LABELS: Readonly<
     },
   },
   terminated: {
-    short: { zh: '运行被终止', en: 'Run terminated' },
+    short: { zh: '运行被停止', en: 'Run stopped' },
     detail: {
       zh: '运行环境结束了这次 Worker 运行。',
       en: 'The runtime ended the Worker run.',
@@ -524,15 +526,15 @@ export const TASK_FAILURE_REASON_LABELS: Readonly<
   evaluation_withheld: {
     short: { zh: '含评测保留的内容', en: 'Reserved for evaluation' },
     detail: {
-      zh: 'Worker 要读的内容（任务输入、系统提示词、平台的附加指令或挂载的 Skill）里有评测用例集留作测试的部分，所以 Worker 没有启动。在任务输入里的话，去掉那一段再试；在平台的附加指令里的话，平台管理员可以在「平台设置」里修改；在系统提示词或 Skill 里的话，请找工作区的所有者或构建者修改。',
-      en: 'What the Worker would read (the task input, its system prompt, the platform’s appended instructions or a mounted Skill) holds text an evaluation suite keeps for testing, so the Worker was not started. If it is in the task input, remove that part and try again; if it is in the platform’s appended instructions, a platform administrator can change them in Platform settings; if it is in the system prompt or a Skill, ask a workspace owner or builder to change it.',
+      zh: 'Worker 要读的内容（任务输入、系统提示词、平台的附加指令或挂载的 Skill）里有评测用例集留作测试的部分，所以 Worker 没有启动。在任务输入里的话，去掉那一段再试；在平台的附加指令里的话，平台管理员可以在「平台设置」里修改；在系统提示词或 Skill 里的话，需要工作区的所有者或构建者修改。',
+      en: 'What the Worker would read (the task input, its system prompt, the platform’s appended instructions or a mounted Skill) holds text an evaluation suite keeps for testing, so the Worker was not started. If it is in the task input, remove that part and try again; if it is in the platform’s appended instructions, a platform administrator can change them in Platform settings; if it is in the system prompt or a Skill, a workspace owner or builder can change it.',
     },
   },
   evaluation_paused: {
     short: { zh: '智能体已暂停', en: 'Agents paused' },
     detail: {
-      zh: '评测防泄漏暂停了代这个人行动的智能体，所以 Worker 没有启动。工作区所有者在「治理 → 评测」查看后可以解除。',
-      en: 'The evaluation seal has paused the agents acting for this person, so the Worker was not started. A workspace owner can review and release the pause under Govern → Evaluation.',
+      zh: '评测防泄漏暂停了代这个人行动的智能体，所以 Worker 没有启动。工作区所有者在「评测」查看后可以解除。',
+      en: 'The evaluation seal has paused the agents acting for this person, so the Worker was not started. A workspace owner can review and release the pause under Evaluation.',
     },
   },
 };
@@ -639,15 +641,15 @@ export function activityStatusLabel(status: string, t: Translate): string {
 /** An Activity's `kind` — the kernel names it freely (no enum, no DB CHECK), so this keys the
  *  kinds the kernel writes today; a new one keeps its raw name. */
 export const ACTIVITY_KIND_LABELS: Readonly<Record<string, BilingualLabel>> = {
-  agent_turn: { zh: '入口 agent 回合', en: 'Entry agent turn' },
+  agent_turn: { zh: '智能体回合', en: 'Agent turn' },
   gatekeeper_apply: { zh: '门执行', en: 'Gate apply' },
   gatekeeper_observe: { zh: '门观测', en: 'Gate observation' },
   worker_run: { zh: 'Worker 运行', en: 'Worker run' },
   worker_session: { zh: 'Worker 会话', en: 'Worker session' },
   worker_result: { zh: 'Worker 结果', en: 'Worker result' },
   worker_gate_call: { zh: 'Worker 调用门', en: 'Worker gate call' },
-  operation_proposal: { zh: 'Operation 提议', en: 'Operation proposal' },
-  operation_publish: { zh: 'Operation 发布', en: 'Operation publish' },
+  operation_proposal: { zh: '动作提议', en: 'Action proposal' },
+  operation_publish: { zh: '动作发布', en: 'Action publish' },
   skill_publish: { zh: 'Skill 发布', en: 'Skill publish' },
   procedure_publish: { zh: '流程发布', en: 'Procedure publish' },
   'governance.approval_decision': { zh: '审批决定', en: 'Approval decision' },
@@ -655,10 +657,10 @@ export const ACTIVITY_KIND_LABELS: Readonly<Record<string, BilingualLabel>> = {
   'governance.create_connection': { zh: '建立连接', en: 'Connection created' },
   'governance.enable_gate_instance': { zh: '启用门实例', en: 'Gate instance enabled' },
   'governance.refresh_operation_governance': {
-    zh: '刷新 Operation 治理',
-    en: 'Operation governance refreshed',
+    zh: '刷新动作治理',
+    en: 'Action governance refreshed',
   },
-  'governance.register_gatekeeper': { zh: '注册门', en: 'Gatekeeper registered' },
+  'governance.register_gatekeeper': { zh: '注册门', en: 'Gate registered' },
   'epistemic.conflict_resolution': { zh: '冲突裁决', en: 'Conflict resolution' },
   'epistemic.human_attestation': { zh: '人工确认', en: 'Human attestation' },
   'ingest.submit_observations': { zh: '提交观测', en: 'Observations submitted' },
@@ -674,7 +676,7 @@ export function activityKindLabel(kind: string, t: Translate): string {
  *  an ingest client names its own kinds freely, and those keep their raw name. */
 export const SOURCE_KIND_LABELS: Readonly<Record<string, BilingualLabel>> = {
   [ATTACHMENT_SOURCE_KIND]: { zh: '对话附件', en: 'Chat attachment' },
-  gatekeeper: { zh: '门', en: 'Gatekeeper' },
+  gatekeeper: { zh: '门', en: 'Gate' },
   worker_run: { zh: 'Worker 运行', en: 'Worker run' },
   worker_session: { zh: 'Worker 会话', en: 'Worker session' },
 };
@@ -750,7 +752,7 @@ const TASK_FAILURE_CATEGORY_LABELS: Readonly<Record<TaskFailureCategory, Bilingu
   worker_error: { zh: 'Worker 运行出错', en: 'The Worker’s run failed' },
   limit_reached: { zh: '超出时长或 token 预算', en: 'Ran past its duration or token budget' },
   platform: {
-    zh: '平台原因：没能启动、运行丢失、被终止、工作区模型预算用完而被平台拒绝模型调用，或被评测防泄漏拦下',
+    zh: '平台原因：没能启动、运行丢失、被停止、工作区模型预算用完而被平台拒绝模型调用，或被评测防泄漏拦下',
     en: 'Platform side: never started, lost, ended by the runtime, its model calls refused because the workspace’s model budget was spent, or held back by evaluation leak protection',
   },
   other: { zh: '其他原因', en: 'Another reason' },
@@ -765,14 +767,14 @@ const TASK_REFUSAL_LABELS: Readonly<Record<TaskRefusal, BilingualLabel>> = {
     zh: '交回的结果被拒：不符合目标步骤的输出约定',
     en: 'Its result was refused: it did not meet the goal step’s output contract',
   },
-  rejected: { zh: '有操作被审批人拒绝', en: 'A person rejected one of its actions' },
-  expired: { zh: '有操作等审批直到过期', en: 'One of its actions expired awaiting approval' },
-  denied: { zh: '有操作被策略拒绝', en: 'Policy denied one of its actions' },
+  rejected: { zh: '有动作被审批人拒绝', en: 'A person rejected one of its actions' },
+  expired: { zh: '有动作等审批直到过期', en: 'One of its actions expired awaiting approval' },
+  denied: { zh: '有动作被策略拒绝', en: 'Policy denied one of its actions' },
   refused: {
-    zh: '有操作在执行前被平台或门拒绝',
+    zh: '有动作在执行前被平台或门拒绝',
     en: 'The platform or a gate refused one of its actions before it ran',
   },
-  none: { zh: '没有被拒绝的操作', en: 'Nothing refused it' },
+  none: { zh: '没有被拒绝的动作', en: 'Nothing refused it' },
 };
 
 export function taskRefusalLabel(refusal: TaskRefusal, t: Translate): string {

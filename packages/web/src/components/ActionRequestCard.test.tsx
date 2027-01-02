@@ -231,6 +231,11 @@ describe('ActionRequestCard', () => {
     expect(document.querySelector('.action-card-status')?.getAttribute('data-status')).toBe(
       'pending_approval',
     );
+    // C-017: whom it waits for is one step away, among the reader's own requests.
+    const { actionRequestId } = baseCard();
+    expect(screen.getByTestId('action-card-follow').getAttribute('href')).toBe(
+      `#/work/approvals/mine/${actionRequestId}`,
+    );
   });
 
   it('goes read-only and shows the outcome line once status is no longer pending_approval', () => {
@@ -536,7 +541,7 @@ describe('ActionRequestCard for a reader who may not decide (#541 review M3)', (
   it('shows the request and who decides, with no approve/reject button and no approvals-page link', () => {
     renderCard({ canDecide: false });
     expect(screen.getByTestId('action-card-awaits-approver').textContent).toContain(
-      '操作员或工作区所有者',
+      '运维或工作区所有者',
     );
     expect(screen.queryByRole('button', { name: /批准|拒绝|总是允许/ })).toBeNull();
     expect(screen.queryByTestId('approval-open-page')).toBeNull();

@@ -11,7 +11,7 @@ import { ownEntry } from './own.js';
  */
 
 const MODE_LABELS: Readonly<Record<string, { readonly zh: string; readonly en: string }>> = {
-  observe: { zh: '观察（只读）', en: 'Observe (read-only)' },
+  observe: { zh: '只读', en: 'Read-only' },
   propose: { zh: '提议', en: 'Propose' },
   write: { zh: '写入', en: 'Write' },
   execute: { zh: '执行', en: 'Execute' },

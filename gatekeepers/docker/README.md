@@ -5,8 +5,11 @@ the host's own Docker Engine. Talks to the Docker Engine API via `dockerode` —
 binary in this image**. As of fix/gate-docker-socket-proxy this container no longer bind-mounts
 `/var/run/docker.sock` directly: `docker-compose.yml` puts it behind its own dedicated
 `docker-socket-proxy-gate` instance (`DOCKER_HOST=tcp://docker-socket-proxy-gate:2375` on the
-`dockerapi-gate` network) — see that service's own compose comment for the endpoint inventory and
-allowlist flags, and `src/docker-client.ts`'s module doc comment for the `DOCKER_HOST` wiring.
+`dockerapi-gate` network) — see that service's own compose comment for the endpoint inventory, and
+`src/docker-client.ts`'s module doc comment for the `DOCKER_HOST` wiring. That proxy lets through the
+seven requests this gate's client sends and nothing else (legacy 1164):
+`deploy/docker-proxy-gate/haproxy.cfg.template`, held against the client by `src/proxy-rules.test.ts`.
+An Operation that needs another Docker call needs its rule there, in the same change.
 `DOCKER_SOCKET_PATH` (a plain Unix socket) survives as the fallback for tests and any non-compose
 run that never sets `DOCKER_HOST`.
 
@@ -34,7 +37,7 @@ only; it is never executed.
 | `containers.list` | observe | low | true | false | → `Container` facts (all containers except agent containers, see below; `all:false` filters to running only); each container as a list item (below) |
 | `container.inspect` | observe | low | true | false | → one `Container` fact; the one Operation that returns a container's labels |
 | `compose.ls` | observe | low | true | false | groups containers by `com.docker.compose.project` label (`project` for one); each a list item without its project |
-| `container.logs_tail` | observe | low | true | false | the last `tail` lines (200 by default) of stdout and stderr, each starting with its time; `since` limits them to a period (below) |
+| `container.logs_tail` | observe | low | true | false | the last `tail` lines (200 by default) of stdout and stderr, each starting with its time; `since` limits them to a period (below); a platform service's log only when it is named (below) |
 | `container.restart` | execute | medium | **false** | **false** | `simulate` returns the target container; idempotent `apply`; queued per container (`target`, see below); held to the change scope |
 | `compose.up` | execute | high | **false** | true | starts existing stopped containers in the named project (see below); held to the change scope |
 | `compose.down` | execute | high | **false** | true | stops running containers in the named project; held to the change scope |
@@ -104,15 +107,16 @@ would read another user's agent session across workspaces.
   its leading `/`). dockerode puts `id` into the request path as it is, and over tcp that path is
   resolved as a URL, so `x/../../info` would otherwise reach `GET /info/json` (legacy 196).
 
-The platform's service containers (kernel, postgres, caddy, …) stay readable, not changeable (next
-section); `container.inspect` returns only the summary above (no env).
+The platform's service containers (kernel, postgres, caddy, …) are listed and inspected like any
+other — `container.inspect` returns only the summary above (no env) — but never changed, and the log
+of one is read only when it is named (the next two sections).
 
 ### Which containers may be changed (legacy 1153)
 
 `container.restart`, `compose.up` and `compose.down` act only on the compose projects a **platform
 administrator allowed** on this gate's instance, and never on the platform's own. The socket proxy
-in front of the Docker Engine filters by path and method, not by container — what may restart one
-container may restart any — so this check, in `src/change-scope.ts`, is what keeps an approved
+in front of the Docker Engine lets through restart, start and stop, and no other change, but it knows
+methods and paths, not containers — what may restart one container may restart any — so this check, in `src/change-scope.ts`, is what keeps an approved
 change off the platform's kernel and database and every other service on the host. In order:
 
 1. **The platform's own project** — the one this gate's own container is in, read from Docker by the
@@ -131,8 +135,40 @@ request failed, and the console reads the rule to say who can do what about it. 
 
 With each heartbeat the gate reports the platform's project and the other projects on the host
 (`changeScope`), so the console can offer them to pick from: Platform → Integrations → this gate
-(`update_gate_instance` `changeScopeAllowed`). Reading (`containers.list`, `container.inspect`,
-`compose.ls`, `container.logs_tail`) is not scoped.
+(`update_gate_instance` `changeScopeAllowed`). Reading does not go by this list; the logs of the
+platform's own services go by another (next section).
+
+### Which of the platform's logs may be read (legacy 1164)
+
+Reading through a gate takes no grant: every member of a workspace that enabled this gate may. What
+the platform's own services log belongs to no workspace, so `container.logs_tail` hands out the log
+of one only when a **platform administrator named the service** on this gate's instance. The check is
+in `src/log-scope.ts`, after the target is resolved and before Docker is asked for the log:
+
+1. **The gate cannot tell which project is the platform's** (`platform_unknown`): every log is
+   refused, because any container might be one of its services.
+2. **The container is not in the platform's project**: read, as before. No list is asked for.
+3. **It is, and its service is not on the list** — the list cannot be read (`list_unavailable`),
+   nobody has set one (`list_unset`), or the name is not on it (`not_listed`): refused. The name is
+   the container's own `com.docker.compose.service` label, matched exactly. A container without one,
+   and a one-off container (`docker compose run`), count as not listed whatever they are called.
+
+A refusal is 403 `operation_refused`, its message starting with the rule
+(`log_scope_list_unset: …`, shared `GATE_LOG_REFUSAL_RULES`). Like the change scope, the list is read
+from the kernel for every call (`GET /internal/gates/:gateId/log-scope`) and never kept: taking a
+name off works from the next call on. What was read before stays where it was written.
+
+The gate reports the platform's services with each heartbeat (`logScope`, next to `changeScope`), for
+the console to offer: Platform → Integrations → this gate (`update_gate_instance` `logScopeAllowed`).
+The report decides nothing. The two lists are apart on purpose, each with its own field, read and
+refusals: naming a service for its log does not let anything change it.
+
+**Next to a kernel from before this list**, the heartbeat's new field is refused with 400 and the
+gate sends that heartbeat once more without it (one `announce: … sent once more without it` warning
+each time, naming the field), so its health and change scope go on as usual; the list cannot be read,
+so no platform service's log is. The same warning next to a kernel that does know the list means it
+refused what the field holds: the gate still goes by the list, while the console says this gate does
+not.
 
 ### `compose.up`/`compose.down` — reduced semantics (known deviation)
 
@@ -166,7 +202,7 @@ stays at length 1 across two `apply` calls with the same key).
 |---|---|---|
 | `DOCKER_SOCKET_PATH` | `/var/run/docker.sock` | fallback `dockerode` `socketPath` — only used when `DOCKER_HOST` is unset/unparsable |
 | `DOCKER_HOST` | (unset) | `tcp://docker-socket-proxy-gate:2375` in `docker-compose.yml` (fix/gate-docker-socket-proxy) — only a `tcp://host[:port]` value is recognized (`src/docker-client.ts`'s `parseDockerConnection`); anything else falls back to `DOCKER_SOCKET_PATH` |
-| `GATE_ID`, `KERNEL_URL`, `GATE_INTERNAL_TOKEN_FILE` | set in `docker-compose.yml` | who this gate is and how it reaches the kernel (`packages/gatekeeper-base/src/announce.ts`): the announcement, and the change scope it reads before every change — without them it refuses every change |
+| `GATE_ID`, `KERNEL_URL`, `GATE_INTERNAL_TOKEN_FILE` | set in `docker-compose.yml` | who this gate is and how it reaches the kernel (`packages/gatekeeper-base/src/announce.ts`): the announcement, and the two lists it reads: the change scope before every change, the log scope before every platform service's log. Without them it refuses every change and every such log |
 | `GATE_KERNEL_TOKEN_FILE` | `/run/secrets/gate_token` | the shared secret every `/gate/*` route requires as `Authorization: Bearer <token>` (review lane 5, P1-1) — this gate refuses to start without a readable, valid file here |
 | `GATE_DATA_DIR` | `./data` | idempotency store JSON file (`@nexttime/gatekeeper-base`'s `resolveGateDataDir`) — mount a persistent volume here in production |
 | `GATE_MANIFEST_FILE` | (bundled `manifest.json`) | override the manifest without rebuilding the image |

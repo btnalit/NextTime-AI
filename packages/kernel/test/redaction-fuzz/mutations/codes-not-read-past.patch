@@ -1,0 +1,12 @@
+diff --git a/packages/shared/src/redaction/secret-values.ts b/packages/shared/src/redaction/secret-values.ts
+--- a/packages/shared/src/redaction/secret-values.ts
++++ b/packages/shared/src/redaction/secret-values.ts
+@@ -2111,7 +2111,7 @@
+   tailCheck = true,
+ ): Scrubbed<string> {
+   const codes = codesIn(text);
+-  if (codes.length > 0) {
++  if (codes.length < 0) {
+     const checked = patterns === SECRET_VALUE_PATTERNS && tailCheck;
+     const { value, redactedValues, tails, tailChars } = readPastCodes(
+       text,

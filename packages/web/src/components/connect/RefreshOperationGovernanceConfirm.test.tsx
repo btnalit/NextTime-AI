@@ -624,7 +624,7 @@ describe('RefreshOperationGovernanceConfirm', () => {
     // The impact line names what changes; the list under it gives old → new, from the shared
     // status labels (UX acceptance of #710, P3-1: the line no longer repeats the values).
     expect(within(confirm).getByTestId('confirm-impact').textContent).toContain(
-      'db.restart 的影响级',
+      'db.restart 的影响级别',
     );
     expect(within(confirm).getByTestId('governance-diff-list').textContent).toContain(
       '高影响→低影响',
@@ -744,7 +744,7 @@ describe('RefreshOperationGovernanceConfirm', () => {
     // not shown, the heading says governance, not classification, and neither does the description.
     const list = within(confirm).getByTestId('governance-diff-list');
     expect(within(list).queryByTestId('governance-diff-list-classification')).toBeNull();
-    expect(list.textContent).toContain('1 个 Operation 的治理字段变化');
+    expect(list.textContent).toContain('1 个动作的治理字段变化');
     expect(list.textContent).not.toContain('分类');
     expect(confirm.textContent).toContain('是否等审批结果、读写的资源、MCP 提示');
     expect(within(confirm).getByTestId('confirm-impact').textContent).toContain(
@@ -1019,7 +1019,7 @@ describe('RefreshOperationGovernanceConfirm', () => {
     await waitFor(() => expect(onRefreshed).toHaveBeenCalledTimes(1));
     const result = await screen.findByTestId('align-gk-1-result');
     const imported = within(result).getByTestId('align-gk-1-imported');
-    expect(imported.textContent).toContain('已把平台采用的清单新增的 1 个 Operation 导入为草稿');
+    expect(imported.textContent).toContain('已把平台采用的清单新增的 1 个动作导入为草稿');
     expect(within(imported).getByTestId('align-gk-1-imported-link').getAttribute('href')).toBe(
       '#/govern/catalog/operations/gk-1%3A%3Astock.audit',
     );
@@ -1286,7 +1286,7 @@ describe('RefreshOperationGovernanceConfirm', () => {
       // UX acceptance of #612: what the new Operation may do is said before it is imported, and
       // the flow says 同步 throughout, never 对齐.
       expect(confirm.textContent).toContain(
-        'stock.count：门新增的 Operation（观察 · 低影响 · 可自动批准），导入为草稿',
+        'stock.count：门新增的动作（只读 · 低影响 · 可自动批准），导入为草稿',
       );
       expect(confirm.textContent).toContain('同步只会为它们打开修订草稿');
       expect(confirm.textContent).not.toContain('对齐');
@@ -1302,7 +1302,7 @@ describe('RefreshOperationGovernanceConfirm', () => {
       expect(drafts.textContent).not.toContain('stock.count');
       expect(screen.getByTestId('resync-gk-1-result').textContent).not.toContain('对齐');
       const imported = screen.getByTestId('resync-gk-1-imported');
-      expect(imported.textContent).toContain('已把门新增的 1 个 Operation 导入为草稿');
+      expect(imported.textContent).toContain('已把门新增的 1 个动作导入为草稿');
       expect(within(imported).getByTestId('resync-gk-1-imported-link').getAttribute('href')).toBe(
         '#/govern/catalog/operations/gk-1%3A%3Astock.count',
       );

@@ -64,6 +64,7 @@ import { EnableGateConfirm } from './EnableGateConfirm.js';
 import { GateOwnedParamsMark, HeldDraftsNotice } from './GateOwnedParams.js';
 import { PackagedGateChecklist } from './PackagedGateChecklist.js';
 import { type MyEnableRequest, RequestGateEnable } from './RequestGateEnable.js';
+import { UnusableOperationsNotice } from './UnusableOperations.js';
 
 const CATALOG_WORKERS_TAB: CatalogTab = 'workers';
 
@@ -372,8 +373,8 @@ export function ConnectSystemLauncher({
           )
         : t('已在本工作区启用', 'Enabled in this workspace'),
       description: t(
-        `已发布 ${result.publishedOperationNames.length} 个 Operation${skipped > 0 ? `，跳过 ${skipped} 个已存在的` : ''}${held > 0 ? `，${held} 个没有发布（见下方）` : ''}。`,
-        `Published ${result.publishedOperationNames.length} operation(s)${skipped > 0 ? `, skipped ${skipped} already there` : ''}${held > 0 ? `, ${held} not published (see below)` : ''}.`,
+        `已发布 ${result.publishedOperationNames.length} 个动作${skipped > 0 ? `，跳过 ${skipped} 个已存在的` : ''}${held > 0 ? `，${held} 个没有发布（见下方）` : ''}。`,
+        `Published ${result.publishedOperationNames.length} action(s)${skipped > 0 ? `, skipped ${skipped} already there` : ''}${held > 0 ? `, ${held} not published (see below)` : ''}.`,
       ),
     });
     onEnabled?.(result);
@@ -879,17 +880,17 @@ function SelectedGateSummary({
         <dd>
           <StatusChip machine="gateHealth" status={gate.health} size="s" />
         </dd>
-        <dt>{t('Operation 数量', 'Operations')}</dt>
+        <dt>{t('动作数量', 'Actions')}</dt>
         <dd className="mono">{gate.operationCount}</dd>
       </dl>
       {!gate.announced ? (
         <Notice tone="warn" testId="launcher-awaiting-announce">
           {platform?.hosted
             ? t(
-                '等待门宿主接管：宿主下一次拉取时导入 Operation 并自注册（默认 60 秒内）。',
-                'Waiting for the gate host to take it over — it imports the Operations and announces on its next pull.',
+                '等待门宿主接管：宿主下一次拉取时导入动作并自注册（默认 60 秒内）。',
+                'Waiting for the gate host to take it over — it imports the actions and announces on its next pull.',
               )
-            : t('还没有心跳或 Operation。', 'No heartbeat or Operations yet.')}
+            : t('还没有心跳或动作。', 'No heartbeat or actions yet.')}
         </Notice>
       ) : null}
       {isAdmin && platform?.hosted && platform.definition?.credentialMode === 'shared' ? (
@@ -981,8 +982,7 @@ function PolicyStep({
       {gate.platform && gate.platform.operations.length > 0 ? (
         <div className="stack-s" data-testid="launcher-announced-operations">
           <span className="section-title">
-            {t('已声明的 Operation', 'Announced operations')}{' '}
-            {`(${gate.platform.operations.length})`}
+            {t('已声明的动作', 'Announced actions')} {`(${gate.platform.operations.length})`}
           </span>
           <div className="table-scroll">
             <table className="data-table data-table-cards">
@@ -990,7 +990,7 @@ function PolicyStep({
                 <tr>
                   <th>{t('名称', 'Name')}</th>
                   <th>{t('模式', 'Mode')}</th>
-                  <th>{t('影响', 'Blast radius')}</th>
+                  <th>{t('影响级别', 'Impact')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1008,7 +1008,7 @@ function PolicyStep({
                     <td data-label={t('模式', 'Mode')}>
                       <StatusChip machine="operationMode" status={operation.mode} size="s" />
                     </td>
-                    <td data-label={t('影响', 'Blast radius')}>
+                    <td data-label={t('影响级别', 'Impact')}>
                       <StatusChip machine="blastRadius" status={operation.blastRadius} size="s" />
                     </td>
                   </tr>
@@ -1036,7 +1036,7 @@ function PolicyStep({
         <Notice testId="launcher-policy-workspace-link">
           {t(
             <>
-              工作区侧的启用、Operation 分类审核与成员授权，由工作区 owner 在
+              工作区侧的启用、动作分类审核与成员授权，由工作区所有者在
               <a href={hrefs.systems()}>系统与授权</a>页完成。
             </>,
             <>
@@ -1266,8 +1266,8 @@ function WorkspaceEnableSection({
         // (`requireAvailable`'s 409 `gate_not_ready`) — say so instead of offering the button.
         <span className="text-3" data-testid="launcher-workspace-enable-not-ready">
           {t(
-            '还不能在本工作区启用：它还没有声明任何 Operation。等门自注册后再来。',
-            'Cannot be enabled here yet — it has announced no Operations. Come back once the gate announces.',
+            '还不能在本工作区启用：它还没有声明任何动作。等门自注册后再来。',
+            'Cannot be enabled here yet — it has announced no actions. Come back once the gate announces.',
           )}
         </span>
       ) : linkedGatekeeperId === null ? (
@@ -1275,8 +1275,8 @@ function WorkspaceEnableSection({
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <span className="text-2">
               {t(
-                '在本工作区启用：注册 Gatekeeper、导入并发布它声明的 Operation。',
-                'Enable here — registers the Gatekeeper and imports + publishes its announced Operations.',
+                '在本工作区启用：注册门、导入并发布它声明的动作。',
+                'Enable here — registers the gate and imports + publishes its announced actions.',
               )}
             </span>
             <EnableGateConfirm
@@ -1315,7 +1315,7 @@ function WorkspaceEnableSection({
           />
           {enabled ? (
             <span className="text-3">
-              {t(`已发布 ${publishedCount} 个 Operation`, `Published ${publishedCount}`)}
+              {t(`已发布 ${publishedCount} 个动作`, `Published ${publishedCount}`)}
             </span>
           ) : null}
         </div>
@@ -1346,9 +1346,7 @@ function WorkspaceEnableSection({
         <>
           {canReview ? (
             <div className="stack-s">
-              <span className="section-title">
-                {t('审核 Operation 分类', 'Review classification')}
-              </span>
+              <span className="section-title">{t('审核动作分类', 'Review classification')}</span>
               <OnboardingWizardReview
                 http={http}
                 gatekeeperId={linkedGatekeeperId}
@@ -1389,6 +1387,7 @@ function WorkspaceEnableSection({
 interface GateInstanceTestResult {
   readonly gateId: string;
   readonly health: GateInstanceWire['health'];
+  readonly unusableOperations?: readonly string[];
   readonly describedOperationCount: number | null;
   readonly checkedAt: string;
 }
@@ -1413,6 +1412,7 @@ function HandshakeStep({
   const [result, setResult] = useState<GateInstanceTestResult | null>(null);
   const [error, setError] = useState<unknown | null>(null);
   const platform = gate.platform;
+  const health = result?.health ?? gate.health;
 
   async function test(): Promise<void> {
     if (testing) return;
@@ -1460,7 +1460,7 @@ function HandshakeStep({
         <dd>
           <StatusChip
             machine="gateHealth"
-            status={result?.health ?? gate.health}
+            status={health}
             size="s"
             testId="launcher-handshake-health"
           />
@@ -1513,7 +1513,7 @@ function HandshakeStep({
           />
           {result ? (
             <dl className="definition-list" data-testid="launcher-test-result">
-              <dt>{t('描述的 Operation 数量', 'Described operations')}</dt>
+              <dt>{t('描述的动作数量', 'Described actions')}</dt>
               <dd className="mono">{result.describedOperationCount ?? '—'}</dd>
               <dt>{t('检查时间', 'Checked')}</dt>
               <dd>
@@ -1533,7 +1533,16 @@ function HandshakeStep({
         </Notice>
       )}
 
-      {gate.status === 'enabled' && gate.health === 'ok' && gate.announced ? (
+      <UnusableOperationsNotice
+        health={health}
+        operations={(result ?? platform)?.unusableOperations}
+        operationCount={gate.operationCount}
+        transportKind={gate.transportKind}
+        reader={isAdmin ? 'keeper' : 'member'}
+        testId="launcher-unusable-operations"
+      />
+
+      {gate.status === 'enabled' && health === 'ok' && gate.announced ? (
         <Notice testId="launcher-handshake-ok">
           {t(
             '该门实例可用：已自注册、已启用、健康 ok。',
@@ -1546,7 +1555,11 @@ function HandshakeStep({
        *  answers the question the wizard exists for, "can MY agent use it now" (only meaningful in
        *  a workspace: `execution_readiness` is per-member). */}
       {onWorkspace ? (
-        <AgentUsabilitySection http={http} gate={gate} linkedGatekeeperId={linkedGatekeeperId} />
+        <AgentUsabilitySection
+          http={http}
+          gate={{ ...gate, health }}
+          linkedGatekeeperId={linkedGatekeeperId}
+        />
       ) : null}
     </div>
   );
@@ -1678,9 +1691,28 @@ function AgentUsabilityResult({
     outcome = (
       <Notice tone="warn" testId="launcher-agent-usability-down">
         {t(
-          `接入与授权已经就绪，但 ${gate.displayName} 现在${state}：恢复连接之前，你的智能体调用它会失败。请平台管理员检查这个门实例。`,
-          `Access and grants are in place, but ${gate.displayName} is ${state.toLowerCase()} right now: until it is back, your agent's calls to it fail. Ask a platform administrator to check the gate instance.`,
+          `接入与授权已经就绪，但 ${gate.displayName} 现在${state}：恢复连接之前，你的智能体调用它会失败。需要平台管理员检查这个门实例。`,
+          `Access and grants are in place, but ${gate.displayName} is ${state.toLowerCase()} right now: until it is back, your agent's calls to it fail. A platform administrator can check the gate instance.`,
         )}
+      </Notice>
+    );
+  } else if (
+    gate.health === 'misconfigured' &&
+    (gateRow.status === 'direct' || gateRow.status === 'via_worker')
+  ) {
+    // Legacy 1185: never 「已经可以直接调用」 a count of Operations the gate refuses some of.
+    outcome = (
+      <Notice tone="warn" testId="launcher-agent-usability-misconfigured">
+        <span>
+          {t(
+            '接入与授权已经就绪；门自己不放行的那些动作，要等它的配置改好，你的智能体才能用。',
+            'Access and grants are in place; your agent can use the actions the gate itself refuses once its configuration is corrected.',
+          )}
+          {sentenceGap(t)}
+          <RouteLink href={hrefs.gatekeeper(linkedGatekeeperId)}>
+            {t('看是哪些动作', 'See which actions')}
+          </RouteLink>
+        </span>
       </Notice>
     );
   } else if (gateRow.status === 'direct') {
@@ -1690,8 +1722,8 @@ function AgentUsabilityResult({
           <span className="chip chip-ok chip-s">{t('可直接调用', 'Direct')}</span>
           <span>
             {t(
-              `你的智能体已经可以直接调用 ${gate.displayName} 的 ${gateRow.observeOperationCount} 个只读操作。`,
-              `Your agent can already call ${gate.displayName}'s ${gateRow.observeOperationCount} read operation(s) directly.`,
+              `你的智能体已经可以直接调用 ${gate.displayName} 的 ${gateRow.observeOperationCount} 个只读动作。`,
+              `Your agent can already call ${gate.displayName}'s ${gateRow.observeOperationCount} read action(s) directly.`,
             )}
           </span>
         </span>
@@ -1721,8 +1753,8 @@ function AgentUsabilityResult({
         <div className="stack-s">
           <span>
             {t(
-              `${gate.displayName} 只声明了执行类操作，需要一个挂了它的 Worker 才能用——可以在能力目录用 ops-runner 模板直接创建一个。`,
-              `${gate.displayName} only declares execute-class operations — it needs a Worker that covers it. Create one from the ops-runner template in Catalog.`,
+              `${gate.displayName} 只声明了执行类动作，需要一个挂了它的 Worker 才能用——可以在能力目录用 ops-runner 模板直接创建一个。`,
+              `${gate.displayName} only declares execute-class actions — it needs a Worker that covers it. Create one from the ops-runner template in Catalog.`,
             )}
           </span>
           <div className="row" style={{ justifyContent: 'flex-end' }}>

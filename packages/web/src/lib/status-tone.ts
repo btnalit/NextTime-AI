@@ -211,7 +211,7 @@ export const WORKER_RUN_TONES: Readonly<Record<WorkerRunStatus, ChipStyle>> = {
   provisioning: { tone: 'neutral', label: { zh: '准备中', en: 'Provisioning' }, live: true },
   running: { tone: 'info', label: { zh: '运行中', en: 'Running' }, live: true },
   suspended: { tone: 'warn', label: { zh: '已挂起', en: 'Suspended' } },
-  terminated: { tone: 'neutral', label: { zh: '已终止', en: 'Terminated' } },
+  terminated: { tone: 'neutral', label: { zh: '已结束', en: 'Ended' } },
 };
 
 export const CONNECTION_REQUEST_TONES: Readonly<Record<ConnectionRequestStatus, ChipStyle>> = {
@@ -238,7 +238,7 @@ export const GRANT_TONES: Readonly<Record<GrantStatus, ChipStyle>> = {
  *  status in the console rather than inventing a second color system. */
 export const ROLE_TONES: Readonly<Record<Role, ChipStyle>> = {
   owner: { tone: 'accent', label: { zh: '所有者', en: 'Owner' } },
-  operator: { tone: 'info', label: { zh: '操作员', en: 'Operator' } },
+  operator: { tone: 'info', label: { zh: '运维', en: 'Operator' } },
   builder: { tone: 'info', label: { zh: '构建者', en: 'Builder' } },
   auditor: { tone: 'neutral', label: { zh: '审计员', en: 'Auditor' } },
   member: { tone: 'neutral', label: { zh: '成员', en: 'Member' } },
@@ -335,10 +335,12 @@ export function deriveSelfConnectionStatus(connection: {
 type GateHealthWire = (typeof GateHealthWireSchema.options)[number];
 export const GATE_HEALTH_TONES: Readonly<Record<GateHealthWire, ChipStyle>> = {
   ok: { tone: 'ok', label: { zh: '健康', en: 'Healthy' } },
+  // Legacy 1185: it runs, and refuses some of its own Operations (`UnusableOperationsNotice`).
+  misconfigured: { tone: 'warn', label: { zh: '配置不全', en: 'Misconfigured' } },
   unreachable: { tone: 'danger', label: { zh: '不可达', en: 'Unreachable' } },
   // #1394 UX P2: 「未授权」 also means "no Grant" (the systems checklist's 只读（未授权）), so one
   // row read 「只读（未授权） 未授权」; the gate refused the platform's credential, so say that.
-  unauthorized: { tone: 'danger', label: { zh: '凭据被拒', en: 'Credentials rejected' } },
+  unauthorized: { tone: 'danger', label: { zh: '凭证被拒', en: 'Credentials rejected' } },
   unknown: { tone: 'neutral', label: { zh: '未知', en: 'Unknown' } },
 };
 
@@ -360,7 +362,7 @@ export const CONNECTOR_MODE_TONES: Readonly<Record<ConnectorModeWire, ChipStyle>
 type ServiceHealthStatus = (typeof ServiceHealthWireSchema.shape.status.options)[number];
 export const SERVICE_HEALTH_TONES: Readonly<Record<ServiceHealthStatus, ChipStyle>> = {
   ok: { tone: 'ok', label: { zh: '健康', en: 'Healthy' } },
-  degraded: { tone: 'warn', label: { zh: '降级', en: 'Degraded' } },
+  degraded: { tone: 'warn', label: { zh: '部分可用', en: 'Degraded' } },
   down: { tone: 'danger', label: { zh: '不可用', en: 'Down' } },
   unknown: { tone: 'neutral', label: { zh: '未知', en: 'Unknown' } },
 };
@@ -412,7 +414,7 @@ export const UPDATE_FEED_TONES: Readonly<Record<PlatformUpdateFeedStatusWire, Ch
   missing: { tone: 'neutral', label: { zh: '尚未取到', en: 'Not fetched yet' } },
 };
 
-/** S11 P1-B: an install record (`ChangeSegmentWire.status`, the 能力目录 安装历史 tab). Verification
+/** S11 P1-B: an install record (`ChangeSegmentWire.status`, the 能力目录 安装记录 tab). Verification
  *  is recorded from P1-C on; until then a record stays 已应用 or becomes 已撤销. */
 export const CHANGE_SEGMENT_TONES: Readonly<Record<ChangeSegmentStatus, ChipStyle>> = {
   applied: { tone: 'ok', label: { zh: '已应用', en: 'Applied' } },

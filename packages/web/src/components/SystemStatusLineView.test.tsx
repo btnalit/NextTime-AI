@@ -51,7 +51,7 @@ describe('SystemStatusLineView', () => {
     const label = screen.getByTestId('system-status-failure');
     expect(label.textContent).toBe('智能体已暂停');
     expect(label.className).toContain('text-danger');
-    expect(row.textContent).toContain('「治理 → 评测」');
+    expect(row.textContent).toContain('「评测」');
     expect(row.textContent).not.toContain('The agent was not started');
     expect(document.querySelector('.chip')).toBeNull();
     expect(screen.queryByRole('button')).toBeNull();
