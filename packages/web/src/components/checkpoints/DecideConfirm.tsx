@@ -1,9 +1,13 @@
-import { MAX_GOAL_NOTE_CHARS, type StepApprovalDecision } from '@nexttime/shared';
+import {
+  MAX_GOAL_NOTE_CHARS,
+  type StepApprovalDecision,
+  type StepApprovalFollowingWire,
+} from '@nexttime/shared';
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { describeError } from '../../lib/errors.js';
 import { useT } from '../../lib/i18n.js';
-import { promptGoesOn, promptLine } from '../../lib/step-approvals.js';
-import { Confirm } from '../kit/confirm.js';
+import { agreeingLines, promptGoesOn, promptLine } from '../../lib/step-approvals.js';
+import { Confirm, type ImpactLine } from '../kit/confirm.js';
 import { Field, describedBy } from '../kit/field.js';
 import { StillNeeded } from '../kit/still-needed.js';
 import { Textarea } from '../kit/textarea.js';
@@ -19,6 +23,8 @@ export interface DecideConfirmProps {
   readonly onReason: (reason: string) => void;
   /** Whether the goal is paused now; `null` where that is not known (审批中心). */
   readonly paused: boolean | null;
+  /** GO19b: the actions that wait for the answer, as the card shows them. */
+  readonly following: StepApprovalFollowingWire | null;
   readonly onConfirm: () => Promise<void>;
 }
 
@@ -35,6 +41,7 @@ export function DecideConfirm({
   reason,
   onReason,
   paused,
+  following,
   onConfirm,
   ...control
 }: DecideConfirmProps) {
@@ -67,16 +74,13 @@ export function DecideConfirm({
             '目标如果正暂停着，要等请求人让它继续，才会往下走',
             'If the goal is paused, it goes on only once its requester resumes it',
           );
-  const impact = agrees
+  const impact: readonly ImpactLine[] = agrees
     ? [
         t(
           '排在这个检查点后面的步骤可以开始了；这个回答不能撤回',
           'The steps after this checkpoint may start; this answer cannot be taken back',
         ),
-        t(
-          '不批准任何动作：后面需要审批的动作仍然逐个审批',
-          'It approves no action: any that needs approval is still approved on its own',
-        ),
+        ...agreeingLines(following, t).map(({ text, tone }) => (tone ? { text, tone } : text)),
         ...(resumeLine === null ? [] : [resumeLine]),
       ]
     : [

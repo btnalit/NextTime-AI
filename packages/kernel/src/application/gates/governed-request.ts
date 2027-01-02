@@ -12,8 +12,11 @@ import {
   resolveAutoApproveLow,
 } from '../../governance/agent-profile/index.js';
 import {
+  type ActionRequestDeciders,
   type ActionRequestRow,
   NO_OPERATION_DEFINITION,
+  countDecidersOf,
+  evaluateRequest,
   requestAction,
 } from '../../governance/approval/index.js';
 import {
@@ -135,6 +138,11 @@ export type GovernedRequestOrigin =
       readonly operationDigest: string;
     };
 
+/** What of an origin the checks go by. */
+type JudgedOrigin =
+  | Exclude<GovernedRequestOrigin, { readonly kind: 'platform' }>
+  | Pick<Extract<GovernedRequestOrigin, { readonly kind: 'platform' }>, 'kind' | 'operationDigest'>;
+
 export interface GovernedRequestInput {
   readonly origin: GovernedRequestOrigin;
   /** The Principal the request is made for. */
@@ -209,15 +217,24 @@ export async function principalRoleOf(
   return role;
 }
 
-/** Raises one governed request — see the module comment. Runs in the caller's transaction and calls
- *  no gate; whatever follows the request (its execution, its approval card) is the caller's. */
-export async function raiseGovernedRequest(
+/** A request as it would be written: on which gate, under which scope, and what the Operation called
+ *  decides of it. */
+interface JudgedRequest {
+  readonly gatekeeper: GatekeeperRecord;
+  readonly requesterScope: CapabilityScope;
+  readonly principalAutoApproveLowEnabled: boolean;
+  readonly classified: ClassifiedOperation;
+}
+
+/** Everything that decides whether the request `input` describes is made, and as what — see the
+ *  module comment. Only reads, and takes no lock. */
+async function judgeRequest(
   client: PoolClient,
   workspaceId: string,
-  input: GovernedRequestInput,
-): Promise<GovernedRequestResult> {
+  input: Omit<GovernedRequestInput, 'origin'> & { readonly origin: JudgedOrigin },
+): Promise<JudgedRequest | { readonly refusal: GovernedRequestRefusal }> {
   const { origin, onBehalfOf, gatekeeperId, operationName, params } = input;
-  if (origin.kind !== 'human') await assertIssuingAuthorityHeld(client, workspaceId, onBehalfOf);
+  const refused = (refusal: GovernedRequestRefusal) => ({ refusal });
 
   // R-35: whoever asks, the role of the member asked for, read now — an `auditor` never reaches a
   // Gatekeeper, granted or not.
@@ -326,6 +343,22 @@ export async function raiseGovernedRequest(
     };
   }
 
+  return { gatekeeper, requesterScope, principalAutoApproveLowEnabled, classified };
+}
+
+/** Raises one governed request — see the module comment. Runs in the caller's transaction and calls
+ *  no gate; whatever follows the request (its execution, its approval card) is the caller's. */
+export async function raiseGovernedRequest(
+  client: PoolClient,
+  workspaceId: string,
+  input: GovernedRequestInput,
+): Promise<GovernedRequestResult> {
+  const { origin, onBehalfOf, gatekeeperId, operationName, params } = input;
+  if (origin.kind !== 'human') await assertIssuingAuthorityHeld(client, workspaceId, onBehalfOf);
+  const judged = await judgeRequest(client, workspaceId, input);
+  if ('refusal' in judged) return refused(judged.refusal);
+  const { gatekeeper, requesterScope, principalAutoApproveLowEnabled, classified } = judged;
+
   // #1746 review: a Handle caller's request is written only while the Handle it was made with is
   // live, and a revocation that comes after it waits for it (`holdCallerHandle`). A crash retry
   // decides whether to run the Worker again from the requests its run tree made, in the transaction
@@ -374,6 +407,59 @@ export async function raiseGovernedRequest(
     actionRequest,
     gatekeeper,
     awaitDecision: classified.awaitDecision,
+  };
+}
+
+/** What the platform would come to, were it to ask for an operation step's action now. */
+export type OperationRequestForecast =
+  /** It would not ask, and the goal would pause there. */
+  | { readonly kind: 'refused'; readonly refusal: GovernedRequestRefusal }
+  /** It would, and nobody would be asked about it. */
+  | { readonly kind: 'unasked' }
+  /** It would, and a person would have to approve it — so many could. */
+  | { readonly kind: 'needs_approval'; readonly deciders: ActionRequestDeciders };
+
+/**
+ * GO19b: what {@link raiseGovernedRequest} would do with a request of the platform for
+ * `onBehalfOf`, by the same checks, before there is one — for the hints of a plan and the card of a
+ * checkpoint. A forecast and no promise: grants, rules and definitions change until the step is
+ * reached, and the request itself is judged then. `params` may lack what is not known yet; a value
+ * put in later can only add an approval, never lift one.
+ */
+export async function foreseeOperationRequest(
+  client: PoolClient,
+  workspaceId: string,
+  input: Omit<GovernedRequestInput, 'origin'> & { readonly operationDigest: string },
+): Promise<OperationRequestForecast> {
+  const { operationDigest, ...request } = input;
+  const judged = await judgeRequest(client, workspaceId, {
+    ...request,
+    origin: { kind: 'platform', operationDigest },
+  });
+  if ('refusal' in judged) return { kind: 'refused', refusal: judged.refusal };
+  const { classified, requesterScope, principalAutoApproveLowEnabled } = judged;
+  const { decision, requesterCanApprove } = await evaluateRequest(client, workspaceId, {
+    gatekeeperId: input.gatekeeperId,
+    actionKind: input.operationName,
+    blastRadius: classified.blastRadius,
+    operationAutoApprovable: classified.autoApprovable,
+    mcpTrustBlocked: classified.mcpTrustBlocked,
+    params: input.params,
+    operationDigest: classified.operationDigest,
+    requesterScope,
+    principalAutoApproveLowEnabled,
+  });
+  if (decision === 'allow') return { kind: 'unasked' };
+  // The one thing a policy denies, and `judgeRequest` has refused it already.
+  if (decision === 'deny') return { kind: 'refused', refusal: { reason: 'gate_not_granted' } };
+  return {
+    kind: 'needs_approval',
+    deciders: await countDecidersOf(client, workspaceId, {
+      actionKind: input.operationName,
+      resourceScope: input.gatekeeperId,
+      onBehalfOf: input.onBehalfOf,
+      requesterCanApprove,
+    }),
   };
 }
 
@@ -458,7 +544,7 @@ async function personMayActOn(
 async function requesterScopeOf(
   client: PoolClient,
   workspaceId: string,
-  origin: GovernedRequestOrigin,
+  origin: JudgedOrigin,
   onBehalfOf: string,
   role: Role,
   gatekeeperId: string,

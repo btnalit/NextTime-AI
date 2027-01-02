@@ -2550,7 +2550,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
     expect(steps[0]?.textContent).not.toContain('尝试');
     expect(steps[1]?.textContent).toContain('尝试 0/3');
     const act = within(steps[1] as HTMLElement).getByTestId('goal-step-operation');
-    expect(act.textContent).toContain('执行 cert.replace；确认计划不等于批准这个动作');
+    expect(act.textContent).toContain('执行 cert.replace。确认计划不等于批准它：');
     expect(act.textContent).toContain('来自步骤 fetch 输出的');
     expect(act.textContent).toContain('结果不明时平台这样核对：');
     expect(act.textContent).toContain('web-1');
@@ -2559,9 +2559,8 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
     expect((revise as HTMLButtonElement).disabled).toBe(true);
     expect(
       document.getElementById(revise.getAttribute('aria-describedby') ?? '')?.textContent,
-    ).toBe('修订计划…：计划里有这个版本的平台不执行的动作步，编辑器装不下它：等平台升级后再修订。');
-    expect(document.body.textContent).toContain(
-      '步骤「act」是动作步，这个版本的平台不执行这种步骤',
+    ).toBe(
+      '修订计划…：计划里有动作步，编辑器还装不下它：可以继续这个目标，或者取消它，在对话里让智能体重新提一个。',
     );
   });
 

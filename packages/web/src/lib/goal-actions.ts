@@ -9,7 +9,7 @@ import { goalWorkStarted } from './check-baselines.js';
 import { runningPlanningRound } from './goal-planner.js';
 import {
   type ObjectNames,
-  laterVersionPart,
+  hasLaterVersionCheck,
   planCheckSentence,
   roundCheckSentence,
 } from './goals.js';
@@ -118,28 +118,20 @@ export function goalOperations(
     -readonly [K in keyof GoalOperations]: GoalOperations[K];
   } = {};
   const open = { disabledReason: null };
-  // GO19, OC-0: what a later version put in the plan, this one shows but neither starts nor edits.
-  const later = laterVersionPart(detail.planRevision.plan);
+  // OC-0: a check a later version put in the plan, this one shows but neither starts nor edits.
+  const later = hasLaterVersionCheck(detail.planRevision.plan);
 
   switch (detail.status) {
     case 'proposed':
       if (requester) {
-        ops.confirm =
-          later === 'step'
-            ? {
-                disabledReason: t(
-                  '计划里有这个版本的平台不执行的动作步：等平台升级后再确认，或者驳回它。',
-                  'The plan has an action step, which this version of the platform does not run: confirm it once the platform is upgraded, or reject it.',
-                ),
-              }
-            : later === 'check'
-              ? {
-                  disabledReason: t(
-                    '计划里有这个版本的平台不做的读数对照检查：等平台升级后再确认，或者驳回它。',
-                    'The plan has a check that compares readings, which this version of the platform does not make: confirm it once the platform is upgraded, or reject it.',
-                  ),
-                }
-              : open;
+        ops.confirm = later
+          ? {
+              disabledReason: t(
+                '计划里有这个版本的平台不做的读数对照检查：等平台升级后再确认，或者驳回它。',
+                'The plan has a check that compares readings, which this version of the platform does not make: confirm it once the platform is upgraded, or reject it.',
+              ),
+            }
+          : open;
       }
       if (stopper) ops.reject = open;
       break;
@@ -169,23 +161,22 @@ export function goalOperations(
           : open;
       }
       if (requester) {
-        // Nor does the plan editor hold such a step, or send such a check.
-        ops.revise =
-          later === 'step'
+        // Nor does the plan editor send such a check, or hold an operation step yet (GO19b).
+        ops.revise = later
+          ? {
+              disabledReason: t(
+                '计划里有这个版本的平台不做的读数对照检查，编辑器装不下它：等平台升级后再修订。',
+                'The plan has a check that compares readings, which this version of the platform does not make and its editor cannot hold: revise it once the platform is upgraded.',
+              ),
+            }
+          : detail.planRevision.plan.steps.some((step) => step.kind === 'operation')
             ? {
                 disabledReason: t(
-                  '计划里有这个版本的平台不执行的动作步，编辑器装不下它：等平台升级后再修订。',
-                  'The plan has an action step, which this version of the platform does not run and its editor cannot hold: revise it once the platform is upgraded.',
+                  '计划里有动作步，编辑器还装不下它：可以继续这个目标，或者取消它，在对话里让智能体重新提一个。',
+                  'The plan has an action step, which the editor does not hold yet: resume the goal, or cancel it and ask the agent in a chat for a new one.',
                 ),
               }
-            : later === 'check'
-              ? {
-                  disabledReason: t(
-                    '计划里有这个版本的平台不做的读数对照检查，编辑器装不下它：等平台升级后再修订。',
-                    'The plan has a check that compares readings, which this version of the platform does not make and its editor cannot hold: revise it once the platform is upgraded.',
-                  ),
-                }
-              : open;
+            : open;
       }
       if (owner && !requester && !held) ops.hold = open;
       if (owner && held) ops.release = open;

@@ -4,6 +4,7 @@ import { useAnsweredFilter } from '../../hooks/useAnsweredFilter.js';
 import { useCanOpen } from '../../hooks/useCanOpen.js';
 import { useCapabilityList } from '../../hooks/useCapability.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
+import { decidersText } from '../../lib/action-deciders.js';
 import { chatTitle } from '../../lib/chat-lifecycle.js';
 import type { CapabilityCaller, PushSource } from '../../lib/clients.js';
 import { decisionReasonText } from '../../lib/decision-reason.js';
@@ -21,7 +22,6 @@ import {
   MY_REQUEST_VIEWS,
   type MyRequestView,
   askedText,
-  decidersText,
   endedAt,
   waitsForText,
 } from '../../lib/my-requests.js';

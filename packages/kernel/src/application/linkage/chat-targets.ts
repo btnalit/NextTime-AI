@@ -8,7 +8,7 @@ import {
   normalizeChatTitle,
   requireChatAccess,
 } from '../chat/index.js';
-import { getGoalRun } from '../goal/index.js';
+import { getGoalRun, getStepRun } from '../goal/index.js';
 import { readTaskGoalStep, taskForWorkerRun } from '../task/index.js';
 
 /**
@@ -55,7 +55,7 @@ export async function resolveDefaultChat(
  * re-derived per event the way `resolveDefaultChat`'s "most recently created Chat" rule is, which
  * can drift to a different Chat if `principalId` creates a new one between the `pending` and
  * `updated` events. Falls back to `resolveRequesterChat` (the requester) / `resolveDefaultChat`
- * (anyone else: pass `parentWorkerRunId: null`) only when no pending message is found (e.g. a
+ * (anyone else: pass `madeBy: null`) only when no pending message is found (e.g. a
  * pre-fix ActionRequest that has no `system.action_pending` row to pin to).
  */
 export async function resolveActionRequestChat(
@@ -63,7 +63,7 @@ export async function resolveActionRequestChat(
   workspaceId: string,
   principalId: string,
   actionRequestId: string,
-  parentWorkerRunId: string | null,
+  madeBy: RequestOrigin | null,
 ): Promise<ChatRow> {
   const pinnedChatId = await findChatIdForActionPending(
     client,
@@ -72,26 +72,38 @@ export async function resolveActionRequestChat(
     actionRequestId,
   );
   if (pinnedChatId) return requireChatAccess(client, workspaceId, pinnedChatId);
-  return resolveRequesterChat(client, workspaceId, principalId, parentWorkerRunId);
+  return resolveRequesterChat(client, workspaceId, principalId, madeBy);
+}
+
+/** What an ActionRequest's row says of where it came from. */
+export interface RequestOrigin {
+  readonly parentWorkerRunId: string | null;
+  readonly stepRunId: string | null;
 }
 
 /**
  * The Chat an ActionRequest belongs to for its requester (2026-10-02 review R-57, decision D-23:
  * "items belong to the chat that started them"): a Worker raises it (`parent_worker_run_id`), so it
- * is the Chat of that Worker's Task — `resolveTaskChat`, the Chat whose Turn invoked the Worker.
- * `resolveDefaultChat` when there is no Worker parent (a human-channel `request_action`), when the
- * Task is not `principalId`'s own, or when `parentWorkerRunId` is `null` because the caller is
- * resolving for a holder rather than the requester. Same caller contract as `resolveTaskChat`.
+ * is the Chat of that Worker's Task — `resolveTaskChat`, the Chat whose Turn invoked the Worker;
+ * the platform raises it for an operation step of a goal (GO19b: `step_run_id` and no Worker), so it
+ * is the goal's — `resolveGoalChat`. `resolveDefaultChat` when neither is behind it (a human-channel
+ * `request_action`), when the Task or goal is not `principalId`'s own, or when `madeBy` is `null`
+ * because the caller is resolving for a holder rather than the requester. Same caller contract as
+ * `resolveTaskChat`.
  */
 export async function resolveRequesterChat(
   client: PoolClient,
   workspaceId: string,
   principalId: string,
-  parentWorkerRunId: string | null,
+  madeBy: RequestOrigin | null,
 ): Promise<ChatRow> {
-  if (parentWorkerRunId) {
-    const task = await taskForWorkerRun(client, workspaceId, parentWorkerRunId);
+  if (madeBy?.parentWorkerRunId) {
+    const task = await taskForWorkerRun(client, workspaceId, madeBy.parentWorkerRunId);
     if (task && task.onBehalfOf === principalId) return resolveTaskChat(client, workspaceId, task);
+  } else if (madeBy?.stepRunId) {
+    const step = await getStepRun(client, workspaceId, madeBy.stepRunId);
+    const goal = step && (await getGoalRun(client, workspaceId, step.goalRunId));
+    if (goal && goal.onBehalfOf === principalId) return resolveGoalChat(client, workspaceId, goal);
   }
   return resolveDefaultChat(client, workspaceId, principalId);
 }
@@ -210,6 +222,32 @@ export async function readSourceChatsOfWorkerRuns(
     [workspaceId, [...new Set(workerRunIds)], principalId],
   );
   return new Map(result.rows.map((row) => [row.worker_run_id, { id: row.id, title: row.title }]));
+}
+
+/** {@link readSourceChatsOfWorkerRuns} for the requests the platform raised for an operation step of
+ *  a goal (GO19b), by the step's StepRun: the goal's Chat, by the same origins as `resolveGoalChat`. */
+export async function readSourceChatsOfGoalSteps(
+  client: PoolClient,
+  workspaceId: string,
+  principalId: string,
+  stepRunIds: readonly string[],
+): Promise<ReadonlyMap<string, SourceChat>> {
+  if (stepRunIds.length === 0) return new Map();
+  const result = await client.query<{ step_run_id: string; id: string; title: string | null }>(
+    `select p.id as step_run_id, c.id, c.title
+       from step_runs p
+       join goal_runs g on g.workspace_id = p.workspace_id and g.id = p.goal_run_id
+       left join triggers s on s.workspace_id = g.workspace_id and s.id = g.trigger_id
+       left join activities proposed
+         on proposed.workspace_id = g.workspace_id and proposed.id = g.originated_in_turn_id
+       join chats c
+         on c.workspace_id = p.workspace_id and c.id = coalesce(s.chat_id, proposed.chat_id)
+      where p.workspace_id = $1 and p.id = any($2::uuid[])
+        and g.on_behalf_of = $3::uuid and c.owner_principal_id = $3::uuid
+        and c.agent_kind = 'entry'`,
+    [workspaceId, [...new Set(stepRunIds)], principalId],
+  );
+  return new Map(result.rows.map((row) => [row.step_run_id, { id: row.id, title: row.title }]));
 }
 
 async function triggerChatId(

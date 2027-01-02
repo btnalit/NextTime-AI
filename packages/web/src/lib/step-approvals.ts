@@ -2,6 +2,8 @@ import { type ApprovalPlanStep, DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS } from '@n
 import type {
   GoalDetailWire,
   PreviousStepApprovalWire,
+  StepApprovalActionWire,
+  StepApprovalFollowingWire,
   StepApprovalPersonWire,
   StepApprovalPromptAuthor,
   StepApprovalWire,
@@ -302,4 +304,162 @@ export function canBeAskedAgain(run: StepRunWire): boolean {
     run.status === 'failed' &&
     run.failureCategory === 'not_approved'
   );
+}
+
+/** An action behind a checkpoint, by name: 「restart（cert-gate）」, with its step where given. */
+export function followingActionName(
+  action: Pick<StepApprovalActionWire, 'gatekeeperId' | 'gatekeeperName' | 'operationName'>,
+  t: Translate,
+  stepKey?: string,
+): string {
+  const gate = action.gatekeeperName ?? shortId(action.gatekeeperId);
+  const [zh, en] = stepKey === undefined ? ['', ''] : [`，步骤 ${stepKey}`, `, step ${stepKey}`];
+  return t(`${action.operationName}（${gate}${zh}）`, `${action.operationName} (${gate}${en})`);
+}
+
+/** GO19b: where a value an action behind a checkpoint takes from an earlier step comes from, and
+ *  whether who answers sees it. */
+export function followingBindingText(
+  { to, from, path, value }: StepApprovalActionWire['bindings'][number],
+  t: Translate,
+): string {
+  const source = [
+    `参数 ${to} 取自步骤 ${from} 交回的 ${path}`,
+    `Parameter ${to} is ${path} of what step ${from} hands back`,
+  ] as const;
+  switch (value) {
+    case 'known':
+      return t(source[0], source[1]);
+    case 'later':
+      return t(
+        `${source[0]}：执行时才知道，现在看不到`,
+        `${source[1]}: known only when it runs, so you cannot see it now`,
+      );
+    case 'unavailable':
+      return t(
+        `${source[0]}：那里取不到，这一步不会开始`,
+        `${source[1]}: there is nothing to take, so this step would not start`,
+      );
+    case 'unread':
+      return t(
+        `${source[0]}：这个检查点后面要取的值太多，这里没有读，不知道取不取得到`,
+        `${source[1]}: too many values are taken behind this checkpoint, so this one was not read and may be missing`,
+      );
+  }
+}
+
+/** A line about what agreeing at a checkpoint does; one with a `tone` stands out. */
+export interface AgreeingLine {
+  readonly key:
+    | 'unasked'
+    | 'unasked_later'
+    | 'elsewhere'
+    | 'would_not_start'
+    | 'approval'
+    | 'otherwise';
+  readonly text: string;
+  readonly tone?: 'warn';
+}
+
+/**
+ * GO19b (design §8.4, §14): what agreeing does to the actions behind the checkpoint, each kind in one
+ * line — first those nobody is asked about again, for which this answer is the last word: the ones
+ * that run at once, then the ones other steps come before. Of actions the card does not describe it
+ * says that it does not say. An answer approves no action (I-G12); where the card lists none that is
+ * asked about, that is said of whatever comes later in the plan.
+ */
+export function agreeingLines(
+  following: StepApprovalFollowingWire | null,
+  t: Translate,
+): readonly AgreeingLine[] {
+  const actions = following?.actions ?? [];
+  const elsewhere = following?.elsewhere ?? 0;
+  const names = actions.map((action) => followingActionName(action, (zh) => zh));
+  /** Two steps that call the same action are told apart by their keys. */
+  const called = (action: StepApprovalActionWire, name: Translate): string => {
+    const own = followingActionName(action, (zh) => zh);
+    const twice = names.filter((other) => other === own).length > 1;
+    return followingActionName(action, name, twice ? action.stepKey : undefined);
+  };
+  const named = (
+    asks: StepApprovalActionWire['asks'],
+    afterOthers?: boolean,
+  ): readonly [string, string, number] => {
+    const own = actions.filter(
+      (action) =>
+        action.asks === asks && (afterOthers === undefined || action.afterOthers === afterOthers),
+    );
+    return [
+      own.map((action) => `「${called(action, (zh) => zh)}」`).join('、'),
+      own.map((action) => `“${called(action, (_zh, en) => en)}”`).join(', '),
+      own.length,
+    ];
+  };
+  const [unaskedZh, unaskedEn, unasked] = named('nobody', false);
+  const [laterZh, laterEn, later] = named('nobody', true);
+  const [approvalZh, approvalEn, approval] = named('approval');
+  const [stoppedZh, stoppedEn, stopped] = named('would_not_start');
+  return [
+    ...(unasked > 0
+      ? [
+          {
+            key: 'unasked' as const,
+            tone: 'warn' as const,
+            text: t(
+              `${unaskedZh}按现在的规则不需要审批：同意之后会直接执行，不再问人`,
+              `${unaskedEn} ${unasked === 1 ? 'needs' : 'need'} no approval by the rules in force now: once you agree, ${unasked === 1 ? 'it runs' : 'they run'} and nobody is asked again`,
+            ),
+          },
+        ]
+      : []),
+    ...(later > 0
+      ? [
+          {
+            key: 'unasked_later' as const,
+            tone: 'warn' as const,
+            text: t(
+              `${laterZh}按现在的规则${unasked > 0 ? '也' : ''}不需要审批：同意之后，计划走到那一步就直接执行，不再问人`,
+              `${laterEn} ${later === 1 ? 'needs' : 'need'} no approval by the rules in force now${unasked > 0 ? ' either' : ''}: once you agree, ${later === 1 ? 'it runs' : 'they run'} when the plan gets there, and nobody is asked again`,
+            ),
+          },
+        ]
+      : []),
+    ...(elsewhere > 0
+      ? [
+          {
+            key: 'elsewhere' as const,
+            text: t(
+              `${actions.length > 0 ? '另有' : '后面有'} ${elsewhere} 个动作在你不能审批的门上，执行前还问不问人，这里不写`,
+              `${elsewhere} ${actions.length > 0 ? 'more ' : ''}${elsewhere === 1 ? 'action is' : 'actions are'} on gates whose actions you may not approve; whether anybody is asked before ${elsewhere === 1 ? 'it runs' : 'they run'} is not said here`,
+            ),
+          },
+        ]
+      : []),
+    ...(stopped > 0
+      ? [
+          {
+            key: 'would_not_start' as const,
+            text: t(
+              `${stoppedZh}按现在的情况不会开始：目标会停在那一步等人处理`,
+              `${stoppedEn} would not start as things are: the goal would pause at that step for a person`,
+            ),
+          },
+        ]
+      : []),
+    approval > 0
+      ? {
+          key: 'approval' as const,
+          text: t(
+            `同意只让计划往下走，不批准任何动作：${approvalZh}执行时还要单独审批`,
+            `Agreeing only lets the plan go on and approves no action: ${approvalEn} still ${approval === 1 ? 'needs its own approval' : 'need their own approval'} when the plan gets there`,
+          ),
+        }
+      : {
+          key: 'otherwise' as const,
+          text: t(
+            '同意只让计划往下走，不批准任何动作；后面的动作要不要审批，按审批规则决定',
+            'Agreeing only lets the plan go on and approves no action; the approval rules decide which of the later actions need approval',
+          ),
+        },
+  ];
 }

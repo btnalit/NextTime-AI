@@ -32,7 +32,7 @@ describe('lib/goal-actions', () => {
     expect(ops(proposed, BOB)).toEqual([]);
   });
 
-  it('GO19: a plan with an operation step is neither confirmed nor revised here; one with a checkpoint is', () => {
+  it('GO19b: a plan with an operation step is confirmed here and not revised yet; one with a checkpoint is both', () => {
     const base = goalDetail();
     const withStep = (step: PlanStep, overrides: Partial<GoalDetailWire>) =>
       goalDetail({
@@ -58,19 +58,17 @@ describe('lib/goal-actions', () => {
     };
     const proposal = { status: 'proposed', currentRevision: null } as const;
     expect(ops(withStep(act, proposal), ALICE)).toEqual(['confirm', 'reject']);
-    expect(goalOperations(withStep(act, proposal), ALICE, zh).confirm?.disabledReason).toMatch(
-      /^计划里有这个版本的平台不执行的动作步/,
-    );
+    expect(goalOperations(withStep(act, proposal), ALICE, zh).confirm?.disabledReason).toBeNull();
     expect(goalOperations(withStep(go, proposal), ALICE, zh).confirm?.disabledReason).toBeNull();
     const paused = { status: 'paused', pauseReason: 'needs_decision' } as const;
     expect(ops(withStep(go, paused), ALICE)).toContain('revise');
     const stopped = withStep(act, paused);
-    // Shown, and why it waits: what the page says elsewhere sends its requester to it.
+    // Shown, and why not: what the page says elsewhere sends its requester to it.
     expect(goalOperations(stopped, ALICE, zh).revise?.disabledReason).toMatch(
-      /^计划里有这个版本的平台不执行的动作步，编辑器装不下它/,
+      /^计划里有动作步，编辑器还装不下它/,
     );
     expect(ops(stopped, OWNER)).not.toContain('revise');
-    // What is left to its requester: resume after an upgrade, or stop it.
+    // What is left to its requester.
     expect(ops(stopped, ALICE)).toEqual(expect.arrayContaining(['resume', 'cancel']));
   });
 

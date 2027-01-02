@@ -29,13 +29,19 @@ export function StepKindChip({ kind, t }: { readonly kind: GoalStepKind; readonl
 export function StepKindFields({
   step,
   gateNames,
+  foreseen = false,
   t,
 }: {
   readonly step: PlanStep;
   readonly gateNames: ReadonlyMap<string, string>;
+  /** GO19b: a hint beside it says what becomes of its action — nothing here says it again, or
+   *  otherwise (UX on #2066). */
+  readonly foreseen?: boolean;
   readonly t: Translate;
 }) {
-  if (step.kind === 'operation') return <OperationFields step={step} gateNames={gateNames} t={t} />;
+  if (step.kind === 'operation') {
+    return <OperationFields step={step} gateNames={gateNames} foreseen={foreseen} t={t} />;
+  }
   if (step.kind === 'approval') return <ApprovalFields step={step} gateNames={gateNames} t={t} />;
   return null;
 }
@@ -43,10 +49,12 @@ export function StepKindFields({
 function OperationFields({
   step,
   gateNames,
+  foreseen,
   t,
 }: {
   readonly step: OperationPlanStep;
   readonly gateNames: ReadonlyMap<string, string>;
+  readonly foreseen: boolean;
   readonly t: Translate;
 }) {
   const { operation, params, bindings, reconcile } = step;
@@ -55,10 +63,15 @@ function OperationFields({
   return (
     <div className="stack-s" data-testid="goal-step-operation">
       <span>
-        {t(
-          `在门「${gate}」上执行 ${operation.name}；确认计划不等于批准这个动作，发起时照常按策略决定要不要审批。`,
-          `Runs ${operation.name} on gate “${gate}”. Confirming the plan does not approve this action: policy decides about approval when it is raised.`,
-        )}
+        {foreseen
+          ? t(
+              `在门「${gate}」上执行 ${operation.name}。`,
+              `Runs ${operation.name} on gate “${gate}”.`,
+            )
+          : t(
+              `在门「${gate}」上执行 ${operation.name}。确认计划不等于批准它：要不要人审批，执行到这一步时按审批规则决定。`,
+              `Runs ${operation.name} on gate “${gate}”. Confirming the plan does not approve it: the approval rules decide when the plan gets there whether somebody has to.`,
+            )}
       </span>
       {bindings ? (
         <ul className="stack-s wrap-anywhere text-small text-3">

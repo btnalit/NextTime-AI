@@ -10,6 +10,7 @@ import {
   SessionKindSchema,
 } from '../enums.js';
 import { HANDLE_HOLDERS } from '../handle-token.js';
+import { ActionRequestDecidersWireSchema } from './action-deciders.js';
 import { FromTriggerWireSchema } from './trigger.js';
 
 /**
@@ -201,22 +202,6 @@ export const ActionRequestWireSchema = z
   })
   .strict();
 export type ActionRequestWire = z.infer<typeof ActionRequestWireSchema>;
-
-/**
- * C-017: who could decide a request that waits, counted now — never who they are (`list_principals`
- * is an operator's read; the requester asks the workspace, by role). `owners`: every owner;
- * `operators`: the operators whose grant covers it (I14). People only, active only, and without the
- * requester, whom `requesterMayDecide` is about. Both 0 with `requesterMayDecide: false`: nobody can,
- * and the request waits until it expires.
- */
-export const ActionRequestDecidersWireSchema = z
-  .object({
-    owners: z.number().int().nonnegative(),
-    operators: z.number().int().nonnegative(),
-    requesterMayDecide: z.boolean(),
-  })
-  .strict();
-export type ActionRequestDecidersWire = z.infer<typeof ActionRequestDecidersWireSchema>;
 
 /**
  * C-017: an ActionRequest as the person it was made for reads it (`list_my_action_requests`), to

@@ -120,7 +120,7 @@ describe('goal operations on the goal page (S11 GO6)', () => {
       expect.arrayContaining([
         '检查点 look 会问「对吗？」，由你决定，最多等 24 小时',
         '检查点 go 会问「三台都换吗？ 包括 web-3。」，由你以外、能审批门「cert-gate」动作的人决定，最多等 1 小时',
-        '检查点没有人同意，后面的步骤就不开始，目标暂停；它不批准任何动作',
+        '检查点没有人同意，等它的步骤就不开始，目标暂停；它不批准任何动作',
       ]),
     );
   });
@@ -369,6 +369,113 @@ describe('goal operations on the goal page (S11 GO6)', () => {
         /注意：步骤「apply」的 Worker 要操作门「cert-gate」，请求人现在没有这个门的权限.*可以由工作区所有者在「成员」给请求人开通/,
       ),
     );
+  });
+
+  it('GO19b: the confirmation card sums up the plan’s actions, and marks the one nobody is asked about again', async () => {
+    const base = goalDetail();
+    const act = (key: string) => ({
+      key,
+      kind: 'operation' as const,
+      operation: { gatekeeperId: GATE_ID, name: `cert.${key}` },
+    });
+    const about = (key: string) => ({
+      message: 'm',
+      stepKey: key,
+      operationName: `cert.${key}`,
+      gatekeeperIds: [GATE_ID],
+    });
+    const detail = goalDetail({
+      status: 'proposed',
+      currentRevision: null,
+      confirmedAt: null,
+      planRevision: {
+        ...base.planRevision,
+        status: 'proposed',
+        plan: { ...base.planRevision.plan, steps: [act('renew'), act('reload')] },
+        hints: [
+          { code: 'step_action_unasked', ...about('renew') },
+          {
+            code: 'step_action_needs_approval',
+            ...about('reload'),
+            deciders: { owners: 1, operators: 0, requesterMayDecide: false },
+          },
+        ],
+      },
+    });
+    renderPage(scriptedHttp(handlers(detail, workspace('p-alice', 'member'))));
+    // The steps card tells them apart too.
+    const notes = await screen.findAllByTestId('goal-step-hint');
+    expect(notes.map((note) => note.dataset.tone)).toEqual(['warn', 'info']);
+    fireEvent.click(await screen.findByTestId('goal-op-confirm'));
+    const confirm = await screen.findByTestId('goal-op-confirm-confirm');
+    const impact = within(confirm).getByTestId('confirm-impact');
+    await waitFor(() => expect(impact.textContent).toContain('门「cert-gate」'));
+    const lines = [...impact.querySelectorAll('li')].map((line) => line.textContent ?? '');
+    // What nobody is asked about comes first and stands out, the count included: on a phone the
+    // rest is below the fold (UX on #2066).
+    expect(lines.slice(1, 3)).toEqual([
+      '计划里有 2 个动作：1 个直接执行，不再问人；1 个执行前还要审批',
+      expect.stringMatching(
+        /^注意：步骤「renew」要在门「cert-gate」上执行 cert.renew：.*会直接执行，不再问人。$/,
+      ),
+    ]);
+    expect(
+      [...impact.querySelectorAll('[data-tone="warn"]')].map((line) => line.textContent),
+    ).toEqual(lines.slice(1, 3));
+    expect(lines.at(-1)).toMatch(/^步骤「reload」.*会停下来等审批，能批的人：所有者 1 人。$/);
+  });
+
+  it('GO19b: refused for an action redefined while the page was open, it reads the goal again and says which step and why (UX on #2066)', async () => {
+    const base = goalDetail();
+    const action = {
+      key: 'renew',
+      kind: 'operation' as const,
+      operation: { gatekeeperId: GATE_ID, name: 'cert.renew' },
+    };
+    const about = {
+      message: 'step "renew": …',
+      stepKey: 'renew',
+      gatekeeperIds: [GATE_ID],
+      operationName: 'cert.renew',
+    };
+    const asRead = (code: 'step_action_unasked' | 'step_operation_changed') =>
+      goalDetail({
+        status: 'proposed',
+        currentRevision: null,
+        confirmedAt: null,
+        steps: [],
+        planRevision: {
+          ...base.planRevision,
+          status: 'proposed',
+          plan: { ...base.planRevision.plan, steps: [action] },
+          hints: [{ code, ...about }],
+        },
+      });
+    let redefined = false;
+    renderPage(
+      scriptedHttp({
+        ...handlers(asRead('step_action_unasked'), workspace('p-alice', 'member'), {
+          confirm_goal: () => {
+            redefined = true;
+            throw new HttpError('capability_error', 'the plan no longer passes', 'invalid_params');
+          },
+        }),
+        get_goal: () => asRead(redefined ? 'step_operation_changed' : 'step_action_unasked'),
+      }),
+    );
+    fireEvent.click(await screen.findByTestId('goal-op-confirm'));
+    const confirm = await screen.findByTestId('goal-op-confirm-confirm');
+    fireEvent.click(within(confirm).getByTestId('confirm-button'));
+    await waitFor(() =>
+      expect(confirm.textContent).toContain(
+        '步骤「renew」要执行的动作换过定义，确认没有通过，这个提议不能再确认了。',
+      ),
+    );
+    expect(confirm.textContent).not.toContain('具体问题见技术细节');
+    // The step on the page says the same, not what it said before.
+    const step = screen.getByTestId('goal-step');
+    expect(within(step).getByTestId('goal-step-hint-chip').textContent).toBe('动作的定义换过');
+    expect(screen.queryByText('直接执行，不再问人')).toBeNull();
   });
 
   it('S11 GO8a: confirming a proposal whose model the catalog dropped since says it can be confirmed once offered again (UX on #853)', async () => {

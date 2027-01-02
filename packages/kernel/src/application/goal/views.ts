@@ -39,8 +39,9 @@ import {
   type GoalAcceptanceView,
   readGoalAcceptance,
 } from './acceptance.js';
+import { foreseePlanActions } from './action-hints.js';
 import { planApprovalHints } from './approval-hints.js';
-import { planBindingHints } from './bindings.js';
+import { judging, planBindingHints } from './bindings.js';
 import { readCancelLeftovers } from './cancelling.js';
 import { type CitedPrecedentView, readCitedPrecedents } from './cited-precedents.js';
 import { planContractHints } from './contract-hints.js';
@@ -723,6 +724,22 @@ async function planRevisionView(
     live,
     kept,
   } = await stepsToCheck(client, workspaceId, goal, revision, plan);
+  const starting = plan.steps
+    .filter((step) => step.kind !== 'approval')
+    .filter((step) => checkedKeys.has(step.key));
+  // First of the two to judge the values taken from earlier steps: it begins with the steps the run
+  // tried to start, and the read judges only so much.
+  const judged = judging(client, workspaceId, kept);
+  const bindings = await planBindingHints(judged, starting);
+  // GO19b: what the operation steps among them would meet when the platform asks for their action.
+  const actions = await foreseePlanActions(
+    client,
+    workspaceId,
+    goal.onBehalfOf,
+    plan,
+    checkedKeys,
+    judged,
+  );
   // GO19: only a Worker step has a Worker to check.
   const checked = plan.steps.filter(isWorkerPlanStep).filter((step) => checkedKeys.has(step.key));
   // S11 GO8b: a step whose trial a person approved starts with that approval — not hinted.
@@ -751,7 +768,6 @@ async function planRevisionView(
     const last = await readStepAttemptTask(client, workspaceId, step.id, step.attemptCount);
     if (last?.runConfig) previousAttempts.set(key, last.runConfig);
   }
-  const bindings = await planBindingHints(client, workspaceId, checked, kept);
   return {
     revision,
     plan: planAsRead(plan),
@@ -775,12 +791,14 @@ async function planRevisionView(
               maxWallClockSeconds: goal.budget.maxWallClockSeconds,
               goalRunId: goal.id,
               keptKeys: new Set(kept.map((step) => step.stepKey)),
+              fromProcedure: revision.sourceProcedure !== null,
             },
             plan,
             checkedKeys,
+            actions,
           )
         : []),
-      ...(checked.length > 0
+      ...(starting.length > 0
         ? await externalCallInTransaction(
             'B',
             "the requester's gates asked whether their account is connected (credential presence, 3 s, answers cached) for a read",
@@ -789,9 +807,10 @@ async function planRevisionView(
                 client,
                 workspaceId,
                 goal.onBehalfOf,
-                { ...plan, steps: checked },
+                { ...plan, steps: starting },
                 {
                   checkAccounts: options.checkAccounts === true,
+                  actions,
                   retried,
                   trialApprovals,
                   previousAttempts,
@@ -817,8 +836,8 @@ async function planRevisionView(
   };
 }
 
-/** The keys of `plan`'s steps — but `operation` steps, which this version does not run (GO19), and
- *  those with an acceptance check it does not make (OC-0) — whose start a read of `revision` works
+/** The keys of `plan`'s steps — but those with an acceptance check this version does not make
+ *  (OC-0) — whose start a read of `revision` works
  *  out: every one of a run's proposal while it is proposed; for a paused run's revision in force,
  *  the steps whose StepRun there has not started an attempt (`pending` or `ready`) and the ones
  *  `ready` to be tried again (`retried`: checked as a later attempt is, `precheck.ts`); none
@@ -849,7 +868,7 @@ async function stepsToCheck(
   const live = new Map<string, StepRunRow>();
   const kept: StepRunRow[] = [];
   const startable = plan.steps
-    .filter((step) => step.kind !== 'operation' && checksNotMade(step).length === 0)
+    .filter((step) => checksNotMade(step).length === 0)
     .map((step) => step.key);
   if (goal.status === 'proposed') {
     return { keys: new Set(revision.revision === 1 ? startable : []), retried, live, kept };

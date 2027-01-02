@@ -13975,6 +13975,14 @@
           "items": {
             "additionalProperties": false,
             "properties": {
+              "approvalKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
               "capabilityNames": {
                 "items": {
                   "type": "string"
@@ -14010,9 +14018,38 @@
                   "step_input_mismatch",
                   "step_approval_no_approver",
                   "approval_outlasts_budget",
-                  "step_binding_unavailable"
+                  "step_binding_unavailable",
+                  "step_operation_changed",
+                  "step_operation_unavailable",
+                  "step_action_needs_approval",
+                  "step_action_no_other_approver",
+                  "step_action_unasked",
+                  "approval_unseen_binding",
+                  "approval_not_waited_for"
                 ],
                 "type": "string"
+              },
+              "deciders": {
+                "additionalProperties": false,
+                "properties": {
+                  "operators": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "owners": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "requesterMayDecide": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "owners",
+                  "operators",
+                  "requesterMayDecide"
+                ],
+                "type": "object"
               },
               "gatekeeperIds": {
                 "items": {
@@ -14052,6 +14089,17 @@
               "model": {
                 "type": "string"
               },
+              "movableKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "operationName": {
+                "type": "string"
+              },
               "planActs": {
                 "type": "boolean"
               },
@@ -14059,6 +14107,14 @@
                 "items": {
                   "type": "string"
                 },
+                "type": "array"
+              },
+              "sourceKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
                 "type": "array"
               },
               "stepKey": {
@@ -14147,6 +14203,22 @@
                   "type": "object"
                 },
                 "maxItems": 16,
+                "minItems": 1,
+                "type": "array"
+              },
+              "unheldKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "unreadSourceKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
                 "minItems": 1,
                 "type": "array"
               },
@@ -34281,6 +34353,14 @@
               "items": {
                 "additionalProperties": false,
                 "properties": {
+                  "approvalKeys": {
+                    "items": {
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  },
                   "capabilityNames": {
                     "items": {
                       "type": "string"
@@ -34316,9 +34396,38 @@
                       "step_input_mismatch",
                       "step_approval_no_approver",
                       "approval_outlasts_budget",
-                      "step_binding_unavailable"
+                      "step_binding_unavailable",
+                      "step_operation_changed",
+                      "step_operation_unavailable",
+                      "step_action_needs_approval",
+                      "step_action_no_other_approver",
+                      "step_action_unasked",
+                      "approval_unseen_binding",
+                      "approval_not_waited_for"
                     ],
                     "type": "string"
+                  },
+                  "deciders": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "operators": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "owners": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "requesterMayDecide": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "owners",
+                      "operators",
+                      "requesterMayDecide"
+                    ],
+                    "type": "object"
                   },
                   "gatekeeperIds": {
                     "items": {
@@ -34358,6 +34467,17 @@
                   "model": {
                     "type": "string"
                   },
+                  "movableKeys": {
+                    "items": {
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "operationName": {
+                    "type": "string"
+                  },
                   "planActs": {
                     "type": "boolean"
                   },
@@ -34365,6 +34485,14 @@
                     "items": {
                       "type": "string"
                     },
+                    "type": "array"
+                  },
+                  "sourceKeys": {
+                    "items": {
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                      "type": "string"
+                    },
+                    "minItems": 1,
                     "type": "array"
                   },
                   "stepKey": {
@@ -34453,6 +34581,22 @@
                       "type": "object"
                     },
                     "maxItems": 16,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "unheldKeys": {
+                    "items": {
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "unreadSourceKeys": {
+                    "items": {
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                      "type": "string"
+                    },
                     "minItems": 1,
                     "type": "array"
                   },
@@ -38882,6 +39026,14 @@
           "items": {
             "additionalProperties": false,
             "properties": {
+              "approvalKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
               "capabilityNames": {
                 "items": {
                   "type": "string"
@@ -38917,9 +39069,38 @@
                   "step_input_mismatch",
                   "step_approval_no_approver",
                   "approval_outlasts_budget",
-                  "step_binding_unavailable"
+                  "step_binding_unavailable",
+                  "step_operation_changed",
+                  "step_operation_unavailable",
+                  "step_action_needs_approval",
+                  "step_action_no_other_approver",
+                  "step_action_unasked",
+                  "approval_unseen_binding",
+                  "approval_not_waited_for"
                 ],
                 "type": "string"
+              },
+              "deciders": {
+                "additionalProperties": false,
+                "properties": {
+                  "operators": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "owners": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "requesterMayDecide": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "owners",
+                  "operators",
+                  "requesterMayDecide"
+                ],
+                "type": "object"
               },
               "gatekeeperIds": {
                 "items": {
@@ -38959,6 +39140,17 @@
               "model": {
                 "type": "string"
               },
+              "movableKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "operationName": {
+                "type": "string"
+              },
               "planActs": {
                 "type": "boolean"
               },
@@ -38966,6 +39158,14 @@
                 "items": {
                   "type": "string"
                 },
+                "type": "array"
+              },
+              "sourceKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
                 "type": "array"
               },
               "stepKey": {
@@ -39054,6 +39254,22 @@
                   "type": "object"
                 },
                 "maxItems": 16,
+                "minItems": 1,
+                "type": "array"
+              },
+              "unheldKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "unreadSourceKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
                 "minItems": 1,
                 "type": "array"
               },
@@ -46811,6 +47027,123 @@
         "expiresAt": {
           "type": "string"
         },
+        "following": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "actions": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "afterOthers": {
+                        "type": "boolean"
+                      },
+                      "asks": {
+                        "anyOf": [
+                          {
+                            "enum": [
+                              "approval",
+                              "nobody",
+                              "would_not_start"
+                            ],
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "bindings": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "from": {
+                              "type": "string"
+                            },
+                            "path": {
+                              "type": "string"
+                            },
+                            "to": {
+                              "type": "string"
+                            },
+                            "value": {
+                              "enum": [
+                                "known",
+                                "later",
+                                "unavailable",
+                                "unread"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "to",
+                            "from",
+                            "path",
+                            "value"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "gatekeeperId": {
+                        "type": "string"
+                      },
+                      "gatekeeperName": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "operationName": {
+                        "type": "string"
+                      },
+                      "params": {
+                        "additionalProperties": {},
+                        "type": "object"
+                      },
+                      "paramsCutShort": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "stepKey": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "stepKey",
+                      "gatekeeperId",
+                      "gatekeeperName",
+                      "operationName",
+                      "afterOthers",
+                      "params",
+                      "paramsCutShort",
+                      "bindings",
+                      "asks"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "elsewhere": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "actions",
+                "elsewhere"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "goalRunId": {
           "type": [
             "string",
@@ -47007,6 +47340,7 @@
         "rejectReason",
         "previous",
         "upstream",
+        "following",
         "deciderCount",
         "cardDigest"
       ],
@@ -84671,6 +85005,14 @@
           "items": {
             "additionalProperties": false,
             "properties": {
+              "approvalKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
               "capabilityNames": {
                 "items": {
                   "type": "string"
@@ -84706,9 +85048,38 @@
                   "step_input_mismatch",
                   "step_approval_no_approver",
                   "approval_outlasts_budget",
-                  "step_binding_unavailable"
+                  "step_binding_unavailable",
+                  "step_operation_changed",
+                  "step_operation_unavailable",
+                  "step_action_needs_approval",
+                  "step_action_no_other_approver",
+                  "step_action_unasked",
+                  "approval_unseen_binding",
+                  "approval_not_waited_for"
                 ],
                 "type": "string"
+              },
+              "deciders": {
+                "additionalProperties": false,
+                "properties": {
+                  "operators": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "owners": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "requesterMayDecide": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "owners",
+                  "operators",
+                  "requesterMayDecide"
+                ],
+                "type": "object"
               },
               "gatekeeperIds": {
                 "items": {
@@ -84748,6 +85119,17 @@
               "model": {
                 "type": "string"
               },
+              "movableKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "operationName": {
+                "type": "string"
+              },
               "planActs": {
                 "type": "boolean"
               },
@@ -84755,6 +85137,14 @@
                 "items": {
                   "type": "string"
                 },
+                "type": "array"
+              },
+              "sourceKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
                 "type": "array"
               },
               "stepKey": {
@@ -84843,6 +85233,22 @@
                   "type": "object"
                 },
                 "maxItems": 16,
+                "minItems": 1,
+                "type": "array"
+              },
+              "unheldKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "unreadSourceKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
                 "minItems": 1,
                 "type": "array"
               },
@@ -99682,6 +100088,14 @@
           "items": {
             "additionalProperties": false,
             "properties": {
+              "approvalKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
               "capabilityNames": {
                 "items": {
                   "type": "string"
@@ -99717,9 +100131,38 @@
                   "step_input_mismatch",
                   "step_approval_no_approver",
                   "approval_outlasts_budget",
-                  "step_binding_unavailable"
+                  "step_binding_unavailable",
+                  "step_operation_changed",
+                  "step_operation_unavailable",
+                  "step_action_needs_approval",
+                  "step_action_no_other_approver",
+                  "step_action_unasked",
+                  "approval_unseen_binding",
+                  "approval_not_waited_for"
                 ],
                 "type": "string"
+              },
+              "deciders": {
+                "additionalProperties": false,
+                "properties": {
+                  "operators": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "owners": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "requesterMayDecide": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "owners",
+                  "operators",
+                  "requesterMayDecide"
+                ],
+                "type": "object"
               },
               "gatekeeperIds": {
                 "items": {
@@ -99759,6 +100202,17 @@
               "model": {
                 "type": "string"
               },
+              "movableKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "operationName": {
+                "type": "string"
+              },
               "planActs": {
                 "type": "boolean"
               },
@@ -99766,6 +100220,14 @@
                 "items": {
                   "type": "string"
                 },
+                "type": "array"
+              },
+              "sourceKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
                 "type": "array"
               },
               "stepKey": {
@@ -99854,6 +100316,22 @@
                   "type": "object"
                 },
                 "maxItems": 16,
+                "minItems": 1,
+                "type": "array"
+              },
+              "unheldKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "unreadSourceKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
                 "minItems": 1,
                 "type": "array"
               },

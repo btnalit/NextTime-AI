@@ -20,6 +20,8 @@ import { InlineError } from './inline-error.js';
  *  click that opened it — `medium` already renders `impact` when the caller passes it. */
 export type ConfirmLevel = 'low' | 'medium' | 'irreversible';
 
+export type ImpactLine = string | { readonly text: string; readonly tone: 'warn' };
+
 export interface ConfirmNotify {
   readonly tone: 'ok' | 'danger';
   readonly title: string;
@@ -49,8 +51,9 @@ export interface ConfirmProps {
    *  Omit for a batch with no single name (`irreversible` then only asks for the acknowledgement
    *  checkbox, same as the pre-kit component). */
   readonly target?: string;
-  /** What the change touches, one line each — rendered under "影响范围 Impact". */
-  readonly impact?: readonly string[];
+  /** What the change touches, one line each — rendered under "影响范围 Impact". A line with a `tone`
+   *  stands out from the others. */
+  readonly impact?: readonly ImpactLine[];
   readonly confirmLabel?: string;
   readonly cancelLabel?: string;
   /** Destructive styling on the confirm button (`irreversible` is always destructive). */
@@ -205,16 +208,22 @@ function TargetLine({ target }: { readonly target: string | undefined }) {
   );
 }
 
-function ImpactList({ impact }: { readonly impact: readonly string[] | undefined }) {
+function ImpactList({ impact }: { readonly impact: readonly ImpactLine[] | undefined }) {
   const t = useT();
   if (impact === undefined || impact.length === 0) return null;
   return (
     <div className="flex flex-col gap-1">
       <span className="text-12 font-medium text-text-2">{t('影响范围', 'Impact')}</span>
       <ul className="flex flex-col gap-0.5 text-13 text-text" data-testid="confirm-impact">
-        {impact.map((line) => (
-          <li key={line}>{line}</li>
-        ))}
+        {impact.map((line) =>
+          typeof line === 'string' ? (
+            <li key={line}>{line}</li>
+          ) : (
+            <li key={line.text} className="font-medium text-warn" data-tone={line.tone}>
+              {line.text}
+            </li>
+          ),
+        )}
       </ul>
     </div>
   );

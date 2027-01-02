@@ -40,6 +40,7 @@ import {
   filesFromSentence,
   goalBudgetRows,
   goalPlanSource,
+  planActionsSentence,
   planHintLines,
   planSourceParameterText,
   planSourceParameters,
@@ -77,6 +78,9 @@ export interface GoalOperationsBarProps {
   /** After an operation — or a refusal because the goal had already moved on — for the page to
    *  say what happened and re-read the goal (and its unresolved actions). */
   readonly onDone: (outcome: GoalOperationOutcome) => void;
+  /** Reads the goal again under an open confirm: a plan refused for what changed since the page
+   *  read it, which its hints then name (UX on #2066). */
+  readonly onReread: () => Promise<void>;
   /** A dialog closed whose button is no longer offered, so there is nothing to give focus back to. */
   readonly onButtonGone?: () => void;
 }
@@ -157,6 +161,7 @@ export function GoalOperationsBar({
   absenceOperations,
   onRevise,
   onDone,
+  onReread,
   onButtonGone,
 }: GoalOperationsBarProps) {
   const t = useT();
@@ -178,6 +183,17 @@ export function GoalOperationsBar({
   const errors = goalOperationErrors(t);
   const goalRunId = goal.id;
   const run = useOperationDone(onDone, goal);
+
+  // What the plan is refused for may have changed since the page read the goal: read again before
+  // the refusal is said, its hints name the step and why, here and on the page below.
+  const confirmGoal = async (params: Record<string, unknown>) => {
+    try {
+      return await http.call<GoalOperationResultWire>('confirm_goal', params);
+    } catch (error) {
+      if (error instanceof HttpError && error.code === 'invalid_params') await onReread();
+      throw error;
+    }
+  };
 
   const buttons: ReactNode[] = [];
   const waits: { op: string; reason: string }[] = [];
@@ -215,6 +231,9 @@ export function GoalOperationsBar({
     const checkpoints = goal.planRevision.plan.steps.flatMap((step) =>
       step.kind === 'approval' ? [step] : [],
     );
+    const actions = planActionsSentence(goal.planRevision.plan, goal.planRevision.hints, t);
+    const hintLines = planHintLines(goal.planRevision.hints, t, gateNames, 'proposed');
+    const note = (text: string) => `${t('注意：', 'Note: ')}${text}`;
     // Legacy 454: a plan made from a Procedure — what it was started with, and which acceptance
     // check will come back to the requester and why.
     const source = goalPlanSource(goal.revisions);
@@ -255,6 +274,15 @@ export function GoalOperationsBar({
               `按计划第 ${goal.planRevision.revision} 版执行 ${goal.planRevision.plan.steps.length} 个步骤`,
               `Runs the ${goal.planRevision.plan.steps.length} steps of plan v${goal.planRevision.revision}`,
             ),
+            // GO19b: how many actions the plan takes itself and whom it still asks, then each that
+            // nobody is asked about once this is confirmed: on a phone they have to be on the first
+            // screen, where the confirm button is too (UX on #2066).
+            ...(actions === null
+              ? []
+              : [actions.unasked ? { text: actions.text, tone: 'warn' as const } : actions.text]),
+            ...hintLines
+              .filter((line) => line.code === 'step_action_unasked')
+              .map((line) => ({ text: note(line.text), tone: 'warn' as const })),
             t(
               `预算上限：${budget.map((row) => `${row.label} ${row.maxText}`).join('，')}`,
               `Budget: ${budget.map((row) => `${row.label} ${row.maxText}`).join(', ')}`,
@@ -272,8 +300,8 @@ export function GoalOperationsBar({
             ...(checkpoints.length > 0
               ? [
                   t(
-                    '检查点没有人同意，后面的步骤就不开始，目标暂停；它不批准任何动作',
-                    'Without a yes at a checkpoint, the steps after it do not start and the goal pauses; it approves no action',
+                    '检查点没有人同意，等它的步骤就不开始，目标暂停；它不批准任何动作',
+                    'Without a yes at a checkpoint, the steps that wait for it do not start and the goal pauses; it approves no action',
                   ),
                 ]
               : []),
@@ -310,10 +338,13 @@ export function GoalOperationsBar({
               : []),
             // S11 GO5c: what the plan's checks leave to your word, and any step your authority
             // would not start now (the kernel works it out on every read of a proposal) — marked, so
-            // they do not read like the lines above.
-            ...planHintLines(goal.planRevision.hints, t, gateNames, 'proposed').map(
-              (line) => `${t('注意：', 'Note: ')}${line.text}`,
-            ),
+            // they do not read like the lines above. An action somebody is asked about is no
+            // warning (GO19b).
+            ...hintLines
+              .filter((line) => line.code !== 'step_action_unasked')
+              .map((line) =>
+                line.code === 'step_action_needs_approval' ? line.text : note(line.text),
+              ),
           ]}
           confirmLabel={t('确认并开始', 'Confirm and start')}
           errorOverrides={{
@@ -329,7 +360,7 @@ export function GoalOperationsBar({
           }}
           onConfirm={() =>
             run(
-              http.call<GoalOperationResultWire>('confirm_goal', {
+              confirmGoal({
                 goalRunId,
                 revision: goal.planRevision.revision,
                 ...(planner !== 'off' ? { planner } : {}),

@@ -1,11 +1,11 @@
 import { ACTION_REQUEST_STATUS_VALUES } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
+import { decidersText } from './action-deciders.js';
 import type { Translate } from './i18n.js';
 import {
   MY_REQUEST_VIEWS,
   actionRequestHref,
   askedText,
-  decidersText,
   endedAt,
   waitsForText,
 } from './my-requests.js';

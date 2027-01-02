@@ -100,10 +100,7 @@ export interface ActionRequestDeciders {
 export async function countActionRequestDeciders(
   client: PoolClient,
   workspaceId: string,
-  rows: readonly Pick<
-    ActionRequestRow,
-    'id' | 'status' | 'actionKind' | 'resourceScope' | 'onBehalfOf' | 'requesterCanApprove'
-  >[],
+  rows: readonly (Pick<ActionRequestRow, 'id' | 'status'> & DeciderQuery)[],
 ): Promise<ReadonlyMap<string, ActionRequestDeciders>> {
   const people = new Map<string, readonly ActionRequestHolder[]>();
   const deciders = new Map<string, ActionRequestDeciders>();
@@ -117,13 +114,39 @@ export async function countActionRequestDeciders(
       );
       people.set(key, holders);
     }
-    const others = holders.filter((holder) => holder.id !== row.onBehalfOf);
-    const owners = others.filter((holder) => holder.role === 'owner').length;
-    deciders.set(row.id, {
-      owners,
-      operators: others.length - owners,
-      requesterMayDecide: others.length < holders.length && row.requesterCanApprove !== false,
-    });
+    deciders.set(row.id, decidersAmong(holders, row));
   }
   return deciders;
+}
+
+/** {@link ActionRequestDeciders} of a request there is not yet (GO19b: an operation step's, on a
+ *  plan's hints). */
+export async function countDecidersOf(
+  client: PoolClient,
+  workspaceId: string,
+  request: DeciderQuery,
+): Promise<ActionRequestDeciders> {
+  const holders = await holdersWithRole(client, workspaceId, request);
+  return decidersAmong(
+    holders.filter((holder) => holder.kind === 'human'),
+    request,
+  );
+}
+
+type DeciderQuery = Pick<
+  ActionRequestRow,
+  'actionKind' | 'resourceScope' | 'onBehalfOf' | 'requesterCanApprove'
+>;
+
+function decidersAmong(
+  holders: readonly ActionRequestHolder[],
+  request: DeciderQuery,
+): ActionRequestDeciders {
+  const others = holders.filter((holder) => holder.id !== request.onBehalfOf);
+  const owners = others.filter((holder) => holder.role === 'owner').length;
+  return {
+    owners,
+    operators: others.length - owners,
+    requesterMayDecide: others.length < holders.length && request.requesterCanApprove !== false,
+  };
 }

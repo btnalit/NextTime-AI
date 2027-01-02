@@ -1,6 +1,7 @@
 import type {
   AcceptanceCheck,
   ActionFailureCode,
+  ActionRequestDecidersWire,
   ActionRequestFailureKind,
   ActionRequestReconciliation,
   CitedGoalPrecedentWire,
@@ -55,6 +56,7 @@ import {
   stepAcceptance,
   visibleText,
 } from '@nexttime/shared';
+import { decidersText } from './action-deciders.js';
 import { actionLabel } from './capability-labels.js';
 import { baselinePause } from './check-baselines.js';
 import { clipMiddle, redactSensitive, shortId } from './format.js';
@@ -947,6 +949,44 @@ interface PlanHintArgs {
   readonly wait: readonly [string, string];
   /** Legacy 1216: the values a `step_binding_unavailable` step cannot take, and why. */
   readonly unavailableBindings: readonly UnavailableBinding[];
+  /** GO19b: the Operation the step calls itself; `null` on a hint about a Worker's step. */
+  readonly operation: string | null;
+  /** GO19b: how many could approve the step's action now. */
+  readonly deciders: ActionRequestDecidersWire | null;
+  /** GO19b: the checkpoints before the step, and the steps it takes values from that are not known
+   *  yet. */
+  readonly checkpoints: readonly string[];
+  readonly sources: readonly string[];
+  /** GO19b: those of `checkpoints` that can be made to wait for `sources`, and the sources whose
+   *  values the kernel left unread. */
+  readonly movable: readonly string[];
+  readonly unread: readonly string[];
+  /** GO19b: the steps that start whatever an `approval_not_waited_for` checkpoint is answered. */
+  readonly unheld: readonly string[];
+}
+
+/** GO19b: 「步骤「x」要在门「g」上执行 restart」 — what an operation step does, as a hint about it
+ *  begins. */
+function stepActs({
+  step,
+  gates,
+  operation,
+}: Pick<PlanHintArgs, 'step' | 'gates' | 'operation'>): readonly [string, string] {
+  const [zh, en] = namesIn(gates);
+  return [
+    `步骤「${step}」要在门${zh}上执行 ${operation ?? ''}`,
+    `Step “${step}” runs ${operation ?? ''} on gate ${en}`,
+  ];
+}
+
+/** GO19b: who could approve a step's action, as a list: 「所有者 1 人、请求人自己」. */
+function approversOf(deciders: ActionRequestDecidersWire | null): readonly [string, string] {
+  if (deciders === null) return ['', ''];
+  const list = (t: Translate, requester: string, and: string) =>
+    [decidersText(deciders, t), deciders.requesterMayDecide ? requester : null]
+      .filter((part): part is string => part !== null)
+      .join(and);
+  return [list(inZh, '请求人自己', '、'), list(inEn, 'the requester themselves', ', or ')];
 }
 
 /** Legacy 1216: the reasons a value is held back by the credential review — it was found, and is
@@ -1061,8 +1101,17 @@ const PLAN_HINT: Readonly<
     '请求人现在不能启动 Worker（角色不允许，或已被停用）：这个计划的步骤都不会开始，目标会在第一步就停下等人处理。可以由工作区所有者在「成员」查看请求人的角色和状态。',
     'The requester cannot start Workers now (their role, or they are disabled): no step of this plan would start, and the goal would pause at its first step for a person. A workspace owner can check the requester’s role and status in Members.',
   ],
-  step_gate_not_held: ({ step, gates, next, consequence }) => {
+  step_gate_not_held: ({ step, gates, next, consequence, operation }) => {
     const [zh, en] = namesIn(gates);
+    if (operation !== null) {
+      // GO19b: an owner may act on every gate themselves; what the platform does for them goes by
+      // their Grants, like what their agents do.
+      const [actsZh, actsEn] = stepActs({ step, gates, operation });
+      return [
+        `${actsZh}，请求人现在没有这个门的权限：${consequence[0]}这种步骤由平台代请求人执行，按给请求人的授权来，工作区所有者也要有这个授权。${next[0]}`,
+        `${actsEn}, which the requester has no grant for now — ${consequence[1]} The platform runs such a step for the requester by the grants they hold, and a workspace owner needs one too. ${next[1]}`,
+      ];
+    }
     return [
       `步骤「${step}」的 Worker 要操作门${zh}，请求人现在没有${gates.length === 1 ? '这个门' : '这些门'}的权限：${consequence[0]}${next[0]}`,
       `Step “${step}”: its Worker acts on ${gates.length === 1 ? 'gate' : 'gates'} ${en}, which the requester cannot act on now — ${consequence[1]} ${next[1]}`,
@@ -1208,8 +1257,8 @@ const PLAN_HINT: Readonly<
     ];
   },
   approval_outlasts_budget: ({ wait, context }) => [
-    `计划里的检查点一个接一个最多可能等 ${wait[0]}，${context === 'proposal' ? '比目标的用时上限长' : '超过目标还剩的用时'}。等人决定的时间也算用时，所以目标可能在大家决定之前就用完时间停下来。${context === 'proposal' ? '可以驳回，让智能体把用时上限放宽，或者缩短检查点的等待时间。' : '可以在「修订计划…」里放宽用时上限，或者缩短检查点的等待时间。'}`,
-    `Its checkpoints may wait up to ${wait[1]} one after another, longer than ${context === 'proposal' ? 'the goal’s wall-clock limit' : 'the time the goal has left'}. Waiting for a decision counts as time, so the goal may run out of it before everyone has decided. ${context === 'proposal' ? 'Turn the plan down so the agent allows more time or shorter waits.' : 'Under “Revise plan…”, allow more time or shorter waits.'}`,
+    `计划里的检查点和要审批的动作一个接一个最多可能等 ${wait[0]}，${context === 'proposal' ? '比目标的用时上限长' : '超过目标还剩的用时'}。等人决定的时间也算用时，所以目标可能在大家决定之前就用完时间停下来。${context === 'proposal' ? '可以驳回，让智能体把用时上限放宽，或者缩短检查点的等待时间。' : '可以在「修订计划…」里放宽用时上限，或者缩短检查点的等待时间。'}`,
+    `Its checkpoints and the actions that need approval may wait up to ${wait[1]} one after another, longer than ${context === 'proposal' ? 'the goal’s wall-clock limit' : 'the time the goal has left'}. Waiting for a decision counts as time, so the goal may run out of it before everyone has decided. ${context === 'proposal' ? 'Turn the plan down so the agent allows more time or shorter waits.' : 'Under “Revise plan…”, allow more time or shorter waits.'}`,
   ],
   // Legacy 1216: what an earlier step handed back cannot go into this step's input. That output does
   // not change and the editor keeps a step's bindings as they are, so the ways on are to replace the
@@ -1237,6 +1286,84 @@ const PLAN_HINT: Readonly<
     return [
       `步骤「${step}」的输入取不到${zh.join('、')}${rest > 0 ? `，另有 ${rest} 项` : ''}：${credential ? '平台不把疑似密钥的内容交给下一步，' : ''}${consequence[0]}只按「继续」还会停在同一处，直接改这一步的输入也没有用。可以结束这个目标，在对话里让智能体重新提一个${credential ? `，说明步骤${sourcesZh}交回的结果里不要带密钥` : ''}；也可以在「修订计划…」里移除这一步，换一个不取${unavailableBindings.length > 1 ? '这些内容' : '这项内容'}的新步骤。`,
       `Step “${step}” cannot take into its input ${en.join(', ')}${rest > 0 ? `, and ${rest} more` : ''}${credential ? '; the platform hands no suspected credential on' : ''} — ${consequence[1]} Resuming alone pauses it there again, and so does changing the step’s own input. End this goal and ask the agent in a chat for a new one${credential ? `, with no credential in what step ${sourcesEn} hands back` : ''}; or remove the step under “Revise plan…” and add one that does not take ${unavailableBindings.length > 1 ? 'these values' : 'this value'}.`,
+    ];
+  },
+  // GO19b: what an operation step would meet when the platform asks for its action. Like a Worker
+  // version no longer published, a definition that is gone or changed refuses the confirmation.
+  step_operation_changed: (args) => {
+    const [zh, en] = stepActs(args);
+    return args.context === 'proposal'
+      ? [
+          `${zh}，它的定义在提出计划之后换过：现在确认会被拒绝。可以驳回，让智能体按现在的定义重新提。`,
+          `${en}, whose definition was replaced after the plan was proposed — confirming would be refused now. Turn the plan down so the agent proposes it again with the definition published now.`,
+        ]
+      : [
+          `${zh}，它的定义在计划定下之后换过：${args.consequence[0]}可以在「修订计划…」里移除这一步，再加一个用现在定义的步骤。`,
+          `${en}, whose definition was replaced after the plan was made — ${args.consequence[1]} Under “Revise plan…”, remove the step and add one that uses the definition published now.`,
+        ];
+  },
+  step_operation_unavailable: (args) => {
+    const [zh, en] = stepActs(args);
+    return args.context === 'proposal'
+      ? [
+          `${zh}，它现在用不了（没有发布、被平台停用，或者门不再接入这个工作区）：现在确认会被拒绝。可以在「系统与授权」里查看原因，等它能用了再确认；或者驳回，让智能体换个做法。`,
+          `${en}, which cannot be used now (not published, disabled by the platform, or its gate is no longer connected to this workspace) — confirming would be refused now. See why under Systems & access and confirm once it can be used, or turn the plan down so the agent tries another way.`,
+        ]
+      : [
+          `${zh}，它现在用不了（没有发布、被平台停用，或者门不再接入这个工作区）：${args.consequence[0]}可以在「系统与授权」里查看原因，等它能用了再按「继续」；或者在「修订计划…」里移除这一步。`,
+          `${en}, which cannot be used now (not published, disabled by the platform, or its gate is no longer connected to this workspace) — ${args.consequence[1]} See why under Systems & access and resume once it can be used, or remove the step under “Revise plan…”.`,
+        ];
+  },
+  step_action_needs_approval: (args) => {
+    const [zh, en] = stepActs(args);
+    const [whoZh, whoEn] = approversOf(args.deciders);
+    return [
+      `${zh}：按现在的规则，执行到这一步会停下来等审批，能批的人：${whoZh}。`,
+      `${en}: by the rules in force now, it stops there and waits for approval. Who may give it: ${whoEn}.`,
+    ];
+  },
+  step_action_no_other_approver: (args) => {
+    const [zh, en] = stepActs(args);
+    return [
+      `${zh}：按现在的规则，这个动作要有人批准，但现在没有人能批，请求人自己也不能：执行到这一步会一直等到审批过期，目标停在这里。工作区所有者可以先给另一位运维开通这个门的授权${args.context === 'proposal' ? '，再确认' : ''}。`,
+      `${en}: by the rules in force now, somebody has to approve it and nobody can, the requester included — it would wait until the approval expires, and the goal would pause there. ${args.context === 'proposal' ? 'Before you confirm, a' : 'A'} workspace owner can grant this gate to another operator.`,
+    ];
+  },
+  step_action_unasked: (args) => {
+    const [zh, en] = stepActs(args);
+    const [fromZh, fromEn] = namesIn(args.sources);
+    const one = args.sources.length === 1;
+    const [unreadZh, unreadEn] = namesIn(args.unread);
+    return [
+      `${zh}：按现在的规则，执行到这一步会直接执行，不再问人。${args.sources.length > 0 ? `它用的参数有的取自步骤${fromZh}的结果，现在还不知道是什么。` : ''}${args.unread.length > 0 ? `取自步骤${unreadZh}的参数，因为整个计划要取的值太多，这里没有读，不知道取不取得到。` : ''}`,
+      `${en}: by the rules in force now, it runs as soon as the plan gets there, and nobody is asked again.${args.sources.length > 0 ? ` Some of its parameters come from what ${one ? 'step' : 'steps'} ${fromEn} will find, not known yet.` : ''}${args.unread.length > 0 ? ` The plan takes too many values to read the ones from ${args.unread.length === 1 ? 'step' : 'steps'} ${unreadEn} here, so they may be missing.` : ''}`,
+    ];
+  },
+  approval_not_waited_for: ({ step, unheld, context }) => {
+    const [zh, en] = namesIn(unheld);
+    const one = unheld.length === 1;
+    return [
+      `步骤${zh}不等检查点「${step}」：不管检查点怎么回答，${one ? '它' : '它们'}都会照常开始。要让检查点把关，${context === 'proposal' ? '可以驳回，让智能体' : '在「修订计划…」里'}把该等的步骤排在它之后。`,
+      `${one ? 'Step' : 'Steps'} ${en} ${one ? 'does' : 'do'} not wait for checkpoint “${step}” and ${one ? 'starts' : 'start'} whatever it is answered. To have it hold a step back, ${context === 'proposal' ? 'turn the plan down so the agent puts that step' : 'put that step, under “Revise plan…”,'} after the checkpoint.`,
+    ];
+  },
+  approval_unseen_binding: ({ step, checkpoints, sources, movable, context }) => {
+    const [askedZh, askedEn] = namesIn(checkpoints);
+    const [fromZh, fromEn] = namesIn(sources);
+    const one = checkpoints.length === 1;
+    const oneSource = sources.length === 1;
+    // A checkpoint those steps wait for cannot wait for them: another one has to, before the action.
+    const [moveZh, moveEn] = namesIn(movable.slice(0, 1));
+    const [fixZh, fixEn] =
+      movable.length > 0
+        ? [`把检查点${moveZh}排在步骤${fromZh}之后`, `checkpoint ${moveEn} after ${fromEn}`]
+        : [
+            `在步骤${fromZh}和步骤「${step}」之间再加一个检查点`,
+            `another checkpoint between ${fromEn} and “${step}”`,
+          ];
+    return [
+      `回答检查点${askedZh}的人看不到步骤「${step}」要用的全部参数：有的取自步骤${fromZh}的结果，检查点没有等${oneSource ? '它' : '它们'}，而这个动作执行时不再问人。${context === 'proposal' ? '可以驳回，让智能体' : '可以在「修订计划…」里'}${fixZh}。`,
+      `Whoever answers ${one ? 'checkpoint' : 'checkpoints'} ${askedEn} does not see every parameter of step “${step}”: some come from ${oneSource ? 'step' : 'steps'} ${fromEn}, which the ${one ? 'checkpoint does' : 'checkpoints do'} not wait for, and nobody is asked again when the action runs. ${context === 'proposal' ? 'Turn the plan down so the agent puts' : 'Under “Revise plan…”, put'} ${fixEn}.`,
     ];
   },
 };
@@ -1328,8 +1455,21 @@ export function planHintText(
     inputProblemCount: hint.inputProblemCount ?? hint.inputProblems?.length ?? 0,
     wait: [durationText(hint.waitSeconds ?? 0, inZh), durationText(hint.waitSeconds ?? 0, inEn)],
     unavailableBindings: hint.unavailableBindings ?? [],
+    operation: hint.operationName ?? null,
+    deciders: hint.deciders ?? null,
+    checkpoints: hint.approvalKeys ?? [],
+    sources: hint.sourceKeys ?? [],
+    movable: hint.movableKeys ?? [],
+    unread: hint.unreadSourceKeys ?? [],
+    unheld: hint.unheldKeys ?? [],
   });
   return t(zh, en);
+}
+
+export interface PlanHintLine {
+  readonly key: string;
+  readonly code: PlanHint['code'];
+  readonly text: string;
 }
 
 /** The plan hints as lines to show, in their order: each its own (`planHintText`), but the steps a
@@ -1339,26 +1479,81 @@ export function planHintLines(
   t: Translate,
   gateNames: ReadonlyMap<string, string>,
   stage: GoalHintStage,
-): readonly { readonly key: string; readonly text: string }[] {
+): readonly PlanHintLine[] {
   const unseen = stepKeysOf(hints.filter((hint) => hint.code === 'review_input_unseen'));
   const context = stage === 'proposed' ? 'proposal' : 'revision';
   let said = false;
-  return hints.flatMap((hint) => {
+  return hints.flatMap((hint): PlanHintLine[] => {
     if (hint.code !== 'review_input_unseen') {
-      return [{ key: planHintKey(hint), text: planHintText(hint, t, gateNames, context) }];
+      return [
+        {
+          key: planHintKey(hint),
+          code: hint.code,
+          text: planHintText(hint, t, gateNames, context),
+        },
+      ];
     }
     if (said) return [];
     said = true;
     const [zh, en] = reviewInputUnseen(unseen, stage);
-    return [{ key: hint.code, text: t(zh, en) }];
+    return [{ key: hint.code, code: hint.code, text: t(zh, en) }];
   });
+}
+
+/** GO19b: what becomes of an operation step's action as things are: each action of a plan a person
+ *  decides on, or of a paused run, that has not started has one of these. */
+const ACTION_HINTS: ReadonlySet<PlanHint['code']> = new Set([
+  'step_operation_changed',
+  'step_operation_unavailable',
+  'step_action_needs_approval',
+  'step_action_no_other_approver',
+  'step_action_unasked',
+]);
+
+export function isActionHint(hint: PlanHint): boolean {
+  return ACTION_HINTS.has(hint.code);
+}
+
+/** GO19b: 「3 个动作：1 个直接执行，2 个执行前还要审批」 — what the actions of a proposed plan come to
+ *  by the rules in force now, from its hints, and whether any runs with nobody asked. `null`: no
+ *  step of it acts itself. */
+export function planActionsSentence(
+  plan: GoalPlan,
+  hints: readonly PlanHint[],
+  t: Translate,
+): { readonly text: string; readonly unasked: boolean } | null {
+  const total = plan.steps.filter((step) => step.kind === 'operation').length;
+  if (total === 0) return null;
+  const count = (...codes: readonly PlanHint['code'][]) =>
+    hints.filter((hint) => codes.includes(hint.code)).length;
+  const unasked = count('step_action_unasked');
+  const asked = count('step_action_needs_approval', 'step_action_no_other_approver');
+  const held = total - unasked - asked;
+  const zh = [
+    ...(unasked > 0 ? [`${unasked} 个直接执行，不再问人`] : []),
+    ...(asked > 0 ? [`${asked} 个执行前还要审批`] : []),
+    ...(held > 0 ? [`${held} 个按现在的情况不会开始`] : []),
+  ];
+  const en = [
+    ...(unasked > 0 ? [`${unasked} ${unasked === 1 ? 'runs' : 'run'} without asking anyone`] : []),
+    ...(asked > 0 ? [`${asked} ${asked === 1 ? 'waits' : 'wait'} for approval first`] : []),
+    ...(held > 0 ? [`${held} would not start as things are`] : []),
+  ];
+  return {
+    text: t(
+      `计划里有 ${total} 个动作：${zh.join('；')}`,
+      `The plan has ${total} ${total === 1 ? 'action' : 'actions'}: ${en.join('; ')}`,
+    ),
+    unasked: unasked > 0,
+  };
 }
 
 /** S11 GO8a: why confirming a proposal was refused, when its read already said so — a model the
  *  catalog no longer offers (`step_model_not_offered`): offered again, it can be confirmed (UX on
  *  #853); legacy 544, a step's Worker version no longer published (`step_worker_unavailable`),
- *  which no one can bring back for this proposal. `null` otherwise: the plan's other problems are
- *  under technical details. */
+ *  which no one can bring back for this proposal; GO19b, the Operation a step runs, replaced by
+ *  another definition or not usable. `null` otherwise: the plan's other problems are under technical
+ *  details. */
 export function confirmRefusedText(hints: readonly PlanHint[], t: Translate): string | null {
   const workerSteps = stepKeysOf(hints.filter((hint) => hint.code === 'step_worker_unavailable'));
   if (workerSteps.length > 0) {
@@ -1367,6 +1562,25 @@ export function confirmRefusedText(hints: readonly PlanHint[], t: Translate): st
     return t(
       `步骤${zh}用的 Worker 版本已经不再发布，确认没有通过，这个提议不能再确认了。驳回它，或者在对话里让智能体重新提一个目标。`,
       `${one ? 'Step' : 'Steps'} ${en} ${one ? 'uses a Worker version' : 'use Worker versions'} no longer published, so confirming was refused and this proposal cannot be confirmed any more. Turn it down, or ask the agent in a chat for a new goal.`,
+    );
+  }
+  // A step keeps the definition it was proposed with: one that was replaced stays refused.
+  const replaced = stepKeysOf(hints.filter((hint) => hint.code === 'step_operation_changed'));
+  if (replaced.length > 0) {
+    const [zh, en] = namesIn(replaced);
+    const one = replaced.length === 1;
+    return t(
+      `步骤${zh}要执行的动作换过定义，确认没有通过，这个提议不能再确认了。驳回它，或者在对话里让智能体重新提一个目标。`,
+      `The definition of the action ${one ? 'step' : 'steps'} ${en} ${one ? 'runs' : 'run'} was replaced, so confirming was refused and this proposal cannot be confirmed any more. Turn it down, or ask the agent in a chat for a new goal.`,
+    );
+  }
+  const unusable = stepKeysOf(hints.filter((hint) => hint.code === 'step_operation_unavailable'));
+  if (unusable.length > 0) {
+    const [zh, en] = namesIn(unusable);
+    const one = unusable.length === 1;
+    return t(
+      `步骤${zh}要执行的动作现在用不了，确认没有通过。可以在「系统与授权」里查看原因，等它能用了再确认；或者驳回，让智能体换个做法。`,
+      `The action ${one ? 'step' : 'steps'} ${en} ${one ? 'runs' : 'run'} cannot be used now, so confirming was refused. See why under Systems & access and confirm again once it can be used, or turn the plan down so the agent tries another way.`,
     );
   }
   const models = [
@@ -1403,12 +1617,19 @@ export function isStepContractHint(hint: PlanHint): boolean {
   return hint.code === 'step_output_contract_unused' || hint.code === 'step_input_mismatch';
 }
 
-/** Whether a plan hint is about the requester's authority over a step (S11 GO5c) — the steps card
- *  shows those; `requester_confirm_only`, `review_only`, `review_and_confirm` (S11 GO18) and
+/** Whether a plan hint is about how a step would start — the requester's authority over it (S11
+ *  GO5c), what it names — or, GO19b, what would come of its action: the steps card shows those; `requester_confirm_only`, `review_only`, `review_and_confirm` (S11 GO18) and
  *  `review_input_unseen` (legacy 1182), about how the goal is verified, stay with acceptance; a
  *  contract hint (S11 GO13) is advice the steps card shows apart. */
 export function isStepAuthorityHint(hint: PlanHint): boolean {
   return PLAN_HINT_ADMISSION[hint.code] !== 'plan' && !isStepContractHint(hint);
+}
+
+/** How much a step's hint asks for attention: advice, and an action somebody is asked about before
+ *  it runs, are told quietly; what stops the step, and an action nobody is asked about again, stand
+ *  out (GO19b, design §14). */
+export function stepHintTone(hint: PlanHint): 'info' | 'warn' {
+  return isStepContractHint(hint) || hint.code === 'step_action_needs_approval' ? 'info' : 'warn';
 }
 
 /** The chip a step row carries for its own authority hint. */
@@ -1443,6 +1664,20 @@ export function stepHintChipLabel(hint: PlanHint, t: Translate): string | null {
       return holdsCredential(hint)
         ? t('输入里有疑似密钥', 'Suspected credential in input')
         : t('取不到输入', 'Input not available');
+    case 'step_operation_changed':
+      return t('动作的定义换过', 'Action definition replaced');
+    case 'step_operation_unavailable':
+      return t('动作用不了', 'Action not available');
+    case 'step_action_needs_approval':
+      return t('会等审批', 'Will wait for approval');
+    case 'step_action_no_other_approver':
+      return t('没有人能批', 'Nobody can approve');
+    case 'step_action_unasked':
+      return t('直接执行，不再问人', 'Runs without asking');
+    case 'approval_not_waited_for':
+      return t('有步骤不等它', 'Steps do not wait for it');
+    case 'approval_unseen_binding':
+      return t('检查点看不到参数', 'Parameters unseen at checkpoint');
     default:
       return null;
   }
@@ -2334,24 +2569,19 @@ export function goalStateNote(
   const [whoZh, whoEn] = requesterNamed(readerIsRequester);
   switch (goal.status) {
     case 'proposed': {
-      const later = goal.planRevision && laterVersionPart(goal.planRevision.plan);
+      const later = goal.planRevision !== undefined && hasLaterVersionCheck(goal.planRevision.plan);
       return {
         tone: 'warn',
         text: `${
-          later === 'step'
+          later
             ? t(
-                `计划里有这个版本的平台不执行的动作步：等平台升级后${whoZh}才能确认，现在只能驳回。`,
-                `The plan has an action step, which this version of the platform does not run: ${whoEn} can confirm it once the platform is upgraded; until then it can only be rejected.`,
+                `计划里有这个版本的平台不做的读数对照检查：等平台升级后${whoZh}才能确认，现在只能驳回。`,
+                `The plan has a check that compares readings, which this version of the platform does not make: ${whoEn} can confirm it once the platform is upgraded; until then it can only be rejected.`,
               )
-            : later === 'check'
-              ? t(
-                  `计划里有这个版本的平台不做的读数对照检查：等平台升级后${whoZh}才能确认，现在只能驳回。`,
-                  `The plan has a check that compares readings, which this version of the platform does not make: ${whoEn} can confirm it once the platform is upgraded; until then it can only be rejected.`,
-                )
-              : t(
-                  `等${whoZh}确认计划、验收检查和预算；确认之后才开始。`,
-                  `Waiting for ${whoEn} to confirm the plan, its checks and budget; nothing starts before that.`,
-                )
+            : t(
+                `等${whoZh}确认计划、验收检查和预算；确认之后才开始。`,
+                `Waiting for ${whoEn} to confirm the plan, its checks and budget; nothing starts before that.`,
+              )
         }${
           goal.requesterAgentsPaused === true
             ? t(
@@ -2545,16 +2775,16 @@ function pausedNote(
         return {
           tone: 'warn',
           text: t(
-            `${whoZh}已经没有步骤${zh}需要的授权，${one ? '这一步' : '这些步骤'}${held.zh}，目标暂停了。授权恢复或改计划之后才能继续，见下面「步骤」里的说明。`,
-            `${toRequester ? 'You no longer hold' : 'The requester no longer holds'} what ${one ? 'step' : 'steps'} ${en} ${one ? 'needs, so it' : 'need, so they'} ${held.en(!one)} and the goal is paused until that authority is back or the plan changes. See the notes under Steps.`,
+            `${whoZh}现在没有步骤${zh}需要的授权，${one ? '这一步' : '这些步骤'}${held.zh}，目标暂停了。有了授权或改计划之后才能继续，见下面「步骤」里的说明。`,
+            `${toRequester ? 'You do not hold' : 'The requester does not hold'} what ${one ? 'step' : 'steps'} ${en} ${one ? 'needs, so it' : 'need, so they'} ${held.en(!one)} and the goal is paused until that authority is there or the plan changes. See the notes under Steps.`,
           ),
         };
       }
       return {
         tone: 'warn',
         text: t(
-          `${whoZh}已经没有下一步需要的授权，目标暂停了。授权恢复或改计划之后才能继续。`,
-          `${toRequester ? 'You no longer hold' : 'The requester no longer holds'} what the next step needs; the goal is paused until that authority is back or the plan changes.`,
+          `${whoZh}现在没有下一步需要的授权，目标暂停了。有了授权或改计划之后才能继续。`,
+          `${toRequester ? 'You do not hold' : 'The requester does not hold'} what the next step needs; the goal is paused until that authority is there or the plan changes.`,
         ),
       };
     }
@@ -2760,11 +2990,11 @@ function pausedNote(
           };
         }
       }
-      // GO19: the run stopped at a step this version does not run.
-      const unsupported = aStepFailed(goal)
+      // OC-0: the run stopped at a check this version does not make.
+      const unchecked = aStepFailed(goal)
         ? failedLaterCheckText(goal, t)
-        : unsupportedStepPauseText(goal, t);
-      if (unsupported) return { tone: 'warn', text: unsupported };
+        : laterCheckPauseText(goal, t);
+      if (unchecked) return { tone: 'warn', text: unchecked };
       const checkpoint = checkpointPauseText(
         goal,
         pauseHints(goal, CHECKPOINT_PAUSE_HINTS),
@@ -2845,6 +3075,8 @@ const ADMISSION_PAUSE_HINTS: ReadonlySet<PlanHint['code']> = new Set([
   'step_worker_unavailable',
   'step_skill_version_unavailable',
   'step_binding_unavailable',
+  'step_operation_changed',
+  'step_operation_unavailable',
 ]);
 
 /** Legacy 1216: the step a resumed run would pause at again because a value it takes from an earlier
@@ -2874,6 +3106,8 @@ const ADMISSION_REASON: Readonly<Partial<Record<PlanHint['code'], readonly [stri
     '取不到要用的输入',
     'a value it takes from an earlier step cannot be had',
   ],
+  step_operation_changed: ['动作的定义换过', 'the definition of its action was replaced'],
+  step_operation_unavailable: ['动作用不了', 'its action cannot be used'],
 };
 
 /** How a pause note says the steps it names were held: before their first attempt (`没有开始`),
@@ -2936,7 +3170,10 @@ export function stepHeldLabel(
       goal.requesterAgentsPaused === true) ||
     (goal.planRevision?.hints ?? []).some(
       (hint) =>
-        hint.stepKey === stepKey && isStepAuthorityHint(hint) && holdsBackNow(goal, hint, stepKey),
+        hint.stepKey === stepKey &&
+        isStepAuthorityHint(hint) &&
+        PLAN_HINT_ADMISSION[hint.code] !== 'note' &&
+        holdsBackNow(goal, hint, stepKey),
     );
   if (!held) return null;
   return run.attemptCount > 0
@@ -2944,11 +3181,10 @@ export function stepHeldLabel(
     : t('没有开始（被拦下）', 'Not started (held back)');
 }
 
-/** What of a plan only a later version of the platform does: a step of a kind this one does not run
- *  (GO19), or a step's acceptance check it does not make (OC-0). `null` when there is none. */
-export function laterVersionPart(plan: GoalPlan): 'step' | 'check' | null {
-  if (plan.steps.some((step) => step.kind === 'operation')) return 'step';
-  return plan.steps.some(hasLaterCheck) ? 'check' : null;
+/** OC-0: whether a step of the plan is accepted by a check only a later version of the platform
+ *  makes. */
+export function hasLaterVersionCheck(plan: GoalPlan): boolean {
+  return plan.steps.some(hasLaterCheck);
 }
 
 function hasLaterCheck(step: PlanStep): boolean {
@@ -2975,43 +3211,29 @@ function failedLaterCheckText(
   );
 }
 
-/** GO19: a plan a later version made may hold a step this version does not run (`operation`), or one
- *  with an acceptance check it does not make (OC-0): the run pauses when it gets there — at the
- *  first such step its earlier ones let start, or that was under way. `null` when none is. */
-function unsupportedStepPauseText(
+/** OC-0: a plan a later version made may hold a step with an acceptance check this one does not make:
+ *  the run pauses when it gets there. `null` when it stopped at none. */
+function laterCheckPauseText(
   goal: Partial<Pick<GoalDetailWire, 'steps' | 'planRevision'>>,
   t: Translate,
 ): string | null {
-  const step = goal.steps?.find(
-    (run) =>
-      run.kind === 'operation' &&
-      run.supersededInRevision === null &&
-      (run.status === 'ready' || run.status === 'running' || run.status === 'waiting'),
+  // One whose Worker still runs has not come to its checks.
+  const unchecked = goal.planRevision?.plan.steps.find(
+    (entry) =>
+      hasLaterCheck(entry) &&
+      goal.steps?.some(
+        (run) =>
+          run.stepKey === entry.key &&
+          run.supersededInRevision === null &&
+          (run.status === 'ready' || run.status === 'waiting'),
+      ),
   );
-  if (!step) {
-    // One whose Worker still runs has not come to its checks.
-    const unchecked = goal.planRevision?.plan.steps.find(
-      (entry) =>
-        hasLaterCheck(entry) &&
-        goal.steps?.some(
-          (run) =>
-            run.stepKey === entry.key &&
-            run.supersededInRevision === null &&
-            (run.status === 'ready' || run.status === 'waiting'),
-        ),
-    );
-    return unchecked === undefined
-      ? null
-      : t(
-          `需要人决定：步骤「${unchecked.key}」的验收里有读数对照检查，这个版本的平台不做这种检查。平台升级到能做它的版本后按「继续」，或者取消目标。`,
-          `A person must decide: step “${unchecked.key}” is checked by comparing readings, which this version of the platform does not do. Resume once the platform runs a version that does, or cancel the goal.`,
-        );
-  }
-  const [zh, en] = STEP_KIND[step.kind];
-  return t(
-    `需要人决定：步骤「${step.stepKey}」是${zh}，这个版本的平台不执行这种步骤。平台升级到能执行它的版本后按「继续」，或者结束目标。`,
-    `A person must decide: step “${step.stepKey}” is a kind this version of the platform does not run (${en.toLowerCase()}). Resume once the platform runs a version that does, or end the goal.`,
-  );
+  return unchecked === undefined
+    ? null
+    : t(
+        `需要人决定：步骤「${unchecked.key}」的验收里有读数对照检查，这个版本的平台不做这种检查。平台升级到能做它的版本后按「继续」，或者取消目标。`,
+        `A person must decide: step “${unchecked.key}” is checked by comparing readings, which this version of the platform does not do. Resume once the platform runs a version that does, or cancel the goal.`,
+      );
 }
 
 /** GO19a-2: a run that stopped at a checkpoint — one nobody may decide now, or one that did not
@@ -3270,6 +3492,16 @@ function admissionPauseText(
             `A person must decide: step “${step}” ${heldEn}. It takes what step ${sourcesEn} handed back, and what it needs cannot be had. Resuming alone pauses it here again; see the note under Steps for what you can do.`,
           );
     }
+    case 'step_operation_changed':
+      return t(
+        `需要人决定：步骤「${step}」要执行的 ${hint.operationName ?? ''}，定义在计划定下之后换过，这一步${held.zh}。按「继续」还会停在这里；可以怎么做，见下面「步骤」里的说明。`,
+        `A person must decide: the definition of ${hint.operationName ?? ''}, which step “${step}” runs, was replaced after the plan was made, so the step ${heldEn}. Resuming alone pauses it here again; see the note under Steps for what you can do.`,
+      );
+    case 'step_operation_unavailable':
+      return t(
+        `需要人决定：步骤「${step}」要执行的 ${hint.operationName ?? ''} 现在用不了，这一步${held.zh}。等它能用了再按「继续」，或者改计划，见下面「步骤」里的说明。`,
+        `A person must decide: ${hint.operationName ?? ''}, which step “${step}” runs, cannot be used now, so the step ${heldEn}. Resume once it can be used, or change the plan; see the note under Steps.`,
+      );
     default:
       return t(
         `需要人决定：${whoZh}的智能体设置排除了步骤「${step}」的 Worker，这一步${held.zh}。见下面「步骤」里的说明。`,

@@ -133,8 +133,13 @@ export type {
   GovernedRequestRefusal,
   GovernedRequestResult,
   GovernedRequestWorker,
+  OperationRequestForecast,
 } from './governed-request.js';
-export { principalRoleOf, raiseGovernedRequest } from './governed-request.js';
+export {
+  foreseeOperationRequest,
+  principalRoleOf,
+  raiseGovernedRequest,
+} from './governed-request.js';
 export type { ExecuteAccess } from './execute-access.js';
 export {
   entryGatekeeperIds,

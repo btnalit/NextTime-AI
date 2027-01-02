@@ -1174,8 +1174,12 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     describe('what a goal says of its checkpoints before they ask', () => {
+      // Who decides and how long it takes. That nothing waits for one, as in several plans here, is
+      // `goal-action-hints.integration.test.ts`.
       const checkpointHints = (hints: readonly { code: string }[] | undefined) =>
-        (hints ?? []).filter((hint) => hint.code.includes('approv'));
+        (hints ?? []).filter(
+          (hint) => hint.code.includes('approv') && hint.code !== 'approval_not_waited_for',
+        );
 
       it('that nobody may decide one, on the proposal and on a paused goal', async () => {
         const otherGate = await newGate('go19a-other');
