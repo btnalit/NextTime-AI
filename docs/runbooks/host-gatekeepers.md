@@ -260,11 +260,11 @@ docker compose logs --since 5m gatekeeper-docker | grep 'sent once more without 
 
   | 代理 | 谁用 | 规则目录 | 挡错了会看到什么 |
   |---|---|---|---|
-  | `docker-socket-proxy` | worker-supervisor 起停智能体容器，agent-host 接上入口容器 | `deploy/docker-proxy-runtime/` | 对话或 Worker 起不来；`worker-supervisor` 日志里有 403 |
-  | `docker-socket-proxy-images` | worker-supervisor 读镜像清单 | `deploy/docker-proxy-images/` | 运行层页面报 `runtime_unreachable`，新容器也起不来 |
+  | `docker-socket-proxy` | worker-supervisor 起停智能体容器，agent-host 接上入口容器 | `deploy/docker-proxy-runtime/` | 对话或 Worker 起不来；`worker-supervisor` 或 `agent-host` 日志里有 403 |
+  | `docker-socket-proxy-images` | worker-supervisor 读镜像清单 | `deploy/docker-proxy-images/` | 运行层页面报 `runtime_unreachable`；新容器照样起，但起之前的运行时契约核对被跳过，`worker-supervisor` 日志里有 `runtime image contract check skipped` |
   | `docker-socket-proxy-collector` | 主机盘点采集器 | `deploy/docker-proxy-collector/` | `collector-host-inventory` 日志里某一轮失败 |
 
-  **单独重建 `docker-socket-proxy` 会打断人**：约 11 秒起不了新容器，正在跑的那一轮对话以「已中断」结束，约 16 秒后显示健康；之后自己恢复，
+  **单独重建 `docker-socket-proxy` 会打断人**：约 11 秒起不了新容器，正在跑的那一轮对话以「已中断」结束，约 16 秒后显示健康；之后自己恢复，正在跑的 Worker 不受影响，
   同一个对话接着发就行（2027-01-02 同一版 Engine 上量的）。挑没人用的时候做。另外两个重建时没有人在用的连接会断。
 
 **升级到日志带时间的版本之后（遗留 1187）**：`container.logs_tail` 多了一个参数 `since`（从什么时间起），它的定义
