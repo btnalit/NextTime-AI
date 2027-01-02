@@ -1,5 +1,52 @@
 # Changelog
 
+## [0.81.0](https://github.com/btnalit/NextTime-AI/compare/v0.80.0...v0.81.0) (2027-01-02)
+
+
+### Features
+
+* checks per Procedure version, and the verdict each Skill version was published on (RS4-2) ([#2051](https://github.com/btnalit/NextTime-AI/issues/2051)) ([1e1c80b](https://github.com/btnalit/NextTime-AI/commit/1e1c80bd212e092d13c2ad6c799f74e0e682baee))
+* **deploy:** docker-socket-proxy-collector lets through only what the collector sends (legacy 1281) ([#2057](https://github.com/btnalit/NextTime-AI/issues/2057)) ([d7df400](https://github.com/btnalit/NextTime-AI/commit/d7df400ab272d37ece22f61b4a3ebf8b206e4ae5))
+* **deploy:** docker-socket-proxy-gate lets through only what the docker gate sends (legacies 1164, 1221, 1245) ([#2045](https://github.com/btnalit/NextTime-AI/issues/2045)) ([55b9e9c](https://github.com/btnalit/NextTime-AI/commit/55b9e9c2513d72df6ac47ef65ab687e73edec79d))
+* **deploy:** the two docker socket proxies of the runtime let through only what their clients send (legacy 1281) ([#2063](https://github.com/btnalit/NextTime-AI/issues/2063)) ([34f18ca](https://github.com/btnalit/NextTime-AI/commit/34f18ca6a9e6ee30f433c5107bd5f95de65d9503))
+* **gates:** the docker gate reads a platform service’s log only once an administrator named it (legacy 1164) ([#2060](https://github.com/btnalit/NextTime-AI/issues/2060)) ([fa057c8](https://github.com/btnalit/NextTime-AI/commit/fa057c87e4274e48cec8b1dca64f71fc08063d0f))
+* **goal:** a goal made from a Procedure holds its operation and approval steps (GO19b-3) ([#2061](https://github.com/btnalit/NextTime-AI/issues/2061)) ([df963f8](https://github.com/btnalit/NextTime-AI/commit/df963f837e139560ad0078c6a2ef0768cc3772ac))
+* **goal:** a plan written by hand holds actions, and the plan editor edits them (GO19b-4-3) ([#2067](https://github.com/btnalit/NextTime-AI/issues/2067)) ([b27a908](https://github.com/btnalit/NextTime-AI/commit/b27a908818d42b38edaed1238257c8675b38766b))
+* **goal:** a Procedure with actions and checkpoints makes goals and runs on a schedule (GO19b-4-4) ([#2068](https://github.com/btnalit/NextTime-AI/issues/2068)) ([ab29a6f](https://github.com/btnalit/NextTime-AI/commit/ab29a6f9cb9d72338839436d9b8d5281c5181aa6))
+* **goal:** read reading-compare checks stored by a later version (OC-0) ([#2022](https://github.com/btnalit/NextTime-AI/issues/2022)) ([ab5114c](https://github.com/btnalit/NextTime-AI/commit/ab5114c69df7ff009595128a590c00eac703505c))
+* **goal:** the advancer runs a goal's operation steps (GO19b-2) ([#2058](https://github.com/btnalit/NextTime-AI/issues/2058)) ([b73259f](https://github.com/btnalit/NextTime-AI/commit/b73259fc892e9c325eb114ff16bd7a7ef12f02b5))
+* **goal:** the database holds a goal step's own request to what its plan confirmed (GO19b-2) ([#2052](https://github.com/btnalit/NextTime-AI/issues/2052)) ([d2a5201](https://github.com/btnalit/NextTime-AI/commit/d2a520132a38f00a99959956279255469c2ae2a5))
+* **goal:** what a plan's actions come to is said before it is confirmed and at each checkpoint (GO19b-4-2) ([#2066](https://github.com/btnalit/NextTime-AI/issues/2066)) ([fd1ebae](https://github.com/btnalit/NextTime-AI/commit/fd1ebae63a1eb4dd7405f0c41530d433a862ebc3))
+* **kernel:** how the workspace's goals have done (RS4-1, AN5) ([#2040](https://github.com/btnalit/NextTime-AI/issues/2040)) ([4d743c5](https://github.com/btnalit/NextTime-AI/commit/4d743c52da0b6cd243a7ba688cd2c9655f32b033))
+* **llm-proxy:** account for the entry agent's memory calls on their own, outside any Turn (E4-1b) ([#2046](https://github.com/btnalit/NextTime-AI/issues/2046)) ([40a6641](https://github.com/btnalit/NextTime-AI/commit/40a664180644ed11da5f692322fd389f9d7abe5f))
+* **loop:** 流程改动账本，到期由巡检按读数下结论 ([#2033](https://github.com/btnalit/NextTime-AI/issues/2033)) ([e708114](https://github.com/btnalit/NextTime-AI/commit/e708114d4d358d7d62ffe63cb2ec9d0bae4f5cae))
+* **loop:** 巡检报 token 花在哪、常驻会话过没过轮换线 ([#2050](https://github.com/btnalit/NextTime-AI/issues/2050)) ([ebcae65](https://github.com/btnalit/NextTime-AI/commit/ebcae654fe3d647cf08be412502e52bbaca6d361))
+* members follow their own action requests, and both audit logs filter by time (C-017, C-021) ([#2029](https://github.com/btnalit/NextTime-AI/issues/2029)) ([09e550e](https://github.com/btnalit/NextTime-AI/commit/09e550e9dda30c6b0e7c8bd0a100819e6cc4921e))
+* **task:** a Worker whose capabilities leave out assert_fact writes no Facts (legacy 1186) ([#2028](https://github.com/btnalit/NextTime-AI/issues/2028)) ([b3dc89a](https://github.com/btnalit/NextTime-AI/commit/b3dc89a92ad303a938f20ebd1ab4d97a9f1478ad))
+* **web:** catalog and packs follow the design (console-14b) ([#2027](https://github.com/btnalit/NextTime-AI/issues/2027)) ([7aaa59e](https://github.com/btnalit/NextTime-AI/commit/7aaa59e9a158e45b1ef7c31cb77839079e2af9dd))
+* **web:** connections and evaluation follow the design (console-14d) ([#2044](https://github.com/btnalit/NextTime-AI/issues/2044)) ([417209a](https://github.com/btnalit/NextTime-AI/commit/417209ad46d757a62a8bf637872a07cfe9e5c2b0))
+* **web:** one word for each concept across the console (console batch 12, part 2) ([#2053](https://github.com/btnalit/NextTime-AI/issues/2053)) ([00fa554](https://github.com/btnalit/NextTime-AI/commit/00fa554af7582ac22decd0886a683f948eb9b677))
+* **web:** platform overview, status and settings follow the design (console-10b) ([#2019](https://github.com/btnalit/NextTime-AI/issues/2019)) ([9698c0e](https://github.com/btnalit/NextTime-AI/commit/9698c0eaf63e34a8be296a68c010c4dd888d8375))
+* **web:** reconnect by itself, missing tips, and text that knows who reads it (console batch 12, part 1) ([#2048](https://github.com/btnalit/NextTime-AI/issues/2048)) ([51dc592](https://github.com/btnalit/NextTime-AI/commit/51dc5926671ad7c36f65beafcac75dfce14afe4d))
+* **web:** say which reported facts are not in the graph, and which step writes none (legacy 1186) ([#2042](https://github.com/btnalit/NextTime-AI/issues/2042)) ([73328f9](https://github.com/btnalit/NextTime-AI/commit/73328f98f4a6e29e22a2ab5dc1bc143eb657334f))
+* **web:** the graph page follows the design (console-14c) ([#2035](https://github.com/btnalit/NextTime-AI/issues/2035)) ([e2673d1](https://github.com/btnalit/NextTime-AI/commit/e2673d14a3dfc83efa33f5f6fa773359e5acb2bd))
+* **web:** the other platform pages follow the design (console-10c) ([#2037](https://github.com/btnalit/NextTime-AI/issues/2037)) ([a519366](https://github.com/btnalit/NextTime-AI/commit/a519366dd748319308e92d732c3910f3432e6630))
+* **web:** the results tab of 目标 (RS4-1) ([#2049](https://github.com/btnalit/NextTime-AI/issues/2049)) ([acdcd71](https://github.com/btnalit/NextTime-AI/commit/acdcd71e1057702082943f260ea0f96eac34b0da))
+* what goals cost, by model, for the owner (RS4-3) ([#2055](https://github.com/btnalit/NextTime-AI/issues/2055)) ([16e6b9d](https://github.com/btnalit/NextTime-AI/commit/16e6b9dacc86b202f2a6385fa4093a12d225e349))
+* **workspace:** an owner can add a removed member back, and disconnect a system (C-010, C-011) ([#2026](https://github.com/btnalit/NextTime-AI/issues/2026)) ([c9bbdba](https://github.com/btnalit/NextTime-AI/commit/c9bbdbae3108397671a965648759b7d662f2bb5f))
+
+
+### Bug Fixes
+
+* **goal:** a Procedure step waits for the steps it takes from, in the kernel and on the console (GO19b-4-1) ([#2064](https://github.com/btnalit/NextTime-AI/issues/2064)) ([d8a57fd](https://github.com/btnalit/NextTime-AI/commit/d8a57fd490644ad3b1b4d93aff0c02b7141db5e3))
+* **goal:** a second goal proposed in one turn is refused with a code, not a 500 (legacy 1268) ([#2031](https://github.com/btnalit/NextTime-AI/issues/2031)) ([1bec0f8](https://github.com/btnalit/NextTime-AI/commit/1bec0f8d5e32fe792c9d26f2720413b3f082a2b8))
+* **goal:** what publishing a Procedure is refused for no longer copies the draft (legacy 1202) ([#2070](https://github.com/btnalit/NextTime-AI/issues/2070)) ([f5883f9](https://github.com/btnalit/NextTime-AI/commit/f5883f9700b9fc09c82777a452e56d5d41b16787))
+* **kernel:** complete the masking of tool-call records (legacy 1239) ([#2030](https://github.com/btnalit/NextTime-AI/issues/2030)) ([4511157](https://github.com/btnalit/NextTime-AI/commit/45111576e8093e9a549877783cde48a2fd080259))
+* **loop:** a merge of main that drops one of its files is told apart when compare calls it a rename (legacy 1301) ([#2071](https://github.com/btnalit/NextTime-AI/issues/2071)) ([a3c1b10](https://github.com/btnalit/NextTime-AI/commit/a3c1b1078568c6dd024e2a4c77ac5accc7df853f))
+* **redaction:** complete where a value may start, and number like-named fields (legacies 1269, 1273) ([#2038](https://github.com/btnalit/NextTime-AI/issues/2038)) ([30f720a](https://github.com/btnalit/NextTime-AI/commit/30f720a3aaed1066ad8d0219063750719a1c810e))
+* **redaction:** value rules, tail check and stream agree on where a value may start (legacy 1016) ([#2032](https://github.com/btnalit/NextTime-AI/issues/2032)) ([e17dae3](https://github.com/btnalit/NextTime-AI/commit/e17dae3bcd63af1fd232c795a5e936c468d0344b))
+* show a gate that refuses its own operations as misconfigured ([#2023](https://github.com/btnalit/NextTime-AI/issues/2023)) ([b4e1648](https://github.com/btnalit/NextTime-AI/commit/b4e16485d95c88b99d3a87652937044af3baaef4))
+
 ## [0.80.0](https://github.com/btnalit/NextTime-AI/compare/v0.79.0...v0.80.0) (2027-01-01)
 
 
