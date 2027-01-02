@@ -25,7 +25,7 @@ import {
   redactSensitive,
   shortId,
 } from '../../lib/format.js';
-import { actionRan, actsAgainText } from '../../lib/goal-action-draft.js';
+import { actionFate, actionRan } from '../../lib/goal-action-draft.js';
 import type { GoalViewer } from '../../lib/goal-actions.js';
 import { deliverableChange } from '../../lib/goal-deliverable.js';
 import { releasableActions } from '../../lib/goal-plan-draft.js';
@@ -45,18 +45,16 @@ import {
   type AcceptanceDiff,
   type PlanDiff,
   acceptanceDiff,
+  addedActionSentence,
   bindingSentence,
   checkKindLabel,
   filesFromSentence,
   isActionHint,
   isStepAuthorityHint,
   isStepContractHint,
-  planActionSentence,
-  planActionsSentence,
   planCheckSentence,
   planDiff,
   planHintLines,
-  planHintText,
   reconcileCheckSentence,
   stepFailureText,
 } from '../../lib/goals.js';
@@ -76,6 +74,8 @@ import { StatusChip } from '../kit/status-chip.js';
 import {
   type GoalOperationOutcome,
   goalOperationErrors,
+  hintNote,
+  revisionActionLines,
   useOperationDone,
 } from './GoalOperationsBar.js';
 import { StepAdmissionLine } from './GoalStepsSection.js';
@@ -585,7 +585,7 @@ function PlannerProposal({
       (result) =>
         result.hints
           .filter((hint) => isStepAuthorityHint(hint) || isStepContractHint(hint))
-          .map((hint) => planHintText(hint, t, gateNames, 'revision')),
+          .map((hint) => hintNote(hint, t, gateNames)),
       { goesOn: (result) => result.decision !== 'reject' && result.resumed },
     );
   const openProps = (decision: Decision) => ({
@@ -822,8 +822,8 @@ function diffImpact(
   goal: GoalDetailWire,
   gateNames: ReadonlyMap<string, string>,
   t: Translate,
-): string[] {
-  const lines: string[] = [];
+): ImpactLine[] {
+  const lines: ImpactLine[] = [];
   if (diff.added.length > 0)
     lines.push(t(`新增步骤：${diff.added.join('、')}`, `Steps added: ${diff.added.join(', ')}`));
   for (const step of plan.steps) {
@@ -831,7 +831,7 @@ function diffImpact(
       lines.push(planCheckpointSentence(step, gateNames, t));
     }
     if (step.kind === 'operation' && diff.added.includes(step.key)) {
-      lines.push(planActionSentence(step, gateNames, t));
+      lines.push(addedActionSentence(step, gateNames, t));
     }
   }
   const runs = new Map(
@@ -843,16 +843,17 @@ function diffImpact(
     const status = runs.get(key)?.status;
     return status === 'running' || status === 'waiting';
   };
-  // GO19b: an action asked for already is withdrawn with its step; one its gate runs goes to its end.
-  const actionLeft = (key: string): string | null => {
+  // GO19b: what becomes of a step's action once the step goes or changes. One asked for and not yet
+  // run is withdrawn: accepting leaves nothing else to choose.
+  const fate = (key: string, step: 'removed' | 'changed') => {
     const run = runs.get(key);
-    if (run?.kind !== 'operation' || !live(key)) return null;
-    return releasableActions(run).length > 0
-      ? t('它已经发起、还没执行的动作会撤回', 'its action, asked for and not yet run, is withdrawn')
-      : t(
-          '它的动作正在执行，会执行完，结果只记录',
-          'its action is running and runs to its end; the result is recorded only',
-        );
+    const asked = live(key) && releasableActions(run).length > 0;
+    const ran = run?.kind === 'operation' ? actionRan(run) : null;
+    return actionFate(
+      { ran, asked: run?.kind === 'operation' && asked, removal: undefined },
+      step,
+      t,
+    );
   };
   if (diff.removed.length > 0) {
     const running = diff.removed.filter((key) => live(key) && runs.get(key)?.kind !== 'operation');
@@ -865,22 +866,19 @@ function diffImpact(
         : t(`去掉步骤：${diff.removed.join('、')}`, `Steps removed: ${diff.removed.join(', ')}`),
     );
     for (const key of diff.removed) {
-      const left = actionLeft(key);
-      if (left !== null) lines.push(t(`${key}：${left}`, `${key}: ${left}`));
+      const { text } = fate(key, 'removed');
+      if (text !== null) lines.push(t(`${key}：${text}`, `${key}: ${text}`));
     }
   }
   for (const change of steps) {
     if (plan.steps.some((step) => step.key === change.key && step.kind === 'operation')) {
-      const again = actsAgainText(actionRan(runs.get(change.key)), t);
-      const line = [stepChangeLine(change, { gateNames }, t), actionLeft(change.key), again]
-        .filter((part) => part !== null)
-        .join(t('；', '; '));
-      lines.push(
-        t(
-          `改动步骤 ${change.key}，轮到它时按新的发起：${line}`,
-          `Step ${change.key} changed, and asked for as changed when the plan gets there: ${line}`,
-        ),
+      const what = stepChangeLine(change, { gateNames }, t);
+      const { text, twice } = fate(change.key, 'changed');
+      const line = t(
+        `改动步骤 ${change.key}：${what}；${text}`,
+        `Step ${change.key} changed: ${what}; ${text}`,
       );
+      lines.push(twice ? { text: line, tone: 'warn' } : line);
       continue;
     }
     lines.push(
@@ -1055,23 +1053,6 @@ function ProposalChanges({
       ))}
     </div>
   );
-}
-
-/** GO19b: what the actions accepting `revision` would start come to, and each that nobody is asked
- *  about again — standing out, as on the card that confirms a goal. None when it starts no action. */
-function revisionActionLines(
-  { plan, hints, checkedStepKeys }: PlanRevisionWire,
-  gateNames: ReadonlyMap<string, string>,
-  t: Translate,
-): readonly ImpactLine[] {
-  const actions = planActionsSentence(plan, hints, t, checkedStepKeys);
-  if (actions === null) return [];
-  return [
-    actions.unasked ? { text: actions.text, tone: 'warn' } : actions.text,
-    ...planHintLines(hints, t, gateNames, 'paused')
-      .filter((line) => line.code === 'step_action_unasked')
-      .map((line): ImpactLine => ({ text: line.text, tone: 'warn' })),
-  ];
 }
 
 /** One step of the proposed plan as the platform would run it: what it waits for, its Worker's

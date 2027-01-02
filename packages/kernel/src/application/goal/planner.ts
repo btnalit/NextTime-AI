@@ -57,6 +57,7 @@ import {
   GoalPlanValidationError,
   type PlanStep,
   checksNotMade,
+  foreignOperationProblems,
   planAsRead,
 } from './plan.js';
 import {
@@ -229,7 +230,7 @@ const PLANNER_RULES: readonly string[] = [
   'an observe_predicate or fact_predicate check of the goal says in intent how it stands before the work: change (the default: not so yet) or hold (so already, and still so at the end); a step’s own checks take no intent. When the platform makes any check of the goal and a step can act (its spec.capabilities, or without them its Worker’s, name an execute-class one such as request_action, or it declares a reconcile), at least one check expects a change — intent change, or an observe_absent — or the plan is refused, naming the step',
   'deliverable, when the plan has one, names the text the goal hands its requester: the step and the field of that step’s output. Keep it; when another step now writes that text (its work redone under a new key), name that step — a change for the requester to decide. A plan that has none gets none from you',
   'a step of kind approval is a checkpoint: no Worker runs it, a person answers its prompt before the steps that depend on it start, and it reports nothing. Keep each exactly as read; one added, changed or left out, or a step that no longer waits on one, is a change for the requester to decide',
-  'a step of kind operation is one action the platform takes itself with the requester’s authority: no Worker runs it, operation names the gate and its published execute-class Operation, params and bindings what it is called with, and it reports nothing — bind nothing to it and read no files from it. Keep each exactly as read. One added, changed or left out, or a step it waits for changed, is a change for the requester to decide, and one that ran already runs again once changed. You are given no list of Operations: in one you write or change, name only a gate and Operation that a step of this plan calls already, leave operation.digest out (the definition published now is taken), and give any other work to a Worker',
+  'a step of kind operation is one action the platform takes itself with the requester’s authority: no Worker runs it, operation names the gate and its published execute-class Operation, params and bindings what it is called with, and it reports nothing — bind nothing to it and read no files from it. Keep each exactly as read. One added, changed or left out, or a step its values come from changed (also through other steps), is a change for the requester to decide, and one that ran already runs again once changed. You are given no list of Operations: in one you write or change, name only a gate and Operation that a step of this plan calls already (any other is refused), leave operation.digest out (the definition published now is taken), and give any other work to a Worker',
   'the budget does not change with a revision',
   'precedents are the requester’s own earlier goals of the same kind with how they ended (polarity positive: the platform’s checks passed; negative: not achieved, achieved over checks that did not pass, or refuted — the requester said after it ended that it was not achieved, refutation says why; unverified: on the requester’s word or a review alone): what was tried before, never proof that a plan works now — a plan copied from one is checked like any other',
   'output.precedents (decision revise, optional) cites only goalRunIds of precedents in this input, each once: the requester sees them beside the revision',
@@ -437,6 +438,7 @@ async function settleFinishedRound(
       plan: unsealed.plan,
       lock: autonomous,
     });
+    refuseForeignOperations(base, candidate.plan);
   } catch (err) {
     const problems = revisionProblems(err);
     if (!problems) throw err;
@@ -1444,6 +1446,7 @@ export async function plannerReportProblems(
         plan: unsealed.plan,
         lock: false,
       });
+      refuseForeignOperations(base, candidate.plan);
     } catch (err) {
       const found = revisionProblems(err);
       if (!found) throw err;
@@ -1451,6 +1454,13 @@ export async function plannerReportProblems(
     }
   }
   return problems;
+}
+
+/** GO19b: a planner's plan calls no Operation the plan it revises does not (`plan.ts`
+ *  `foreignOperationProblems`). */
+function refuseForeignOperations(base: GoalPlan, proposed: GoalPlan): void {
+  const problems = foreignOperationProblems(base, proposed);
+  if (problems.length > 0) throw new GoalPlanValidationError(problems);
 }
 
 /** A3: a planner's plan that leaves out the deliverable of the plan it revises, asked for again: the

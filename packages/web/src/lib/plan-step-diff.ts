@@ -245,9 +245,13 @@ function actionChanges(
     changes.push({ kind: 'actionDefinition' });
   }
   const [old, next] = [before.params ?? {}, after.params ?? {}];
+  // Only what the params hold themselves: a param may be called `constructor`.
+  const held = (params: Record<string, unknown>, name: string) =>
+    Object.hasOwn(params, name) ? params[name] : undefined;
   for (const name of [...new Set([...Object.keys(old), ...Object.keys(next)])].sort()) {
-    if (stableJson(old[name]) === stableJson(next[name])) continue;
-    changes.push({ kind: 'actionParam', name, before: old[name], after: next[name] });
+    const [was, now] = [held(old, name), held(next, name)];
+    if (stableJson(was) === stableJson(now)) continue;
+    changes.push({ kind: 'actionParam', name, before: was, after: now });
   }
   return [
     ...changes,
@@ -467,13 +471,20 @@ function workerShown(ref: WorkerPlanStep['worker'], names: StepChangeNames): str
   return `${name} v${ref.version}`;
 }
 
-/** How long a param's value reads in a change before it is clipped. */
+/** How long a param's value, or its name, reads in a change before it is clipped. */
 const PARAM_VALUE_MAX = 80;
 
 /** A param's value as a change shows it — masked by its name too, as every read of params is. */
 function paramShown(name: string, value: unknown): string {
   const shown = (redactSensitive({ [name]: value }) as Record<string, unknown>)[name];
   return visibleText(clipMiddle(JSON.stringify(shown), PARAM_VALUE_MAX));
+}
+
+/** A param's name, or a place in an input, as a change shows it: whoever wrote the plan chose it, so
+ *  anything but a plain name is quoted, clipped and made visible as a value is. */
+function nameShown(name: string): string {
+  const plain = /^[\w.[\]-]+$/.test(name);
+  return visibleText(clipMiddle(plain ? name : JSON.stringify(name), PARAM_VALUE_MAX));
 }
 
 /** One change as a sentence (no full stop): 「改读 side、fetch-2 留下的文件（原来读 fetch）」. */
@@ -495,7 +506,7 @@ export function stepFieldChangeText(
           );
     case 'input': {
       const places = change.paths.map((path) =>
-        path === '' ? t('整个输入', 'the whole input') : path,
+        path === '' ? t('整个输入', 'the whole input') : nameShown(path),
       );
       const more = change.total - change.paths.length;
       return t(
@@ -648,31 +659,22 @@ export function stepFieldChangeText(
         '换成这个动作后来发布的定义',
         'Uses a definition of its action published later than the plan’s',
       );
-    case 'actionParam':
-      if (
-        change.before !== undefined &&
-        change.after !== undefined &&
-        paramShown(change.name, change.before) === paramShown(change.name, change.after)
-      ) {
+    case 'actionParam': {
+      const name = nameShown(change.name);
+      const before = change.before === undefined ? null : paramShown(change.name, change.before);
+      const after = change.after === undefined ? null : paramShown(change.name, change.after);
+      if (before !== null && before === after) {
         return t(
-          `参数 ${change.name} 改了（值被遮住或太长，这里看不出差别）`,
-          `Param ${change.name} changed (its value is masked or too long to tell apart here)`,
+          `参数 ${name} 改了（值被遮住或太长，这里看不出差别）`,
+          `Param ${name} changed (its value is masked or too long to tell apart here)`,
         );
       }
-      return change.before === undefined
-        ? t(
-            `加上参数 ${change.name}：${paramShown(change.name, change.after)}`,
-            `Param ${change.name} added: ${paramShown(change.name, change.after)}`,
-          )
-        : change.after === undefined
-          ? t(
-              `去掉参数 ${change.name}（原来是 ${paramShown(change.name, change.before)}）`,
-              `Param ${change.name} dropped (was ${paramShown(change.name, change.before)})`,
-            )
-          : t(
-              `参数 ${change.name}：${paramShown(change.name, change.before)} → ${paramShown(change.name, change.after)}`,
-              `Param ${change.name}: ${paramShown(change.name, change.before)} → ${paramShown(change.name, change.after)}`,
-            );
+      return before === null
+        ? t(`加上参数 ${name}：${after}`, `Param ${name} added: ${after}`)
+        : after === null
+          ? t(`去掉参数 ${name}（原来是 ${before}）`, `Param ${name} dropped (was ${before})`)
+          : t(`参数 ${name}：${before} → ${after}`, `Param ${name}: ${before} → ${after}`);
+    }
     case 'definition':
       return t(
         `从${stepKindLabel(change.before, t)}改成${stepKindLabel(change.after, t)}`,

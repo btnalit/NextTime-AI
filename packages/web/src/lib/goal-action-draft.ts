@@ -120,14 +120,16 @@ export function actionStepOf(
 }
 
 /** What the kernel would certainly refuse in an action. Params that still hold what a read only
- *  showed (`[redacted]`, `\u{…}`) are `lib/goal-plan-draft`'s to say, as for every other text. */
+ *  showed (`[redacted]`, `\u{…}`) are `lib/goal-plan-draft`'s to say, as for every other text, and
+ *  so is a step it takes from and does not wait for. */
 export function actionProblems(draft: ActionDraft, t: Translate): ReadonlyMap<ActionField, string> {
   const problems = new Map<ActionField, string>();
   if (draft.gatekeeperId.trim() === '') problems.set('gate', t('选一道门。', 'Pick a gate.'));
   if (draft.operationName.trim() === '') {
     problems.set('operation', t('选一个动作。', 'Pick an action.'));
   }
-  if (actionParams(draft.paramsText) === null) {
+  const params = actionParams(draft.paramsText);
+  if (params === null) {
     problems.set(
       'params',
       t(
@@ -136,7 +138,29 @@ export function actionProblems(draft: ActionDraft, t: Translate): ReadonlyMap<Ac
       ),
     );
   }
+  const both = draft.bindings.filter(({ to }) => writtenAt(params?.params ?? {}, to));
+  if (both.length > 0) {
+    const names = both.map((binding) => binding.to);
+    problems.set(
+      'params',
+      t(
+        `${names.join('、')} 取自前面步骤的结果，参数里又写了值：从参数里去掉它，或者改为自己填。`,
+        `${names.join(', ')} ${names.length === 1 ? 'is' : 'are'} taken from an earlier step’s result, and the params hold a value too: take it out of the params, or fill it in instead.`,
+      ),
+    );
+  }
   return problems;
+}
+
+/** Whether the params already hold something where a binding to `to` puts its value: that field, or
+ *  one on the way to it that is no object (`application/goal/plan.ts` `writtenValueAt`). */
+function writtenAt(params: Record<string, unknown>, to: string): boolean {
+  const [field = '', ...rest] = to.split('.');
+  if (!Object.hasOwn(params, field)) return false;
+  const value = params[field];
+  return rest.length === 0 || value === null || typeof value !== 'object' || Array.isArray(value)
+    ? true
+    : writtenAt(value as Record<string, unknown>, rest.join('.'));
 }
 
 /** The field of an action one of the kernel's plan problems is about — a path below the step
@@ -164,41 +188,113 @@ export function definitionReplacedText(t: Translate): string {
   );
 }
 
-/** Whether the action of a step reached its gate already — surely (`ran`), or nobody knows
- *  (`unknown`): the same step written otherwise is a new one, and acts again (design §9.8). */
-export function actionRan(run: StepRunWire | undefined): 'ran' | 'unknown' | null {
+/** Whether the action of a step reached its gate already — surely (`ran`), right now (`running`),
+ *  or nobody knows (`unknown`): the same step written otherwise is a new one, and acts again
+ *  (design §9.8). */
+export type ActionRan = 'ran' | 'running' | 'unknown';
+
+export function actionRan(run: StepRunWire | undefined): ActionRan | null {
   const actions = (run?.actions ?? []).filter(
     (action) => action.reconciliation !== 'effect_absent',
   );
   if (actions.some((action) => RAN.has(action.status) || action.reconciliation === 'effect_seen')) {
     return 'ran';
   }
-  const unknown = actions.some(
-    (action) => action.status === 'executing' || action.failureKind === 'outcome_unknown',
-  );
-  return unknown ? 'unknown' : null;
+  if (actions.some((action) => action.status === 'executing')) return 'running';
+  return actions.some((action) => action.failureKind === 'outcome_unknown') ? 'unknown' : null;
 }
 
 const RAN: ReadonlySet<string> = new Set(['executed', 'verified']);
 
 /** What a step that acts already comes to when a revision writes it otherwise, as the end of a
- *  sentence about it; `null` while it has not acted. */
-export function actsAgainText(ran: 'ran' | 'unknown' | null, t: Translate): string | null {
-  if (ran === null) return null;
-  return ran === 'ran'
-    ? t('它的动作已经执行过一次，会再执行一次', 'its action ran once already, and runs again')
-    : t(
+ *  sentence about it. */
+function actsAgainText(ran: ActionRan, t: Translate): string {
+  switch (ran) {
+    case 'ran':
+      return t(
+        '它的动作已经执行过一次，会再执行一次',
+        'its action ran once already, and runs again',
+      );
+    case 'running':
+      return t(
+        '它的动作正在执行，会执行完，结果只记录；轮到它时会再执行一次',
+        'its action is running and runs to its end, its result only recorded; when the plan gets there it runs again',
+      );
+    case 'unknown':
+      return t(
         '它的动作可能已经执行过（还没有确定的结果），会再执行一次',
         'its action may have run already (its outcome is not known), and runs again',
       );
+  }
 }
 
-/** What becomes of an action asked for and not yet run, once its step is taken out or changed. */
-export function actionRemovalText(removal: StepRemoval | undefined, t: Translate): string {
-  return (removal?.release ?? []).length > 0
-    ? t(
-        '已经发起的动作照常审批和执行，结果只记录，不再推进后面的步骤',
-        'the action already asked for is approved and run as usual; its result is recorded, and nothing after it moves on',
-      )
-    : t('撤回它还没执行的动作', 'its action, not yet run, is withdrawn');
+/** The same of a step a revision takes out. */
+function leftBehindText(ran: ActionRan, t: Translate): string {
+  switch (ran) {
+    case 'ran':
+      return t(
+        '它的动作已经执行过，移除不会撤销它做的事',
+        'its action ran already; removing the step undoes none of it',
+      );
+    case 'running':
+      return t(
+        '它的动作正在执行，会执行完，结果只记录',
+        'its action is running and runs to its end; the result is recorded only',
+      );
+    case 'unknown':
+      return t(
+        '它的动作可能已经执行过（还没有确定的结果），移除不会撤销它做的事',
+        'its action may have run already (its outcome is not known); removing the step undoes none of it',
+      );
+  }
+}
+
+/** What a revision makes of an action whose step it takes out or changes, as the end of a sentence
+ *  about the step — `null` when there is nothing to say — and whether what it does may come to be
+ *  done twice. `asked`: its action was asked for and has not run yet; `removal`: what the person
+ *  chose for that one (withdrawn unless they let it go its way). */
+export function actionFate(
+  {
+    ran,
+    asked,
+    removal,
+  }: {
+    readonly ran: ActionRan | null;
+    readonly asked: boolean;
+    readonly removal: StepRemoval | undefined;
+  },
+  step: 'removed' | 'changed',
+  t: Translate,
+): { readonly text: string | null; readonly twice: boolean } {
+  const released = asked && (removal?.release ?? []).length > 0;
+  const left = !asked
+    ? []
+    : [
+        released
+          ? t(
+              '已经发起的动作照常审批和执行，结果只记录，不再推进后面的步骤',
+              'the action already asked for is approved and run as usual; its result is recorded, and nothing after it moves on',
+            )
+          : t('撤回它还没执行的动作', 'its action, not yet run, is withdrawn'),
+      ];
+  const then =
+    step === 'removed'
+      ? ran === null
+        ? []
+        : [leftBehindText(ran, t)]
+      : [
+          ran !== null
+            ? actsAgainText(ran, t)
+            : released
+              ? t(
+                  '它有了结果以后按新的再发起一次，两个都批准会执行两次',
+                  'once that is settled it is asked for again as changed: approve both and it runs twice',
+                )
+              : t('轮到它时按新的发起', 'it is asked for as changed when the plan gets there'),
+        ];
+  const parts = [...left, ...then];
+  return {
+    text: parts.length === 0 ? null : parts.join(t('；', '; ')),
+    twice: step === 'changed' && (ran !== null || released),
+  };
 }

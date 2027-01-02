@@ -983,12 +983,17 @@ describe('the planner card after the UX review of #864', () => {
     const confirm = await screen.findByTestId('goal-planner-accept-confirm');
     const impact = within(confirm).getByTestId('confirm-impact').textContent ?? '';
     expect(impact).toContain(
-      '步骤 more 会在门「cert-gate」上执行 cert.replace，参数 {"host":"web-4"}',
+      '步骤 more 会在门「cert-gate」上执行 cert.replace，参数 {"host":"web-4"}；不等别的步骤，目标继续后就发起',
     );
     expect(impact).toContain(
-      '改动步骤 first，轮到它时按新的发起：参数 host："web-1" → "web-9"；它的动作已经执行过一次，会再执行一次',
+      '改动步骤 first：参数 host："web-1" → "web-9"；它的动作已经执行过一次，会再执行一次',
     );
-    expect(impact).toContain('asked：它已经发起、还没执行的动作会撤回');
+    // What may be done twice stands out from the rest.
+    const loud = [...within(confirm).getByTestId('confirm-impact').children]
+      .filter((line) => line.getAttribute('data-tone') === 'warn')
+      .map((line) => line.textContent);
+    expect(loud).toEqual([expect.stringMatching(/^改动步骤 first/)]);
+    expect(impact).toContain('asked：撤回它还没执行的动作');
     expect(impact).toContain('running：它的动作正在执行，会执行完，结果只记录');
     // Neither is a Worker's work to stop.
     expect(impact).not.toContain('还在运行，会停下');

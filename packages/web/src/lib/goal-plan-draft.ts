@@ -62,7 +62,7 @@ import {
   checkpointStepOf,
 } from './goal-checkpoint-draft.js';
 import { deliverableFields } from './goal-deliverable.js';
-import { goalBudgetRows, planDiff, skillRefShown } from './goals.js';
+import { goalBudgetRows, planDiff, skillRefShown, stableJson } from './goals.js';
 import type { SkillRow } from './governance.js';
 import type { Translate } from './i18n.js';
 import type { WorkerDefinitionSummary } from './tasks.js';
@@ -898,25 +898,14 @@ export function supersededLiveSteps(draft: PlanDraft, detail: GoalDetailWire): r
 }
 
 /** GO19b: the actions this revision removes or changes before they ran, asked for already: a person
- *  decides whether each is withdrawn (the default) or goes its way on its own. One that is running
- *  leaves nothing to decide (`supersededRunningActions`). */
+ *  decides whether each is withdrawn (the default) or goes its way on its own. One its gate has
+ *  already leaves nothing to decide. */
 export function supersededAskedActions(
   draft: PlanDraft,
   detail: GoalDetailWire,
 ): readonly string[] {
   return supersededLive(draft, detail)
     .filter((run) => run.kind === 'operation' && releasableActions(run).length > 0)
-    .map((run) => run.stepKey);
-}
-
-/** GO19b: the actions this revision removes or changes while their gate runs them: they run to
- *  their end, whose outcome moves nothing on. */
-export function supersededRunningActions(
-  draft: PlanDraft,
-  detail: GoalDetailWire,
-): readonly string[] {
-  return supersededLive(draft, detail)
-    .filter((run) => run.kind === 'operation' && releasableActions(run).length === 0)
     .map((run) => run.stepKey);
 }
 
@@ -1138,6 +1127,22 @@ export function draftProblems(
     if (step.action !== null) {
       for (const [field, problem] of actionProblems(step.action, t)) {
         problems.set(`step:${step.uid}:action.${field}`, problem);
+      }
+      // A value taken from a step this one does not wait for, or that the plan no longer has.
+      const ahead = step.action.bindings.find(({ from }) => !step.dependsOn.includes(from));
+      if (ahead !== undefined && actionChanged(step) && !problems.has(at('dependsOn'))) {
+        problems.set(
+          at('dependsOn'),
+          kept.some((other) => other.key === ahead.from)
+            ? t(
+                `参数 ${ahead.to} 取自步骤 ${ahead.from} 的结果，要先等它：勾上它，或者把这个参数改为自己填。`,
+                `Param ${ahead.to} is taken from the result of step ${ahead.from}, which has to come first: tick it, or fill the param in instead.`,
+              )
+            : t(
+                `参数 ${ahead.to} 取自步骤 ${ahead.from} 的结果，计划里已经没有这一步：恢复它，或者把这个参数改为自己填。`,
+                `Param ${ahead.to} is taken from the result of step ${ahead.from}, which the plan no longer has: restore it, or fill the param in instead.`,
+              ),
+        );
       }
       // One call as well: changed anywhere, its params count as written anew.
       const shown = shownOnly(actionParams(step.action.paramsText)?.params);
@@ -1477,6 +1482,17 @@ function checkpointChanged(step: StepDraft): boolean {
 export function actionChanged(step: StepDraft): boolean {
   const original = actionOriginal(step);
   return original === null || actionStep(step) !== original;
+}
+
+/** GO19b: whether what the action of the plan in force calls changes: its gate, its Operation, what
+ *  it is called with. The step's own checks go by what it called before. */
+export function actionCallChanged(step: StepDraft): boolean {
+  const original = actionOriginal(step);
+  if (original === null) return false;
+  const made = actionStep(step);
+  const call = ({ operation: { gatekeeperId, name }, params, bindings }: OperationPlanStep) =>
+    stableJson([gatekeeperId, name, params ?? null, bindings ?? []]);
+  return made === null || call(made) !== call(original);
 }
 
 /** S11 GO18b: what keeps a review the editor holds from being sent — the kernel's own rules

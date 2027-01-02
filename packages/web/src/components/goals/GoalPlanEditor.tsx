@@ -11,7 +11,7 @@ import {
 } from '@nexttime/shared';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useCapabilityList } from '../../hooks/useCapability.js';
-import { byData, useFocusAfterRender } from '../../hooks/useFocusAfterRender.js';
+import { byData, firstProblem, useFocusAfterRender } from '../../hooks/useFocusAfterRender.js';
 import { useFormDraft } from '../../hooks/useFormDraft.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import { useWorkspaceIdentity } from '../../hooks/useWorkspaceIdentity.js';
@@ -23,12 +23,7 @@ import {
   intentChangeLines,
 } from '../../lib/check-baselines.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
-import {
-  actionRan,
-  actionRemovalText,
-  actsAgainText,
-  definitionReplacedText,
-} from '../../lib/goal-action-draft.js';
+import { actionFate, actionRan, definitionReplacedText } from '../../lib/goal-action-draft.js';
 import { deliverableChange } from '../../lib/goal-deliverable.js';
 import {
   type CheckDraft,
@@ -36,6 +31,7 @@ import {
   type FieldKey,
   type PlanDraft,
   type StepDraft,
+  actionCallChanged,
   actionChanged,
   actionOriginal,
   budgetOf,
@@ -68,7 +64,6 @@ import {
   stepEnded,
   supersededAskedActions,
   supersededLiveSteps,
-  supersededRunningActions,
   taskLive,
   wallClockShort,
   withdrawnCheckpoints,
@@ -77,15 +72,14 @@ import {
 } from '../../lib/goal-plan-draft.js';
 import { plannerWorkDropped } from '../../lib/goal-planner.js';
 import {
+  addedActionSentence,
   confirmCheckOrigin,
   goalBudgetRows,
   goalPlanSource,
   isStepAuthorityHint,
   isStepContractHint,
-  planActionSentence,
   planCheckSentence,
   planDiff,
-  planHintText,
   stepHeldLabel,
   stepRemovalText,
   waitPastLeftText,
@@ -105,7 +99,7 @@ import {
   workerDefinitionChoices,
 } from '../../lib/tasks.js';
 import { Button } from '../kit/button.js';
-import { Confirm } from '../kit/confirm.js';
+import { Confirm, type ImpactLine } from '../kit/confirm.js';
 import { Field, describedBy } from '../kit/field.js';
 import { Notice } from '../kit/notice.js';
 import { RestoredDraftNotice } from '../kit/restored-draft-notice.js';
@@ -120,6 +114,7 @@ import { DeliverableField } from './DeliverableField.js';
 import {
   type GoalOperationOutcome,
   goalOperationErrors,
+  hintNote,
   useOperationDone,
 } from './GoalOperationsBar.js';
 import { OutputContractFields } from './OutputContract.js';
@@ -211,6 +206,7 @@ export function GoalPlanEditor({
   useEffect(() => titleRef.current?.focus(), []);
   // UX P3-5 on #738 (the class of #705's P3-1): 移除 turning into 恢复 and back, a new item taken
   // out, 加一条请求人确认 going once there is one — focus moves on, not to <body>.
+  const formRef = useRef<HTMLDivElement>(null);
   const stepsRef = useRef<HTMLElement>(null);
   const checksRef = useRef<HTMLElement>(null);
   const focusAfterRender = useFocusAfterRender();
@@ -222,6 +218,9 @@ export function GoalPlanEditor({
       : byData(root, name === 'stepUid' ? '[data-step-uid]' : '[data-check-uid]', name, uid);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [refused, setRefused] = useState<ReadonlyMap<FieldKey, string>>(new Map());
+  /** GO19b: the steps the kernel refused since their action was published in another definition. The
+   *  goal was read before that, so its hints do not say so. */
+  const [replacedSince, setReplacedSince] = useState<ReadonlySet<string>>(new Set());
   /** GO19b: what an action's param fields cannot send as they are (`OperationParamsField`), by the
    *  step's uid. */
   const [paramProblems, setParamProblems] = useState<
@@ -263,12 +262,14 @@ export function GoalPlanEditor({
   if (can('revise_goal') === false) return null;
 
   const problems = new Map(draftProblems(draft, goal, t, skills.complete ? skills.rows : null));
-  /** The steps whose action was published in another definition since the plan was made. */
-  const replaced = new Set(
-    goal.planRevision.hints
+  /** The steps whose action was published in another definition since the plan was made: as the goal
+   *  was read, or as the kernel said of this very revision. */
+  const replaced = new Set([
+    ...goal.planRevision.hints
       .filter((hint) => hint.code === 'step_operation_changed')
       .map((hint) => hint.stepKey),
-  );
+    ...replacedSince,
+  ]);
   for (const step of draft.steps) {
     if (step.removed || step.action === null || step.original === null) continue;
     if (stepEnded(runs.get(step.original.key)) || !actionChanged(step)) continue;
@@ -399,13 +400,21 @@ export function GoalPlanEditor({
         (result) =>
           result.hints
             .filter((hint) => isStepAuthorityHint(hint) || isStepContractHint(hint))
-            .map((hint) => planHintText(hint, t, gateNames, 'revision')),
+            .map((hint) => hintNote(hint, t, gateNames)),
       );
     } catch (error) {
       const fields = refusalFields(error, draft, t);
       if (fields === null) throw error;
       setRefused(fields);
+      const stale = draft.steps.flatMap((step) =>
+        step.original !== null && fields.has(`step:${step.uid}:action.definition`)
+          ? [step.original.key]
+          : [],
+      );
+      if (stale.length > 0) setReplacedSince((current) => new Set([...current, ...stale]));
       setConfirmOpen(false);
+      // The button that sent it waits now: on to what was refused, however far up the page.
+      focusAfterRender(() => firstProblem(formRef.current));
     }
   };
 
@@ -421,7 +430,7 @@ export function GoalPlanEditor({
       }
       data-testid="goal-plan-editor"
     >
-      <div className="stack">
+      <div className="stack" ref={formRef}>
         {formDraft.restored ? <RestoredDraftNotice discard="discardChanges" /> : null}
         <Notice tone="info">
           {t(
@@ -901,7 +910,7 @@ function impactLines(
   definitions: readonly WorkerDefinitionSummary[] | undefined,
   gateNames: ReadonlyMap<string, string>,
   t: Translate,
-): string[] {
+): ImpactLine[] {
   const plan = planOf(draft);
   if (plan === null) return [];
   const diff = planDiff(goal.planRevision.plan, plan);
@@ -916,10 +925,9 @@ function impactLines(
   const removals = removalsOf(draft, goal) ?? {};
   const live = new Set(supersededLiveSteps(draft, goal));
   const asked = new Set(supersededAskedActions(draft, goal));
-  const running = new Set(supersededRunningActions(draft, goal));
   const runs = liveRuns(goal);
   const withdrawn = new Set(withdrawnCheckpoints(draft, goal));
-  const lines: string[] = [];
+  const lines: ImpactLine[] = [];
   if (diff.added.length > 0) {
     lines.push(t(`新增步骤：${diff.added.join('、')}`, `Steps added: ${diff.added.join(', ')}`));
   }
@@ -928,23 +936,20 @@ function impactLines(
       lines.push(planCheckpointSentence(step, gateNames, t));
     }
     if (step.kind === 'operation' && diff.added.includes(step.key)) {
-      lines.push(planActionSentence(step, gateNames, t));
+      lines.push(addedActionSentence(step, gateNames, t));
     }
   }
-  // GO19b: what becomes of an action asked for already, whose step goes or changes.
-  const actionLeft = (key: string): string | null =>
-    asked.has(key)
-      ? actionRemovalText(removals[key], t)
-      : running.has(key)
-        ? t(
-            '它的动作正在执行，会执行完，结果只记录',
-            'its action is running and runs to its end; the result is recorded only',
-          )
-        : null;
+  // GO19b: what becomes of a step's action once the step goes or changes.
+  const fate = (key: string, step: 'removed' | 'changed') =>
+    actionFate(
+      { ran: actionRan(runs.get(key)), asked: asked.has(key), removal: removals[key] },
+      step,
+      t,
+    );
   for (const key of diff.removed) {
-    const left = actionLeft(key);
-    if (left !== null) {
-      lines.push(t(`移除 ${key}：${left}`, `Remove ${key}: ${left}`));
+    const { text } = fate(key, 'removed');
+    if (text !== null) {
+      lines.push(t(`移除 ${key}：${text}`, `Remove ${key}: ${text}`));
       continue;
     }
     lines.push(
@@ -967,14 +972,9 @@ function impactLines(
       ? `${stepChangeLine(change, { gateNames, workerNames }, t)}${t('；', '; ')}`
       : '';
     if (plan.steps.some((step) => step.key === key && step.kind === 'operation')) {
-      const then = [
-        actionLeft(key),
-        actsAgainText(actionRan(runs.get(key)), t) ??
-          t('轮到它时按新的发起', 'it is asked for as changed when the plan gets there'),
-      ]
-        .filter((part) => part !== null)
-        .join(t('；', '; '));
-      lines.push(t(`改动 ${key}：${what}${then}`, `Change ${key}: ${what}${then}`));
+      const { text, twice } = fate(key, 'changed');
+      const line = t(`改动 ${key}：${what}${text}`, `Change ${key}: ${what}${text}`);
+      lines.push(twice ? { text: line, tone: 'warn' } : line);
       continue;
     }
     if (plan.steps.some((step) => step.key === key && step.kind === 'approval')) {
@@ -1244,7 +1244,14 @@ function StepEditor({
     </Field>
   );
   const keptNote =
-    kept.length > 0 ? (
+    kept.length > 0 && actionCallChanged(step) ? (
+      <Notice tone="warn" testId="goal-plan-action-old-checks">
+        {t(
+          `动作改了，${kept.join('、')}没有跟着改，核对的可能还是原来的目标。要改，在对话里让智能体修订。`,
+          `The action changed; ${kept.join(', ')} did not, and may still look at the earlier target. To change them, ask the agent in a chat.`,
+        )}
+      </Notice>
+    ) : kept.length > 0 ? (
       <span className="text-3 text-small">
         {t(
           `${kept.join('、')}保持不变（要改，在对话里让智能体修订）。`,
@@ -2146,8 +2153,8 @@ function AskedActionRemoval({
       {released && kept ? (
         <Notice tone="warn" testId="goal-plan-action-release-twice">
           {t(
-            '这一步改动后会再发起一次动作：两个都批准的话，会执行两次。',
-            'The step, changed, asks for its action again: approve both and it runs twice.',
+            '已经发起的那个有了结果以后，这一步会按新的再发起一次：两个都批准的话，会执行两次。',
+            'Once the one asked for is settled, the step asks again as changed: approve both and it runs twice.',
           )}
         </Notice>
       ) : null}

@@ -2423,16 +2423,80 @@ describe('actions in the plan editor (GO19b)', () => {
     expect(sentSteps(http)?.[1]).toEqual({ ...ACT, params: { host: 'web-2' } });
   });
 
-  it('a value it takes from a step can be filled in instead', async () => {
+  it('a value it takes from a step says so in its place, with nothing to fill in, until the person takes it over', async () => {
     await open(withAction());
-    await param('act', 'serial');
-    fireEvent.click(within(step('act')).getByTestId('goal-plan-action-binding-drop'));
-    expect(within(step('act')).queryByTestId('goal-plan-action-bindings')).toBeNull();
+    await param('act', 'host');
+    expect(step('act').querySelector('[id$="-params-param-serial"]')).toBeNull();
+    expect(within(step('act')).getByTestId('goal-plan-action-params-taken').textContent).toContain(
+      'serial轮到它时取自步骤 fetch 输出的 serial，这里不用填。',
+    );
+    const drop = within(step('act')).getByTestId('goal-plan-action-binding-drop');
+    drop.focus();
+    fireEvent.click(drop);
+    expect(within(step('act')).queryByTestId('goal-plan-action-binding')).toBeNull();
     const submit = screen.getByTestId('goal-plan-submit') as HTMLButtonElement;
-    // Now it is the person's to give.
+    // Now it is the person's to give, and the keyboard is there already.
+    const serial = await param('act', 'serial');
+    await waitFor(() => expect(document.activeElement).toBe(serial));
     await waitFor(() => expect(submit.disabled).toBe(true));
     fireEvent.change(await param('act', 'serial'), { target: { value: '01AB' } });
     expect(await impact()).toContain('加上参数 serial："01AB"');
+  });
+
+  it('written as JSON, a value where a step’s result goes is refused in plain words', async () => {
+    await open(withAction());
+    await param('act', 'host');
+    fireEvent.click(within(step('act')).getByTestId('goal-plan-action-params-to-json'));
+    expect(within(step('act')).getByTestId('goal-plan-action-params-taken').textContent).toMatch(
+      /取自步骤 fetch/,
+    );
+    fireEvent.change(within(step('act')).getByTestId('goal-plan-action-params'), {
+      target: { value: '{"host":"web-1","serial":"01AB"}' },
+    });
+    expect(alerts(step('act'))).toContain('serial 取自前面步骤的结果，参数里又写了值');
+    expect((screen.getByTestId('goal-plan-submit') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(step('act')).getByTestId('goal-plan-action-binding-drop'));
+    expect(alerts(step('act'))).toBe('');
+    expect(await impact()).toContain('加上参数 serial："01AB"');
+  });
+
+  it('its own checks stay with what it called before, and say so once the call changes', async () => {
+    const detail = withAction();
+    const steps = detail.planRevision.plan.steps.map((other) =>
+      other.key === 'act'
+        ? { ...other, reconcile: { check: { gatekeeperId: GATE_ID, operation: 'cert.list' } } }
+        : other,
+    );
+    await open({
+      ...detail,
+      planRevision: { ...detail.planRevision, plan: { steps } } as GoalDetailWire['planRevision'],
+    });
+    const host = await param('act', 'host');
+    expect(step('act').textContent).toContain('结果不明时怎么核对保持不变');
+    expect(within(step('act')).queryByTestId('goal-plan-action-old-checks')).toBeNull();
+    fireEvent.change(host, { target: { value: 'web-2' } });
+    const notice = within(step('act')).getByTestId('goal-plan-action-old-checks');
+    expect(notice.textContent).toContain('核对的可能还是原来的目标');
+    expect(notice.getAttribute('data-tone')).toBe('warn');
+  });
+
+  it('an action its gate runs now is said to run to its end, never to have run', async () => {
+    await open(withAction({ status: 'waiting', actions: [action('executing')] }));
+    expect(within(step('act')).getByTestId('goal-plan-action-ran').textContent).toContain(
+      '它的动作正在执行，会执行完',
+    );
+    fireEvent.change(await param('act', 'host'), { target: { value: 'web-2' } });
+    const said = await impact();
+    expect(said).toContain('它的动作正在执行，会执行完，结果只记录；轮到它时会再执行一次');
+    expect(said).not.toContain('已经执行过');
+  });
+
+  it('taken out after it ran, the confirm says that undoes nothing', async () => {
+    await open(withAction({ status: 'failed', actions: [action('executed')] }));
+    fireEvent.click(within(step('act')).getByTestId('goal-plan-step-remove'));
+    // What came after it goes on without it.
+    fireEvent.click(within(step('apply')).getByRole('checkbox', { name: /^act/ }));
+    expect(await impact()).toContain('移除 act：它的动作已经执行过，移除不会撤销它做的事');
   });
 
   it('one that ran already says it would run again; done, it may only go', async () => {
@@ -2466,7 +2530,13 @@ describe('actions in the plan editor (GO19b)', () => {
     expect(screen.getByTestId('goal-plan-action-release-twice').textContent).toContain(
       '会执行两次',
     );
-    expect(await impact()).toContain('已经发起的动作照常审批和执行，结果只记录');
+    const said = await impact();
+    expect(said).toContain('已经发起的动作照常审批和执行，结果只记录');
+    expect(said).toContain('它有了结果以后按新的再发起一次，两个都批准会执行两次');
+    const change = [...screen.getByTestId('confirm-impact').children].find((line) =>
+      /^改动 act/.test(line.textContent ?? ''),
+    );
+    expect(change?.getAttribute('data-tone')).toBe('warn');
     confirm();
     await waitFor(() => expect(sentSteps(http)).toBeDefined());
     expect(http.calls.find((call) => call.name === 'revise_goal')?.params).toMatchObject({
@@ -2517,10 +2587,44 @@ describe('actions in the plan editor (GO19b)', () => {
     const replaced = await within(step('act')).findByTestId('goal-plan-action-replaced');
     expect(replaced.textContent).toContain('就要改用现在发布的定义');
     expect(replaced.textContent).not.toContain('digest');
-    fireEvent.click(within(replaced).getByTestId('goal-plan-action-latest'));
-    await waitFor(() =>
-      expect((screen.getByTestId('goal-plan-submit') as HTMLButtonElement).disabled).toBe(false),
-    );
+    // The keyboard is where the refusal is, not lost with the button that waits now.
+    const latest = within(replaced).getByTestId('goal-plan-action-latest');
+    await waitFor(() => expect(document.activeElement).toBe(latest));
+    const submit = screen.getByTestId('goal-plan-submit') as HTMLButtonElement;
+    fireEvent.click(latest);
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    // Taken back, the choice is still there to make: the kernel would refuse it again.
+    fireEvent.click(within(step('act')).getByTestId('goal-plan-action-latest'));
+    expect(within(step('act')).getByTestId('goal-plan-action-replaced')).toBeTruthy();
+    expect(submit.disabled).toBe(true);
+    fireEvent.click(within(step('act')).getByTestId('goal-plan-action-latest'));
+    expect(submit.disabled).toBe(false);
+  });
+
+  it('what the revision’s actions come to is said as loud as on the steps card', async () => {
+    await open(withAction(), {
+      revise_goal: () => ({
+        ...revised(),
+        hints: [
+          {
+            code: 'step_action_needs_approval',
+            message: 'm',
+            stepKey: 'act',
+            operationName: 'cert.replace',
+          },
+          { code: 'step_gate_not_held', message: 'm', stepKey: 'act', gatekeeperIds: [GATE_ID] },
+        ],
+      }),
+    });
+    fireEvent.change(await param('act', 'host'), { target: { value: 'web-2' } });
+    await impact();
+    confirm();
+    await waitFor(() => expect(screen.getAllByTestId('goal-op-note').length).toBeGreaterThan(0));
+    const tones = screen
+      .getAllByTestId('goal-op-note')
+      .map((note) => [note.textContent?.includes('审批') ?? false, note.getAttribute('data-tone')]);
+    expect(tones).toContainEqual([true, 'info']);
+    expect(tones).toContainEqual([false, 'warn']);
   });
 
   it('hands nothing on: no file to read, nothing to review', async () => {

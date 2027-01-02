@@ -54,6 +54,16 @@ export function operationParamTypeLabel(
   }
 }
 
+/** A param a step takes from somewhere else when it runs. */
+export interface TakenParam {
+  /** Where the value goes: the param's name, or a place inside one. */
+  readonly to: string;
+  /** What to say of it, and how to stop it. */
+  readonly said: ReactNode;
+}
+
+const NONE_TAKEN: readonly TakenParam[] = [];
+
 /**
  * The params a check's Operation call sends (legacy 775): one field per param the Operation
  * declares (`list_operations`' param summary, legacy 465), typed by the param's type, with the
@@ -68,6 +78,10 @@ export function operationParamTypeLabel(
  * #1296 UX P2-1: what the fields cannot send as they are (a required param left empty, a value
  * not of its type) goes to `onProblems` — the form refuses to submit while there is any — and is
  * said on the field once it is left, or once the form says so (`errors`, under the params' path).
+ *
+ * GO19b: a param a step takes from somewhere else when it runs (`taken`) has no field to fill in —
+ * the kernel refuses a value beside it; what stands in its place is the caller's. One inside a param
+ * (`filter.host`), or that the Operation does not declare, comes after the fields.
  */
 export function OperationParamsField({
   id,
@@ -77,6 +91,7 @@ export function OperationParamsField({
   hint,
   errors,
   busy,
+  taken = NONE_TAKEN,
   onChange,
   onProblems,
 }: {
@@ -92,12 +107,18 @@ export function OperationParamsField({
    *  param. */
   readonly errors: readonly { readonly path: string; readonly message: string }[];
   readonly busy: boolean;
+  readonly taken?: readonly TakenParam[];
   readonly onChange: (text: string) => void;
   /** The fields that cannot be sent as they are, by param name; `{}` in JSON and once unmounted. */
   readonly onProblems: (problems: Readonly<Record<string, ParamProblem>>) => void;
 }) {
   const t = useT();
-  const fillable = useMemo(() => (params ? fillableParams(params) : []), [params]);
+  const offered = useMemo(() => (params ? fillableParams(params) : []), [params]);
+  const takenWhole = taken.map((param) => param.to).join('\u0000');
+  const fillable = useMemo(() => {
+    const names = new Set(takenWhole.split('\u0000'));
+    return offered.filter((param) => !names.has(param.name));
+  }, [offered, takenWhole]);
   const gateOwned = (params ?? []).filter((param) => param.gateOwned === true);
   const gateOwnedNames = gateOwned.map((param) => param.name).join(t('、', ', '));
   const start = params ? paramTextsOf(text, fillable) : null;
@@ -156,6 +177,13 @@ export function OperationParamsField({
       </p>
     ) : null;
 
+  const takenRow = ({ to, said }: TakenParam) => (
+    <div key={to} className="field" data-testid={`${testPrefix}-taken`}>
+      <span className="field-label mono wrap-anywhere">{to}</span>
+      {said}
+    </div>
+  );
+
   if (mode === 'json' || params === undefined) {
     const backToFields = params !== undefined ? paramTextsOf(text, fillable) : null;
     return (
@@ -179,6 +207,7 @@ export function OperationParamsField({
             data-testid={testPrefix}
           />
         </Field>
+        {taken.map(takenRow)}
         {params !== undefined ? (
           backToFields !== null ? (
             <div>
@@ -228,12 +257,14 @@ export function OperationParamsField({
           {hint}
         </p>
       ) : null}
-      {fillable.length === 0 ? (
+      {offered.length === 0 && taken.length === 0 ? (
         <p className="text-3 text-small" data-testid={`${testPrefix}-none`}>
           {t('这个动作没有要填的参数。', 'This action has no params to fill in.')}
         </p>
       ) : (
-        fillable.map((param) => {
+        offered.map((param) => {
+          const from = taken.find((other) => other.to === param.name);
+          if (from !== undefined) return takenRow(from);
           const fieldId = `${id}-param-${param.name}`;
           // Said once left or once the form said so — and only while it still holds.
           const problem =
@@ -286,6 +317,7 @@ export function OperationParamsField({
           );
         })
       )}
+      {taken.filter(({ to }) => !offered.some((param) => param.name === to)).map(takenRow)}
       {gateOwnedNote}
       {error ? (
         <p className="field-error" id={errorId} role="alert">

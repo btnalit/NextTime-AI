@@ -164,8 +164,9 @@ import { actingStepKeys } from './plan-acts.js';
  * {@link validatePlan} writes the one published now where the entry names none, and refuses an entry
  * that names another; the step starts only while that definition is still the published one. In a
  * revision the entries it leaves alone keep theirs, whatever was published since. A person's agent
- * writes one (`propose_goal`), the requester (`revise_goal`) and the goal planner, whose revision is
- * then always the requester's to decide (`revision-class.ts` `execution_step`).
+ * writes one (`propose_goal`), the requester (`revise_goal`) and the goal planner — who names no
+ * Operation the plan does not ({@link foreignOperationProblems}), and whose revision is then always
+ * the requester's to decide (`revision-class.ts` `execution_step`).
  *
  * So with a Worker step's `observe_compare` acceptance check (OC-0, docs/reading-compare-check-
  * design-2026-12-31.md): the schema knows it, and this version does not make it
@@ -1634,6 +1635,24 @@ async function pinnedOperation(
     };
   }
   return { operation: { ...operation, digest: live } };
+}
+
+/** GO19b: why the goal planner's `candidate` is refused for an operation step it adds or changes: one
+ *  that calls what no step of `base` does. The planner is shown no Operations (its Handle has no
+ *  gate), so a name that is not in the plan it revises is one it made up or was told by what it read.
+ *  The rest of what it may write is the requester's to decide (`revision-class.ts`). */
+export function foreignOperationProblems(base: GoalPlan, candidate: GoalPlan): readonly string[] {
+  const calls = (step: PlanStep): string | null =>
+    step.kind === 'operation'
+      ? JSON.stringify([step.operation.gatekeeperId, step.operation.name])
+      : null;
+  const known = new Set(base.steps.map(calls));
+  return candidate.steps
+    .filter((step) => calls(step) !== null && !known.has(calls(step)))
+    .map(
+      (step) =>
+        `step "${step.key}": calls an operation no step of the plan in force calls — a planner names only a gate and Operation that plan has already; do other work in a Worker's step`,
+    );
 }
 
 /** Who reads the Skill registry for the plan's requester (`null`: they are not a principal of the

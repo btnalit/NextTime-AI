@@ -1,9 +1,9 @@
 import type { StepRunWire } from '@nexttime/shared';
 import type { ReactNode } from 'react';
+import { useFocusAfterRender } from '../../hooks/useFocusAfterRender.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { type ActionDraft, type ActionField, actionRan } from '../../lib/goal-action-draft.js';
 import { releasableActions } from '../../lib/goal-plan-draft.js';
-import { bindingSentence } from '../../lib/goals.js';
 import { useT } from '../../lib/i18n.js';
 import type { ParamProblem } from '../../lib/operation-params.js';
 import { useGatekeeperDirectory } from '../approvals/useDirectoryNames.js';
@@ -52,7 +52,43 @@ export function ActionFields({
   const gates = useGatekeeperDirectory(http).rows;
   const patch = (next: Partial<ActionDraft>) => onChange({ ...action, ...next });
   const ran = actionRan(run);
-  const taken = new Set(action.bindings.map((binding) => binding.to.split(/[.[]/)[0]));
+  const focusAfterRender = useFocusAfterRender();
+  const paramsId = `${id}-params`;
+  const taken = action.bindings.map((binding, index) => ({
+    to: binding.to,
+    said: (
+      <div className="row-wrap text-small" data-testid="goal-plan-action-binding">
+        <span className="wrap-anywhere">
+          {t(
+            `轮到它时取自步骤 ${binding.from} 输出的 ${binding.path}，这里不用填。`,
+            `Taken from ${binding.path} of step ${binding.from}’s output when the plan gets there; nothing to fill in here.`,
+          )}
+        </span>
+        <Button
+          variant="ghost"
+          size="s"
+          aria-label={t(`${binding.to} 改为自己填`, `Fill ${binding.to} in instead`)}
+          onClick={() => {
+            // The button goes with the binding: on to the field it makes room for.
+            focusAfterRender(
+              () =>
+                document.getElementById(`${paramsId}-param-${binding.to.split('.')[0]}`) ??
+                document.getElementById(paramsId),
+            );
+            patch({ bindings: action.bindings.filter((_, other) => other !== index) });
+          }}
+          data-testid="goal-plan-action-binding-drop"
+        >
+          {t('改为自己填', 'Fill it in instead')}
+        </Button>
+      </div>
+    ),
+  }));
+  // A param filled in part from elsewhere is not one the person has to fill in; one that comes from
+  // elsewhere whole has no field (`taken`).
+  const partly = new Set(
+    action.bindings.flatMap(({ to }) => (to.includes('.') ? [to.split('.')[0]] : [])),
+  );
   const definitionError = errorOf('definition');
   const paramsError = errorOf('params');
   return (
@@ -64,10 +100,15 @@ export function ActionFields({
                 '它的动作已经执行过一次。改动这一步的任何一项，它就是一个新的动作，轮到它时会再执行一次。',
                 'Its action ran once already. Change anything in this step and it is another action, which runs again when the plan gets there.',
               )
-            : t(
-                '它的动作可能已经执行过，还没有确定的结果。改动这一步的任何一项，它就是一个新的动作，轮到它时会再执行一次：先到目标系统上看一看。',
-                'Its action may have run already; its outcome is not known. Change anything in this step and it is another action, which runs again when the plan gets there: look at the target system first.',
-              )}
+            : ran === 'running'
+              ? t(
+                  '它的动作正在执行，会执行完。改动这一步的任何一项，它就是一个新的动作，轮到它时会再执行一次。',
+                  'Its action is running and runs to its end. Change anything in this step and it is another action, which runs again when the plan gets there.',
+                )
+              : t(
+                  '它的动作可能已经执行过，还没有确定的结果。改动这一步的任何一项，它就是一个新的动作，轮到它时会再执行一次：先到目标系统上看一看。',
+                  'Its action may have run already; its outcome is not known. Change anything in this step and it is another action, which runs again when the plan gets there: look at the target system first.',
+                )}
         </Notice>
       ) : releasableActions(run).length > 0 ? (
         <span className="text-3 text-small" data-testid="goal-plan-step-restart">
@@ -87,14 +128,16 @@ export function ActionFields({
               )}
             </span>
           ) : (
-            <p className="field-error" role="alert">
+            <p id={`${id}-definition-error`} className="field-error" role="alert">
               {definitionError}
             </p>
           )}
           <label className="goal-plan-choice text-small">
             <input
               type="checkbox"
+              id={`${id}-definition`}
               checked={action.latest}
+              aria-describedby={definitionError === null ? undefined : `${id}-definition-error`}
               onChange={(event) => patch({ latest: event.target.checked })}
               data-testid="goal-plan-action-latest"
             />
@@ -125,10 +168,10 @@ export function ActionFields({
               // The fields start from the JSON once: again for another action, and once its params
               // are known.
               key={`${action.gatekeeperId}\u0000${action.operationName}\u0000${params !== undefined}`}
-              id={`${id}-params`}
+              id={paramsId}
               testPrefix="goal-plan-action-params"
               params={params?.map((param) =>
-                taken.has(param.name) ? { ...param, required: false } : param,
+                partly.has(param.name) ? { ...param, required: false } : param,
               )}
               text={action.paramsText}
               hint={paramsHint(paramsNote, t)}
@@ -139,6 +182,7 @@ export function ActionFields({
                   : []),
               ]}
               busy={false}
+              taken={taken}
               onChange={(paramsText) => patch({ paramsText })}
               onProblems={onParamProblems}
             />
@@ -146,35 +190,6 @@ export function ActionFields({
         }
         onChange={patch}
       />
-      {action.bindings.length > 0 ? (
-        <div className="stack-s" data-testid="goal-plan-action-bindings">
-          <span className="text-small">
-            {t(
-              '这些参数在执行时才从前面步骤的结果里取：',
-              'These params are taken from what earlier steps find, when it runs:',
-            )}
-          </span>
-          {action.bindings.map((binding, index) => (
-            <div
-              key={`${binding.to}-${binding.from}-${binding.path}`}
-              className="row-wrap text-small"
-            >
-              <span className="wrap-anywhere">{bindingSentence(binding, t)}</span>
-              <Button
-                variant="ghost"
-                size="s"
-                aria-label={t(`${binding.to} 不再从结果里取`, `Stop taking ${binding.to}`)}
-                onClick={() =>
-                  patch({ bindings: action.bindings.filter((_, other) => other !== index) })
-                }
-                data-testid="goal-plan-action-binding-drop"
-              >
-                {t('改为自己填', 'Fill it in instead')}
-              </Button>
-            </div>
-          ))}
-        </div>
-      ) : null}
       <span className="text-3 text-small">
         {t(
           '轮到它时平台以你的授权发起；要不要人审批，按那时门上的规则决定。',

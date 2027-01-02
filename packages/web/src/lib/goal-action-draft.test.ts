@@ -5,15 +5,15 @@ import {
   type ActionDraft,
   EMPTY_ACTION_DRAFT,
   actionDraftOf,
+  actionFate,
   actionProblemField,
   actionProblems,
   actionRan,
-  actionRemovalText,
   actionStepOf,
-  actsAgainText,
 } from './goal-action-draft.js';
 import {
   type PlanDraft,
+  actionCallChanged,
   checkpointWait,
   draftFromDetail,
   draftProblems,
@@ -24,7 +24,6 @@ import {
   removalsOf,
   supersededAskedActions,
   supersededLiveSteps,
-  supersededRunningActions,
 } from './goal-plan-draft.js';
 import type { Translate } from './i18n.js';
 
@@ -58,6 +57,22 @@ describe('lib/goal-action-draft (GO19b)', () => {
       ...ACT,
       params: { host: 'web-2' },
     });
+    // Its own checks are not the form's to edit: dropping one unsaid would lose it.
+    const acceptance: OperationPlanStep['acceptance'] = [
+      {
+        key: 'seen',
+        kind: 'observe_predicate',
+        check: {
+          gatekeeperId: GATE_ID,
+          operation: 'cert.get',
+          expect: { path: 'id', op: 'exists' },
+        },
+      },
+    ];
+    const checked = { ...ACT, acceptance };
+    expect(
+      actionStepOf(PLACE, { ...actionDraftOf(checked), paramsText: '{"host":"web-2"}' }, checked),
+    ).toEqual({ ...checked, params: { host: 'web-2' } });
     expect(stepOf({ bindings: [] })).not.toHaveProperty('bindings');
     expect(stepOf({ paramsText: '' })).not.toHaveProperty('params');
     expect(actionStepOf({ ...PLACE, maxAttempts: undefined }, actionDraftOf(ACT), ACT)).toEqual(
@@ -142,21 +157,62 @@ describe('lib/goal-action-draft (GO19b)', () => {
     }
     expect(ran({ status: 'executed' })).toBe('ran');
     expect(ran({ status: 'verified' })).toBe('ran');
-    expect(ran({ status: 'executing' })).toBe('unknown');
+    expect(ran({ status: 'executing' })).toBe('running');
     expect(ran({ failureKind: 'outcome_unknown' })).toBe('unknown');
     // Somebody looked: it took effect, or it did not.
     expect(ran({ failureKind: 'outcome_unknown', reconciliation: 'effect_seen' })).toBe('ran');
     expect(ran({ failureKind: 'outcome_unknown', reconciliation: 'effect_absent' })).toBeNull();
-    expect(actsAgainText(null, zh)).toBeNull();
-    expect(actsAgainText('ran', zh)).toBe('它的动作已经执行过一次，会再执行一次');
-    expect(actsAgainText('unknown', zh)).toContain('可能已经执行过');
   });
 
-  it('says what becomes of one asked for and not yet run', () => {
-    expect(actionRemovalText(undefined, zh)).toBe('撤回它还没执行的动作');
-    expect(actionRemovalText({ mode: 'let_finish', release: ['ar-1'] }, zh)).toContain(
-      '照常审批和执行，结果只记录',
+  it('says what becomes of it once its step goes or changes, and when it may be done twice', () => {
+    const fate = (
+      step: 'removed' | 'changed',
+      of: Partial<Parameters<typeof actionFate>[0]> = {},
+    ) => actionFate({ ran: null, asked: false, removal: undefined, ...of }, step, zh);
+    const release = { mode: 'let_finish' as const, release: ['ar-1'] };
+
+    // Nothing of it happened yet.
+    expect(fate('removed')).toEqual({ text: null, twice: false });
+    expect(fate('changed')).toEqual({ text: '轮到它时按新的发起', twice: false });
+    // Taking the step out undoes nothing its action did; changed, it is done again.
+    expect(fate('removed', { ran: 'ran' })).toEqual({
+      text: '它的动作已经执行过，移除不会撤销它做的事',
+      twice: false,
+    });
+    expect(fate('changed', { ran: 'ran' })).toEqual({
+      text: '它的动作已经执行过一次，会再执行一次',
+      twice: true,
+    });
+    expect(fate('removed', { ran: 'unknown' }).text).toContain(
+      '可能已经执行过（还没有确定的结果）',
     );
+    expect(fate('changed', { ran: 'unknown' })).toMatchObject({
+      text: expect.stringContaining('可能已经执行过（还没有确定的结果），会再执行一次'),
+      twice: true,
+    });
+    // One its gate runs now is not said to have an outcome nobody knows.
+    expect(fate('removed', { ran: 'running' }).text).toBe('它的动作正在执行，会执行完，结果只记录');
+    expect(fate('changed', { ran: 'running' })).toEqual({
+      text: '它的动作正在执行，会执行完，结果只记录；轮到它时会再执行一次',
+      twice: true,
+    });
+    // Asked for and not yet run: withdrawn, unless the person lets it go its way.
+    expect(fate('removed', { asked: true })).toEqual({
+      text: '撤回它还没执行的动作',
+      twice: false,
+    });
+    expect(fate('changed', { asked: true })).toEqual({
+      text: '撤回它还没执行的动作；轮到它时按新的发起',
+      twice: false,
+    });
+    expect(fate('removed', { asked: true, removal: release })).toEqual({
+      text: '已经发起的动作照常审批和执行，结果只记录，不再推进后面的步骤',
+      twice: false,
+    });
+    expect(fate('changed', { asked: true, removal: release })).toMatchObject({
+      text: expect.stringContaining('它有了结果以后按新的再发起一次，两个都批准会执行两次'),
+      twice: true,
+    });
   });
 });
 
@@ -266,7 +322,52 @@ describe('actions in the plan draft (GO19b)', () => {
     const executing = withAction(asked('executing'));
     const changed = change(draftFromDetail(executing), { paramsText: '{"host":"web-2"}' });
     expect(supersededAskedActions(changed, executing)).toEqual([]);
-    expect(supersededRunningActions(changed, executing)).toEqual(['act']);
+  });
+
+  it('a value the params give where a step’s result goes too is refused, and so is a source it does not wait for', () => {
+    const detail = withAction();
+    const draft = draftFromDetail(detail);
+    const { uid } = draft.steps[1] ?? { uid: '' };
+    const said = (next: PlanDraft) => draftProblems(next, detail, zh);
+    const both = said(change(draft, { paramsText: '{"host":"web-1","serial":"01AB"}' }));
+    expect(both.get(`step:${uid}:action.params`)).toContain(
+      'serial 取自前面步骤的结果，参数里又写了值',
+    );
+    // Inside a param too; beside it there is room for what the person writes.
+    const inside = { bindings: [{ to: 'filter.serial', from: 'fetch', path: 'serial' }] };
+    const at = (paramsText: string) =>
+      said(change(draft, { ...inside, paramsText })).has(`step:${uid}:action.params`);
+    expect(at('{"filter":{"serial":"01AB"}}')).toBe(true);
+    expect(at('{"filter":"web"}')).toBe(true);
+    expect(at('{"filter":{"host":"web-1"}}')).toBe(false);
+
+    const deps = (next: PlanDraft) => said(next).get(`step:${uid}:dependsOn`);
+    expect(deps(change(draft, { paramsText: '{"host":"web-2"}' }))).toBeUndefined();
+    const alone = {
+      ...draft,
+      steps: draft.steps.map((step) => (step.key === 'act' ? { ...step, dependsOn: [] } : step)),
+    };
+    expect(deps(alone)).toContain('fetch');
+    const gone = {
+      ...draft,
+      steps: draft.steps.map((step) => (step.key === 'fetch' ? { ...step, removed: true } : step)),
+    };
+    expect(deps(gone)).toContain('fetch');
+  });
+
+  it('tells a change of what it calls from one of its place in the plan', () => {
+    const [, act] = draftFromDetail(withAction()).steps;
+    if (!act?.action) throw new Error('no action');
+    const called = (patch: Partial<ActionDraft>) =>
+      actionCallChanged({ ...act, action: { ...(act.action as ActionDraft), ...patch } });
+    expect(called({})).toBe(false);
+    expect(actionCallChanged({ ...act, dependsOn: [], maxAttempts: '3' })).toBe(false);
+    // The definition in force of the same action looks at the same target.
+    expect(called({ latest: true })).toBe(false);
+    expect(called({ paramsText: '{"host":"web-2"}' })).toBe(true);
+    expect(called({ gatekeeperId: OTHER_GATE })).toBe(true);
+    expect(called({ bindings: [] })).toBe(true);
+    expect(actionCallChanged(emptyAction(draftFromDetail(withAction())))).toBe(false);
   });
 
   it('the wait for people counts an action the kernel said has to be approved, while it is kept', () => {

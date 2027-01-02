@@ -7,6 +7,8 @@ import {
   type GoalPlannerMode,
   type GoalRefutationResultWire,
   MAX_GOAL_NOTE_CHARS,
+  type PlanHint,
+  type PlanRevisionWire,
   type ResumeGoalResultWire,
   isWorkerPlanStep,
 } from '@nexttime/shared';
@@ -42,15 +44,17 @@ import {
   goalPlanSource,
   planActionsSentence,
   planHintLines,
+  planHintText,
   planSourceParameterText,
   planSourceParameters,
   stepFilesPauseStep,
+  stepHintTone,
 } from '../../lib/goals.js';
 import { HttpError } from '../../lib/http-client.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { canBeAskedAgain, planCheckpointSentence } from '../../lib/step-approvals.js';
 import { Button } from '../kit/button.js';
-import { Confirm } from '../kit/confirm.js';
+import { Confirm, type ImpactLine } from '../kit/confirm.js';
 import { Field } from '../kit/field.js';
 import { Notice } from '../kit/notice.js';
 import { Select } from '../kit/select.js';
@@ -104,6 +108,39 @@ export interface GoalMark {
   readonly updatedAt: string;
 }
 
+/** One thing an operation's result says to watch for, and how much it asks for attention. */
+export interface OutcomeNote {
+  readonly text: string;
+  readonly tone: 'info' | 'warn';
+}
+
+/** A hint of a revision just made, as such a note: as loud as on the steps card. */
+export function hintNote(
+  hint: PlanHint,
+  t: Translate,
+  gateNames: ReadonlyMap<string, string>,
+): OutcomeNote {
+  return { text: planHintText(hint, t, gateNames, 'revision'), tone: stepHintTone(hint) };
+}
+
+/** GO19b: what the actions `revision` would start come to, once the goal goes on with it, and each
+ *  that nobody is asked about again — standing out, as on the card that confirms a goal. None when
+ *  it starts no action. */
+export function revisionActionLines(
+  { plan, hints, checkedStepKeys }: PlanRevisionWire,
+  gateNames: ReadonlyMap<string, string>,
+  t: Translate,
+): readonly ImpactLine[] {
+  const actions = planActionsSentence(plan, hints, t, checkedStepKeys);
+  if (actions === null) return [];
+  return [
+    actions.unasked ? { text: actions.text, tone: 'warn' } : actions.text,
+    ...planHintLines(hints, t, gateNames, 'paused')
+      .filter((line) => line.code === 'step_action_unasked')
+      .map((line): ImpactLine => ({ text: line.text, tone: 'warn' })),
+  ];
+}
+
 /** What the page says after an operation: what it did, or that it was refused for the state of
  *  things (a 409 `illegal_transition`) and the goal was read again — with the goal as the
  *  operation found it, so the page can say whether the goal itself had moved on or something of it
@@ -113,7 +150,7 @@ export type GoalOperationOutcome =
       readonly kind: 'done';
       readonly message: string;
       /** What the result says to watch for (a revision's hints), each shown under the message. */
-      readonly notes?: readonly string[];
+      readonly notes?: readonly OutcomeNote[];
       /** The control that was pressed goes away with what it did (a mark made or taken back), so
        *  once the goal is read again the page moves focus to the message. */
       readonly takesFocus?: boolean;
@@ -496,6 +533,7 @@ export function GoalOperationsBar({
           {...openProps('resume')}
           anchor={anchor}
           goal={goal}
+          gateNames={gateNames}
           onResume={(retrySteps) =>
             run(
               http.call<ResumeGoalResultWire>('resume_goal', {
@@ -773,7 +811,7 @@ export function useOperationDone(onDone: (outcome: GoalOperationOutcome) => void
     async <R extends { readonly changed: boolean }>(
       call: Promise<R>,
       done: (result: R) => string,
-      notes?: (result: R) => readonly string[],
+      notes?: (result: R) => readonly OutcomeNote[],
       {
         takesFocus = false,
         goesOn,
@@ -1052,10 +1090,12 @@ function PlannerChoice({
 
 function ResumeConfirm({
   goal,
+  gateNames,
   onResume,
   ...control
 }: OpenControl & {
   readonly goal: GoalDetailWire;
+  readonly gateNames: ReadonlyMap<string, string>;
   readonly onResume: (retrySteps: string[]) => Promise<void>;
 }) {
   const t = useT();
@@ -1068,7 +1108,9 @@ function ResumeConfirm({
   const verification = verificationRoundOnResume(goal);
   const filesStep = stepFilesPauseStep(goal);
   const bindingStep = bindingPauseStep(goal);
-  const dropped = [
+  const impact: ImpactLine[] = [
+    // GO19b: pressing this is what sets the plan's actions going.
+    ...revisionActionLines(goal.planRevision, gateNames, t),
     ...(verification !== null
       ? [
           t(
@@ -1137,7 +1179,7 @@ function ResumeConfirm({
         '目标马上继续推进，以你的授权花费预算、发起动作；继续前会再检查一遍预算和计划。',
         'The goal moves on at once, spending its budget and acting with your authority; its budget and plan are checked again first.',
       )}
-      {...(dropped.length > 0 ? { impact: dropped } : {})}
+      {...(impact.length > 0 ? { impact } : {})}
       confirmLabel={t('继续', 'Resume')}
       onConfirm={() => onResume(failed.filter(retried))}
     >

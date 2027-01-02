@@ -1459,6 +1459,38 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(settled?.detail).toContain('"svc.erase" is not a published Operation');
     });
 
+    it('GO19b: a planner calls no operation the plan does not: refused in the report, and again when the round settles', async () => {
+      const requester = await newPrincipal('member');
+      const { goalRunId, act, kept, other, revise } = await plannedWithAction(requester, 'propose');
+      const foreign = { ...act, operation: { ...act.operation, name: STOP_OPERATION.name } };
+      const problem = (key: string) =>
+        `step \\"${key}\\": calls an operation no step of the plan in force calls`;
+      for (const [steps, key] of [
+        [[other, foreign], 'act'],
+        [[other, kept, { ...foreign, key: 'more' }], 'more'],
+      ] as const) {
+        const refused = await refusal(revise(...steps));
+        expect(refused, key).toMatchObject({ status: 400 });
+        expect(JSON.stringify(refused.details), key).toContain(problem(key));
+      }
+      expect(await rounds(goalRunId)).toMatchObject([{ status: 'running' }]);
+      await revise(other, { ...act, params: { host: 'web-2' } });
+      // The report was held to this already: the stored one is changed behind it.
+      await raw(
+        `update tasks set result = jsonb_set(result, '{output,plan,steps,1,operation,name}', $3::jsonb)
+          where workspace_id = $1 and id = $2`,
+        [
+          workspaceId,
+          (await plannerTask((await rounds(goalRunId))[0]?.id ?? '')).id,
+          JSON.stringify(STOP_OPERATION.name),
+        ],
+      );
+      await advanceOnce(goalRunId, requester);
+      const [settled] = await rounds(goalRunId);
+      expect(settled).toMatchObject({ status: 'failed', outcome_reason: 'invalid_revision' });
+      expect(settled?.detail).toContain('calls an operation no step of the plan in force calls');
+    });
+
     it('a rejected proposal stays rejected: no accepting it after, no new round for the same failure', async () => {
       const requester = await newPrincipal('member');
       const { goalRunId } = await proposed(requester);
@@ -3012,6 +3044,8 @@ describe.runIf(DATABASE_URL !== undefined)(
       binding: { kind: 'http', method: 'POST', path: '/restart' },
       mode: 'execute',
     };
+    /** Published, and called by no plan of these tests: what a planner names here it was not shown. */
+    const STOP_OPERATION: Operation = { ...RESTART_OPERATION, name: 'svc.stop' };
     let statusGate: string | undefined;
 
     /** A gate with a published observe-class `svc.status`, for the goal's acceptance check, and an
@@ -3034,11 +3068,11 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
         await importManifest(client, workspaceId, {
           gatekeeperId: registered.gatekeeperId,
-          operations: [STATUS_OPERATION, RESTART_OPERATION],
+          operations: [STATUS_OPERATION, RESTART_OPERATION, STOP_OPERATION],
           proposedBy: { id: ownerId, kind: 'human' },
           activityId: activity.id,
         });
-        for (const { name } of [STATUS_OPERATION, RESTART_OPERATION]) {
+        for (const { name } of [STATUS_OPERATION, RESTART_OPERATION, STOP_OPERATION]) {
           await publishOperation(client, workspaceId, {
             gatekeeperId: registered.gatekeeperId,
             name,

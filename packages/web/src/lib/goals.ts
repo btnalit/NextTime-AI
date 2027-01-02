@@ -1578,6 +1578,24 @@ export function planActionSentence(
   );
 }
 
+/** GO19b: an action a revision adds, as {@link planActionSentence}, and what it comes after: one that
+ *  waits for no step is asked for as soon as the goal goes on, a checkpoint in the plan or not. */
+export function addedActionSentence(
+  step: OperationPlanStep,
+  gateNames: ReadonlyMap<string, string>,
+  t: Translate,
+): string {
+  const after = step.dependsOn ?? [];
+  const when =
+    after.length > 0
+      ? t(`排在 ${after.join('、')} 之后`, `after ${after.join(', ')}`)
+      : t(
+          '不等别的步骤，目标继续后就发起',
+          'waiting for no other step: asked for as soon as the goal goes on',
+        );
+  return `${planActionSentence(step, gateNames, t)}${t('；', '; ')}${when}`;
+}
+
 /** S11 GO8a: why confirming a proposal was refused, when its read already said so — a model the
  *  catalog no longer offers (`step_model_not_offered`): offered again, it can be confirmed (UX on
  *  #853); legacy 544, a step's Worker version no longer published (`step_worker_unavailable`),

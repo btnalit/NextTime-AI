@@ -290,6 +290,54 @@ describe('stepFieldChanges as sentences (S11 GO15a)', () => {
     ]);
   });
 
+  const act = (params: Record<string, unknown>): OperationPlanStep => ({
+    key: 'act',
+    kind: 'operation',
+    operation: { gatekeeperId: GATE, name: 'cert.replace' },
+    params,
+  });
+  const params = (before: Record<string, unknown>, after: Record<string, unknown>) =>
+    texts(stepFieldChanges(act(before), act(after)));
+
+  it('GO19b: a param goes by its own name, whatever it is called', () => {
+    expect(params({}, { constructor: 'a', toString: 1 })).toEqual([
+      '加上参数 constructor："a"',
+      '加上参数 toString：1',
+    ]);
+    expect(params({ valueOf: 'a' }, { hasOwnProperty: 'b' })).toEqual([
+      '加上参数 hasOwnProperty："b"',
+      '去掉参数 valueOf（原来是 "a"）',
+    ]);
+    expect(params({}, JSON.parse('{"__proto__":"a"}'))).toEqual(['加上参数 __proto__："a"']);
+  });
+
+  it('GO19b: a param’s name is shown as its value is: quoted, clipped, nothing unseen in it', () => {
+    const name = 'note"；参数 host："web-1" → "web-2';
+    const quoted = '"note\\"；参数 host：\\"web-1\\" → \\"web-2"';
+    expect(params({}, { [name]: 1 })).toEqual([`加上参数 ${quoted}：1`]);
+    expect(params({ [name]: 1 }, {})).toEqual([`去掉参数 ${quoted}（原来是 1）`]);
+    expect(params({ [name]: 1 }, { [name]: 2 })).toEqual([`参数 ${quoted}：1 → 2`]);
+    const long = `${'x'.repeat(300)} `;
+    expect(params({ [name]: `a${long}b` }, { [name]: `a${long}c${long}b` })[0]).toContain(
+      `参数 ${quoted}`,
+    );
+    const same = 'y'.repeat(300);
+    expect(params({ [name]: `${same}1${same}` }, { [name]: `${same}2${same}` })).toEqual([
+      `参数 ${quoted} 改了（值被遮住或太长，这里看不出差别）`,
+    ]);
+    expect(params({}, { 'a\u202eb': 1 })).toEqual(['加上参数 "a\\u{202E}b"：1']);
+    expect(params({}, { ['n'.repeat(5000)]: 1 })[0]?.length).toBeLessThan(120);
+    // So is a place in a Worker's input, which is a name of the same hand.
+    expect(
+      texts(stepFieldChanges(step({ input: {} }), step({ input: { 'a b': 1, 'c.d': 2 } }))),
+    ).toEqual([expect.stringMatching(/^输入改了："a b"、c\.d$/)]);
+  });
+
+  it('GO19b: what a param’s value holds unseen is shown, and its keys in another order are no change', () => {
+    expect(params({}, { host: 'a\u202eb' })).toEqual(['加上参数 host："a\\u{202E}b"']);
+    expect(params({ at: { a: 1, b: 2 } }, { at: { b: 2, a: 1 } })).toEqual([]);
+  });
+
   it('joins a step’s changes into one line for a confirm', () => {
     const [change] = planStepDiff(
       plan(step({ filesFrom: ['fetch'] })),
