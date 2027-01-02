@@ -108,7 +108,7 @@
         { "id": "OC-2", "what": "读数对照检查的控制台：确认卡、目标页步骤区、计划编辑器", "design": "docs/reading-compare-check-design-2026-12-31.md", "needs": ["OC-1"] },
         { "id": "OC-3", "what": "读数对照检查的提示词与旅程：入口与规划器提示词，巡检、盘点两条旅程，真实模型一轮", "design": "docs/reading-compare-check-design-2026-12-31.md", "needs": ["OC-2"] },
         { "id": "GO19b-1", "plan": "A8", "what": "操作步：共用的受治理请求函数（R3）；验收带一条测试：参数里有遮蔽标记时停下等人", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19a-2"], "mergedIn": 2047 },
-        { "id": "GO19b-2", "plan": "A8", "what": "操作步第二片", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19b-1"] },
+        { "id": "GO19b-2", "plan": "A8", "what": "操作步第二片：数据库把关（#2052）与推进器执行（#2058），同一版发出", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19b-1"], "mergedIn": 2058 },
         { "id": "GO19b-3", "plan": "A8", "what": "操作步第三片", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19b-2"] },
         { "id": "GO19b-4", "plan": "A8", "what": "操作步第四片", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19b-3"] },
         { "id": "GO19-p", "plan": "A8", "what": "GO19 的流程一侧", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19b-4"] },
@@ -173,11 +173,11 @@
         { "id": "C-021", "plan": "C4", "what": "控制台契约项 C-021（协调线程 2026-12-26 定：排在遗留 1185 之后、1164 之前；2027-01-01 改成并行）。后端与工作区审计页 #2029，平台审计页随 10c #2037", "mergedIn": 2037 },
         { "id": "遗留 1164", "plan": "C6", "what": "docker 门前面的代理只放行门用到的七种请求（片 1）；片 2 另列一项", "design": "docs/docker-gate-proxy-design-2027-01-01.md", "host": true, "mergedIn": 2045 },
         { "id": "遗留 1281", "what": "采集器前面的 docker 代理照 1164 片 1 的做法收窄，随同一版（另外两个代理还没排，见遗留表）", "design": "docs/docker-gate-proxy-design-2027-01-01.md", "needs": ["遗留 1164"], "host": true, "mergedIn": 2057 },
-        { "id": "docker-platform-logs", "what": "1164 片 2：经 docker 门读平台自己服务的日志，要平台管理员在门实例上点名，默认一个都不给（维护者 2027-01-01 定；本阶段多收的一处机制，协调线程 2027-01-01 定）；由做片 1 的实现线程做", "design": "docs/docker-gate-proxy-design-2027-01-01.md", "needs": ["遗留 1281"], "host": true },
+        { "id": "docker-platform-logs", "what": "1164 片 2：经 docker 门读平台自己服务的日志，要平台管理员在门实例上点名，默认一个都不给（维护者 2027-01-01 定；本阶段多收的一处机制，协调线程 2027-01-01 定）；由做片 1 的实现线程做", "design": "docs/docker-gate-proxy-design-2027-01-01.md", "needs": ["遗留 1281"], "host": true, "mergedIn": 2060 },
         { "id": "trigger-real", "what": "定时任务在真实模型下的整条链：提议、确认、到点、跑完（计划 4.2 第 6 项，原先没有排进任何队列；协调线程 2026-12-23 定：记在本车道、随上机版本，这一项例外由自动测试线程做）", "host": true, "mergedIn": 1960 },
         { "id": "at3-real", "what": "文档附件在真实模型下的预演（AT3）：脚本 #1997，结果 #2006", "mergedIn": 2006 },
         { "id": "C-037", "plan": "C4", "what": "验收留下的已激活账户按来源标记（与遗留 230、531 一起做）" },
-        { "id": "E4-1b", "plan": "C7", "what": "记忆第一档：E4-1b", "design": "docs/e4-entry-memory-plan-2026-12-10.md", "needs": ["pi-1.11.0"] },
+        { "id": "E4-1b", "plan": "C7", "what": "记忆第一档：E4-1b", "design": "docs/e4-entry-memory-plan-2026-12-10.md", "needs": ["pi-1.11.0"], "mergedIn": 2046 },
         { "id": "E4-1a", "plan": "C7", "what": "记忆第一档：E4-1a", "design": "docs/e4-entry-memory-plan-2026-12-10.md", "needs": ["E4-1b"] },
         { "id": "E4-2a", "plan": "C7", "what": "记忆的契约（可与 E4-1a 同时评审）", "design": "docs/e4-entry-memory-plan-2026-12-10.md", "needs": ["E4-1b"] },
         { "id": "E4-3", "plan": "C7", "what": "记忆第一档：E4-3", "design": "docs/e4-entry-memory-plan-2026-12-10.md", "needs": ["E4-1a"] },
@@ -215,7 +215,7 @@
         { "id": "loop-review-rounds", "what": "席位通过之后的提交没改到它管的文件的，合并门不再要它重给裁定；裁定说的是这个 head 能不能照现在的样子合入；巡检报评审轮数（维护者 2026-12-31 要：借鉴 pi-agent-suite 的做法，门槛和三个目标不变，少花 token）", "needs": ["loop-review-check"], "mergedIn": 2013 },
         { "id": "loop-gates", "what": "跑顺了的固定步骤不靠记得：提交信息和 PR 标题正文里的内网地址进 CI 守卫和 `review-gate` 状态，交接一节和 release PR 的发版说明、阻塞遗留、冻结并进这个状态，发版审计进 CI，1.0.0 之前破坏性标记只升 minor（维护者 2026-12-31 要：已跑顺的步骤靠规则和门禁，不靠记忆和文档；没有 hook 就用规则和门禁；门禁不能打断现有的自动化）", "needs": ["loop-review-rounds"], "mergedIn": 2018 },
         { "id": "loop-change-ledger", "what": "流程改动账本与守卫：每项流程改动写明预期读数、护栏和回看日，巡检到期报结论（维护者 2026-12-31 选「分步开工，先量两周」）。排在 #2018（loop-gates）合入之后，它们改同一个 pr-gate.mjs", "needs": ["loop-review-rounds"], "mergedIn": 2033 },
-        { "id": "loop-usage-reading", "what": "用量读数：巡检从快照算每个合入项、每条裁定的 token，报常驻会话过线；默认只报不拦。同样排在 #2018 合入之后，和 loop-change-ledger 互不依赖", "needs": ["loop-review-rounds"] }
+        { "id": "loop-usage-reading", "what": "用量读数：巡检从快照算每个合入项、每条裁定的 token，报常驻会话过线；默认只报不拦。同样排在 #2018 合入之后，和 loop-change-ledger 互不依赖", "needs": ["loop-review-rounds"], "mergedIn": 2050 }
       ]
     }
   }
