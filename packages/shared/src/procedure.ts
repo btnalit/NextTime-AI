@@ -43,9 +43,12 @@ import { OUTPUT_MAX_CHARS, StepOutputSchemaSchema, isOutputJsonValue } from './o
  * ({@link PROCEDURE_PARAMS_SOURCE}, declared by the Procedure's `parameters` schema) instead of an
  * earlier step's output; a `verify` step may carry a structured `check` (an acceptance check the
  * platform makes). All optional: a Procedure without them makes a plan of its `worker` steps, each
- * after the one before, and its `verify` steps become checks the requester confirms. What a
- * Procedure expands to, and what it cannot (an `operation` or `approval` step is not a goal step),
- * is the kernel's `application/goal/from-procedure.ts`.
+ * after the one before, and its `verify` steps become checks the requester confirms. GO19 (docs/
+ * procedure-steps-in-goals-design-2026-12-22.md §11): an `operation` or `approval` step carries what
+ * the same kind of plan step does, all optional too. Nobody can write those fields yet
+ * ({@link ProposedProcedureStepSchema}), and no entry makes a plan of such a Procedure yet: both open
+ * with GO19b-4. What a Procedure expands to, and what it cannot, is the kernel's
+ * `application/goal/from-procedure.ts`.
  *
  * Two validation tiers, mirroring `skill.ts`'s own split ("propose is permissive, publish is the
  * gate"): {@link ProposeProcedureContentSchema} accepts any step list (structurally valid, but
@@ -183,30 +186,43 @@ export const ProposeProcedureContentSchema = z
   .strict();
 export type ProposeProcedureContent = z.infer<typeof ProposeProcedureContentSchema>;
 
-const TEMPLATE_WORKER_FIELDS = [
-  'key',
-  'dependsOn',
-  'input',
-  'bindings',
-  'outputSchema',
-  'acceptance',
-  'maxAttempts',
-  'deliverable',
-] as const;
+/** By the step's kind, its fields that say something of the plan step it becomes. */
+const TEMPLATE_FIELDS = {
+  worker: [
+    'key',
+    'dependsOn',
+    'input',
+    'bindings',
+    'outputSchema',
+    'acceptance',
+    'maxAttempts',
+    'deliverable',
+  ],
+  operation: ['key', 'dependsOn', 'params', 'bindings', 'reconcile', 'acceptance', 'maxAttempts'],
+  approval: ['key', 'dependsOn', 'approver', 'timeoutSeconds'],
+  verify: ['check'],
+} as const satisfies { readonly [K in ProcedureStep['kind']]: readonly FieldsOf<K>[] };
 
-/** S11 GO5d-2: whether a Procedure says anything of the goal plan it makes — parameters, a
- *  `worker` step with a plan step's field, or a `verify` step with a `check`. Publishing such a
- *  Procedure checks the plan it would make (the kernel's `publishProcedure`). */
+type FieldsOf<K extends ProcedureStep['kind']> = Exclude<
+  keyof Extract<ProcedureStep, { kind: K }>,
+  'kind' | 'description'
+>;
+
+/** Whether a step says anything of the plan step (a `verify` step: of the check) it becomes. */
+export function saysPlanFields(step: ProcedureStep): boolean {
+  const fields: readonly string[] = TEMPLATE_FIELDS[step.kind];
+  return fields.some((field) => (step as Record<string, unknown>)[field] !== undefined);
+}
+
+/** S11 GO5d-2: whether a Procedure says anything of the goal plan it makes — parameters, or a step
+ *  with a plan step's field ({@link saysPlanFields}). Publishing such a Procedure checks the plan it
+ *  would make (the kernel's `publishProcedure`). */
 export function usesPlanTemplateFields(content: {
   readonly steps: readonly ProcedureStep[];
   readonly parameters?: unknown;
 }): boolean {
   if (content.parameters !== undefined && content.parameters !== null) return true;
-  return content.steps.some((step) =>
-    step.kind === 'worker'
-      ? TEMPLATE_WORKER_FIELDS.some((field) => step[field] !== undefined)
-      : step.kind === 'verify' && step.check !== undefined,
-  );
+  return content.steps.some(saysPlanFields);
 }
 
 /** S11 GO5d-2: `propose_goal`'s `fromProcedure` — make the goal's plan from a published Procedure

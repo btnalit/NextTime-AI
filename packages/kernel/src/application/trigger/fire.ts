@@ -83,8 +83,11 @@ import { readTriggerRunWire, toWireTrigger } from './views.js';
  * not spent today, the creator's agents not paused by an evaluation seal. The first that does not
  * pass records the run skipped with its reason; past them all the GoalRun is created and confirmed
  * at once, the Trigger's revision standing for the confirmation (I-T4) — refused (the plan no
- * longer passes its checks) it is recorded failed `plan_refused`, anything else failed
- * `internal_error`, and neither leaves a goal behind (a savepoint). Then `next_run_at` moves to the
+ * longer passes its checks) it is recorded failed `plan_refused`, or `operation_changed` when an
+ * Operation it calls is now published in another definition than the Procedure's version was
+ * published with (GO19b-3, I-G13: what the creator confirmed is that definition, so no run starts until
+ * they make the Trigger run a new version), anything else failed `internal_error`, and none of them
+ * leaves a goal behind (a savepoint). Then `next_run_at` moves to the
  * first time after now — none left: the Trigger has ended. One transaction for it all is I-T6 with
  * nothing else: the run is written once with its outcome, `trigger_runs_one_per_time` holds a time
  * to one run, and a run the transaction did not commit never happened.
@@ -259,14 +262,18 @@ type Attempt =
 
 const skipped = (skipReason: TriggerRunSkipReason): Attempt => ({ outcome: 'skipped', skipReason });
 
-/** Refused for what the plan is now, not for a fault of the platform's: `plan_refused`. */
-function isPlanRefusal(err: unknown): boolean {
-  return (
-    err instanceof GoalPlanValidationError ||
-    err instanceof GoalRunInputError ||
+/** Refused for what the plan is now, not for a fault of the platform's: `plan_refused`, or
+ *  `operation_changed` when an action it takes is not the one the Procedure was published with,
+ *  whatever else is wrong with it. `null`: not a refusal of the plan. */
+function planRefusal(err: unknown): TriggerRunFailure | null {
+  if (err instanceof GoalPlanValidationError) {
+    return err.changedOperations.length > 0 ? 'operation_changed' : 'plan_refused';
+  }
+  return err instanceof GoalRunInputError ||
     err instanceof TextCarriesCredentialsError ||
     err instanceof RedactedTextSubmittedError
-  );
+    ? 'plan_refused'
+    : null;
 }
 
 /** A live goal this Trigger started — the previous run still going (I-T5). */
@@ -364,7 +371,8 @@ async function attemptRun(
     return { outcome: 'started', goalRunId: created.goalRunId };
   } catch (err) {
     await client.query('ROLLBACK TO SAVEPOINT trigger_run_goal');
-    if (isPlanRefusal(err)) return { outcome: 'failed', failure: 'plan_refused' };
+    const failure = planRefusal(err);
+    if (failure !== null) return { outcome: 'failed', failure };
     console.warn(
       JSON.stringify({
         event: 'trigger.run_internal_error',

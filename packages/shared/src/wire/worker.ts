@@ -227,10 +227,25 @@ export const ProcedureProposeResultWireSchema = ProcedureSummaryWireSchema.pick(
   name: true,
 }).extend({ draftDigest: z.string() });
 
+/** `publish_procedure` / `deprecate_procedure`'s result. `operations` (GO19b, publishing only; absent
+ *  when it has no operation step): which version of each operation step's Operation this version of
+ *  the Procedure is published with (I-G13) — a goal made from it calls that definition, or stops. */
 export const ProcedurePublishResultWireSchema = ProcedureSummaryWireSchema.pick({
   id: true,
   version: true,
   status: true,
+}).extend({
+  operations: z
+    .array(
+      z
+        .object({
+          /** The step, counted from 0, as `invalid_step_reference`'s `details` name one. */
+          stepIndex: z.number().int().nonnegative(),
+          operationVersion: z.number().int().positive(),
+        })
+        .strict(),
+    )
+    .optional(),
 });
 
 /** `discard_draft`'s result (S8 W3 K2, leftover 82): echoes back what was deleted — never a

@@ -127,6 +127,7 @@ const TRIGGER_SKIPPED: Readonly<Record<TriggerRunSkipReason, readonly [string, s
 
 const TRIGGER_FAILED: Readonly<Record<TriggerRunFailure, readonly [string, string]>> = {
   plan_refused: ['计划没有通过核对', 'its plan was refused'],
+  operation_changed: ['流程的动作改过了', 'an action in its Procedure changed'],
   internal_error: ['平台内部出错', 'the platform hit an internal error'],
 };
 

@@ -121,6 +121,7 @@ export {
 } from './procedures.js';
 export type {
   ListProceduresFilter,
+  PinnedOperation,
   ProcedureRow,
   ProceduresPage,
   ProposeProcedureInput,

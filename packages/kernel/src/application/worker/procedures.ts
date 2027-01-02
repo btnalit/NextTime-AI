@@ -16,7 +16,11 @@ import {
   assertReviewedDraft,
   assertReviewedVersion,
 } from '../../governance/capability/index.js';
-import { getPublishedOperation } from '../../governance/gatekeepers/index.js';
+import {
+  type OperationRecord,
+  getPublishedOperation,
+  operationRecordDigestOrNull,
+} from '../../governance/gatekeepers/index.js';
 import { assertDraftCredentialsReviewed, quotedName } from '../../governance/redaction/index.js';
 import { endActivity, startActivity } from '../../substrate/epistemic/index.js';
 import { SqlGraphStore } from '../../substrate/graph/index.js';
@@ -60,6 +64,11 @@ import { assertFamilyPublishAuthority } from './publish-family.js';
  * that says anything of that plan (`usesPlanTemplateFields`) is published only when the plan it
  * makes passes — the check the `publish_procedure` handler passes in ({@link PublishProcedureOptions};
  * it lives with the plan, which reads this module, so it is handed in rather than imported).
+ *
+ * GO19b-3 (I-G13): publishing also records which definition each `operation` step calls
+ * ({@link PinnedOperation}, `pinned_operations`, worker/0018) — the Operation row its reference
+ * resolved to. What is published is a call of that definition: a goal made from this version calls it
+ * or is refused, until a new version is published.
  */
 
 const graphStore = new SqlGraphStore();
@@ -77,11 +86,24 @@ interface ProcedureDbRow {
   description: string;
   steps: readonly ProcedureStep[];
   parameters: OutputSchema | null;
+  pinned_operations: readonly PinnedOperation[] | null;
   proposed_by: string;
   origin: DraftOrigin | null;
   published_by: string | null;
   created_at: Date;
   published_at: Date | null;
+}
+
+/** GO19b-3: the Operation an `operation` step called when its Procedure was published. */
+export interface PinnedOperation {
+  /** The step, counted from 0 as in `steps`. */
+  readonly stepIndex: number;
+  /** The Operation's version then: what a person is told. */
+  readonly version: number;
+  /** Its class then. One that only looks is no step of a goal. */
+  readonly mode: OperationRecord['operation']['mode'];
+  /** Its definition's digest: what a goal's plan step, and the request it raises, are held to. */
+  readonly digest: string;
 }
 
 export interface ProcedureRow {
@@ -94,6 +116,10 @@ export interface ProcedureRow {
   readonly steps: readonly ProcedureStep[];
   /** S11 GO5d-2: the parameters schema of a goal made from it; `null` = it takes none. */
   readonly parameters: OutputSchema | null;
+  /** GO19b-3: what its `operation` steps call, recorded when it was published — `null` for a draft, one
+   *  without such a step, and one published before it was recorded (worker/0018). Not part of the
+   *  content nor of {@link procedureDraftDigest}: the reviewer's digest is the draft's. */
+  readonly pinnedOperations: readonly PinnedOperation[] | null;
   readonly proposedBy: string;
   /** S11 AA3a (legacy 293): who wrote this version — `null` for one written before it was
    *  recorded (worker/0013). */
@@ -134,6 +160,7 @@ function mapRow(row: ProcedureDbRow): ProcedureRow {
     description: row.description,
     steps: row.steps ?? [],
     parameters: row.parameters ?? null,
+    pinnedOperations: row.pinned_operations ?? null,
     proposedBy: row.proposed_by,
     origin: row.origin ?? null,
     publishedBy: row.published_by,
@@ -143,7 +170,7 @@ function mapRow(row: ProcedureDbRow): ProcedureRow {
 }
 
 const SELECT_COLUMNS = `workspace_id, id, version, status, name, description, steps, parameters,
-  proposed_by, origin, published_by, created_at, published_at`;
+  pinned_operations, proposed_by, origin, published_by, created_at, published_at`;
 
 // -------------------------------------------------------------------------------------------
 // Errors
@@ -359,6 +386,22 @@ function requireProcedureAuthority(
 interface ResolvedStepTarget {
   readonly stepIndex: number;
   readonly targetObjectId: string;
+  /** GO19b-3: the Operation an `operation` step resolved to. */
+  readonly operation?: OperationRecord;
+}
+
+/** What publishing records of each `operation` step ({@link PinnedOperation}), or `null` when there
+ *  is none. A definition too broken to read has no digest and gets no pin: the Procedure is still
+ *  followed by hand, and makes no goal. */
+function pinsOf(targets: readonly ResolvedStepTarget[]): readonly PinnedOperation[] | null {
+  const pins: PinnedOperation[] = [];
+  for (const { stepIndex, operation } of targets) {
+    if (!operation) continue;
+    const digest = operationRecordDigestOrNull(operation);
+    if (digest === null) continue;
+    pins.push({ stepIndex, version: operation.version, mode: operation.operation.mode, digest });
+  }
+  return pins.length > 0 ? pins : null;
 }
 
 /** Why a `worker` step naming a WorkerDefinition of `kind` cannot run (legacy 486). */
@@ -409,7 +452,7 @@ async function resolveStepTargets(
       // Operation's identity gained a `version` dimension, so a plain `{gatekeeperId, name}`
       // `getObjectByIdentity` lookup — this used to re-fetch the same row that way — no longer
       // resolves anything; `operation.id` is that same row, no second query needed).
-      targets.push({ stepIndex, targetObjectId: operation.id });
+      targets.push({ stepIndex, targetObjectId: operation.id, operation });
       continue;
     }
 
@@ -497,7 +540,8 @@ export interface PublishProcedureOptions {
 /** Publishes the latest draft version of `procedureId` (human channel only): validates the
  *  transition, requires at least one step, resolves every `operation`/`worker` step against the
  *  graph (`resolveStepTargets` — throws `ProcedureStepReferenceError` on the first bad reference),
- *  sets `published_by`/`published_at`, and projects the Procedure plus its `steps` Links into the
+ *  sets `published_by`/`published_at` and the definitions its `operation` steps call
+ *  (`pinned_operations`), and projects the Procedure plus its `steps` Links into the
  *  graph (`substrate/ontology`'s `projectProcedureObject`, `SqlGraphStore.assertFact` for each
  *  resolved step) so `find_procedures` has something to traverse.
  *
@@ -553,8 +597,9 @@ export async function publishProcedure(
     { secretFields: true },
   );
   const targets = await resolveStepTargets(client, workspaceId, row.steps, actor?.principalId);
+  const pinnedOperations = pinsOf(targets);
   if (options.templateProblems && usesPlanTemplateFields(row)) {
-    const problems = options.templateProblems(row);
+    const problems = options.templateProblems({ ...row, pinnedOperations });
     if (problems.length > 0) {
       throw new ProcedureTemplateError(`Procedure ${row.id}@${row.version}`, problems);
     }
@@ -562,10 +607,17 @@ export async function publishProcedure(
 
   const result = await client.query<ProcedureDbRow>(
     `update procedures
-     set status = 'published', published_by = $4, published_at = now()
+     set status = 'published', published_by = $4, published_at = now(),
+         pinned_operations = $5::jsonb
      where workspace_id = $1 and id = $2 and version = $3
      returning ${SELECT_COLUMNS}`,
-    [workspaceId, row.id, row.version, publisherPrincipalId],
+    [
+      workspaceId,
+      row.id,
+      row.version,
+      publisherPrincipalId,
+      pinnedOperations === null ? null : JSON.stringify(pinnedOperations),
+    ],
   );
   const updated = result.rows[0];
   if (!updated) throw new Error('publishProcedure: UPDATE ... RETURNING produced no row');

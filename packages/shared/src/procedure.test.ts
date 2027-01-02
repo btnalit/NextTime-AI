@@ -7,6 +7,7 @@ import {
   type ProcedureStep,
   ProcedureStepSchema,
   ProposeProcedureContentSchema,
+  saysPlanFields,
   usesPlanTemplateFields,
 } from './procedure.js';
 
@@ -199,6 +200,28 @@ describe('Procedure as a plan template (S11 GO5d-2)', () => {
       true,
     );
     expect(usesPlanTemplateFields({ steps: [ProcedureStepSchema.parse(verify)] })).toBe(true);
+  });
+
+  it('GO19b: every field a step has beside what it names is one of its plan step', () => {
+    const named = {
+      operation: { kind: 'operation', gatekeeperId: 'g', operationName: 'o', description: 'd' },
+      worker: { kind: 'worker', definitionId: 'd', version: 1, description: 'd' },
+      approval: { kind: 'approval', description: 'd' },
+      verify: { kind: 'verify', description: 'd' },
+    } satisfies { readonly [K in ProcedureStep['kind']]: Extract<ProcedureStep, { kind: K }> };
+    const seen: string[] = [];
+    for (const option of ProcedureStepSchema.options) {
+      const step: ProcedureStep = named[option.shape.kind.value];
+      expect(saysPlanFields(step)).toBe(false);
+      for (const field of Object.keys(option.shape)) {
+        if (field in step) continue;
+        seen.push(`${step.kind}.${field}`);
+        expect(saysPlanFields({ ...step, [field]: 'said' } as ProcedureStep), seen.at(-1)).toBe(
+          true,
+        );
+      }
+    }
+    expect(seen).toEqual(expect.arrayContaining(['operation.params', 'approval.approver']));
   });
 
   it('fromProcedure names a Procedure by id, with plain JSON parameters within the size', () => {
