@@ -1,5 +1,5 @@
 import type { ProcedureStep, ProcedureSummaryWire, TriggerActionWire } from '@nexttime/shared';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { useCapabilityList } from '../../hooks/useCapability.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { actionKindTagText } from '../../lib/format.js';
@@ -170,6 +170,19 @@ export function useSeenProcedures(
     // A page that failed stops the walk; only asking for that page again goes on with it.
     void (loadMoreError === null ? reloadList() : loadMore());
   }, [loadMoreError, loadMore, reloadList]);
+  // A version named after the list was read — a proposal that came while the page was open — may be
+  // newer than the list: it is read again. The first one named starts the reading by itself.
+  const named = actions
+    .flatMap((action) =>
+      action.kind === 'procedure' ? [`${action.procedureId}@${action.version}`] : [],
+    )
+    .join(' ');
+  const readFor = useRef(named);
+  useLayoutEffect(() => {
+    const before = readFor.current;
+    readFor.current = named;
+    if (before !== named && before !== '' && named !== '') void reloadList();
+  }, [named, reloadList]);
   const of = (action: TriggerActionWire): SeenProcedure | null => {
     if (action.kind !== 'procedure') return null;
     if (state.status === 'error') return { status: 'error', retry: reload };
@@ -182,7 +195,9 @@ export function useSeenProcedures(
     if (row === undefined && nextCursor !== undefined) {
       return loadMoreError === null ? { status: 'loading' } : { status: 'error', retry: reload };
     }
-    return { status: 'unseen' };
+    // Only the answer of a reading that ended says a version is not listed any more.
+    if (state.refreshing) return { status: 'loading' };
+    return state.refreshError === null ? { status: 'unseen' } : { status: 'error', retry: reload };
   };
   return { of, reload };
 }

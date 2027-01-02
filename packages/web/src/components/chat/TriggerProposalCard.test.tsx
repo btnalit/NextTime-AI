@@ -439,6 +439,35 @@ describe('TriggerProposalCard (S11 TR3c)', () => {
     );
   });
 
+  it('GO19b: a change between a sentence and a Procedure reads the Procedure, whichever side it is on', async () => {
+    const sentence = proposedTriggerDetail().action;
+    for (const [inForce, proposed] of [
+      [sentence, procedureAction(2)],
+      [procedureAction(2), sentence],
+    ] as const) {
+      const detail = pendingChangeDetail({ action: inForce });
+      const change = {
+        ...detail,
+        revisions: detail.revisions.map((row) =>
+          row.revision === 2 ? { ...row, action: proposed } : row,
+        ),
+      };
+      renderCard(
+        scriptedHttp(
+          handlers(asCreator, () => change, {
+            list_procedures: () => ({ items: [actingProcedureRow(2)] }),
+            list_gatekeepers: () => GATE_NAMES,
+          }),
+        ),
+        { revision: 2 },
+      );
+      expect((await screen.findByTestId('trigger-proposal-action-runs')).textContent).toContain(
+        'svc.restart',
+      );
+      cleanup();
+    }
+  });
+
   it('GO19b: who cannot decide reads it in the name of its creator, without the advice', async () => {
     const http = scriptedHttp(
       handlers(asOwner, () => proposedTriggerDetail({ action: procedureAction(2) }), {

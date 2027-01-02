@@ -3,7 +3,7 @@ import type { TriggerDetailWire } from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PermissionsProvider } from '../../hooks/usePermissions.js';
-import { type CapabilityCaller, SILENT_PUSH_SOURCE } from '../../lib/clients.js';
+import { type CapabilityCaller, type PushSource, SILENT_PUSH_SOURCE } from '../../lib/clients.js';
 import { HttpError } from '../../lib/http-client.js';
 import { hrefs } from '../../lib/router.js';
 import {
@@ -56,10 +56,10 @@ function handlers(
   };
 }
 
-function renderPage(http: CapabilityCaller) {
+function renderPage(http: CapabilityCaller, pushes: PushSource = SILENT_PUSH_SOURCE) {
   render(
     <PermissionsProvider>
-      <TriggerDetailPage http={http} pushes={SILENT_PUSH_SOURCE} triggerId={TRIGGER_ID} />
+      <TriggerDetailPage http={http} pushes={pushes} triggerId={TRIGGER_ID} />
     </PermissionsProvider>,
   );
 }
@@ -452,6 +452,89 @@ describe('TriggerDetailPage: a scheduled task whose Procedure takes actions (GO1
     );
     expect(screen.getByTestId('trigger-proposal-summary-action').textContent).toContain(
       '拿不准就拒绝',
+    );
+  });
+
+  it('a version published while the page is open: a proposal of it is read, never called outdated', async () => {
+    const runsV2 = triggerDetail({ action: procedureAction(2) });
+    const toV3 = pendingChangeDetail({ action: procedureAction(2) });
+    const proposed = {
+      ...toV3,
+      revisions: toV3.revisions.map((row) =>
+        row.revision === 2 ? { ...row, action: procedureAction(3) } : row,
+      ),
+    };
+    let detail: TriggerDetailWire = runsV2;
+    let procedures: () => unknown = () => ({ items: [actingProcedureRow(2)] });
+    let pushed: () => void = () => undefined;
+    const http = scriptedHttp(
+      handlers(asCreator, () => detail, {
+        list_procedures: () => procedures(),
+        list_gatekeepers: () => GATE_NAMES,
+        preview_trigger_schedule: () => ({
+          nextRunsAt: [],
+          minIntervalMinutes: 15,
+          promptBudget: null,
+        }),
+      }),
+    );
+    renderPage(http, {
+      ...SILENT_PUSH_SOURCE,
+      onTriggerUpdated: (handler) => {
+        pushed = () => handler({} as never);
+        return () => undefined;
+      },
+    });
+    await screen.findByTestId('trigger-action-runs');
+
+    let answer: (list: unknown) => void = () => undefined;
+    let refuse: (error: unknown) => void = () => undefined;
+    procedures = () =>
+      new Promise((resolve, reject) => {
+        answer = resolve;
+        refuse = reject;
+      });
+    detail = proposed;
+    pushed();
+    const row = await screen.findByTestId('trigger-proposal-summary-action');
+    const of = (state: string) => within(row).findByTestId(`trigger-proposal-action-${state}`);
+    expect(await of('reading')).toBeTruthy();
+    expect(row.textContent).not.toContain('拿不准就拒绝');
+    // Not read again: that is not "no longer the latest" either.
+    refuse(new HttpError('network', 'boom'));
+    fireEvent.click(within(await of('unread')).getByRole('button', { name: '重试' }));
+    await of('reading');
+    answer({ items: [actingProcedureRow(3)] });
+    expect((await of('runs')).textContent).toContain('svc.restart');
+    fireEvent.click(screen.getByTestId('trigger-proposal-confirm'));
+    const confirm = await screen.findByTestId('trigger-proposal-confirm-confirm');
+    expect(within(confirm).getByTestId('confirm-impact').children[0]?.textContent).toMatch(
+      /^每次运行由平台以你的名义执行 1 个动作：/,
+    );
+  });
+
+  it('a sentence changed to a Procedure: the proposal’s Procedure is read', async () => {
+    const detail = pendingChangeDetail({ action: proposedTriggerDetail().action });
+    const change = {
+      ...detail,
+      revisions: detail.revisions.map((row) =>
+        row.revision === 2 ? { ...row, action: procedureAction(2) } : row,
+      ),
+    };
+    renderPage(
+      scriptedHttp(
+        handlers(asCreator, () => change, {
+          ...listed(2),
+          preview_trigger_schedule: () => ({
+            nextRunsAt: [],
+            minIntervalMinutes: 15,
+            promptBudget: null,
+          }),
+        }),
+      ),
+    );
+    expect((await screen.findByTestId('trigger-proposal-action-runs')).textContent).toContain(
+      'svc.restart',
     );
   });
 
