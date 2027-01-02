@@ -3772,6 +3772,11 @@ html:has(.md-layout--wide .approval-footer) {
   margin-top: 0.2em;
 }
 
+/* The gate beside its action: one of them with an error under it does not push the other down. */
+.operation-step-row {
+  align-items: flex-start;
+}
+
 /* Legacy 453 (UX P3-1 / P3-3 on #738): a schema's field list as a grid under a header row, so a
  * filled row still says which value is which. Below 640 px the description takes a line of its
  * own, full width, instead of being squeezed beside the other controls. */

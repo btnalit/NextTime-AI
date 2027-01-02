@@ -48,8 +48,8 @@ import type { GoalRunRow } from './types.js';
  *     authority (`resolveStepAuthority`, `isExecuteClassCapability`: `request_action`, a gate's
  *     execute Operations), named on the reason (`capabilities`). GO19b: an operation step is one
  *     action, so adding, changing or taking one out is always this; and so is changing a step an
- *     operation step takes its params from — what it would be run with is another thing then. Named
- *     with the operation step;
+ *     operation step takes its params from, also through other steps (what they take in, the files
+ *     they read) — what it would be run with is another thing then. Named with the operation step;
  *   - `gate_added`: a step the revision adds or changes declares a gate (its WorkerSpec's, else its
  *     Worker's) that the plan in force's step under the same key did not — a new key had none —
  *     even one the requester holds and only reads through (the coordinator's call on #866: what
@@ -68,8 +68,6 @@ import type { GoalRunRow } from './types.js';
  *   - `approval_step_changed` (GO19a): it adds, changes or takes out an approval step, or a step that
  *     waited for one no longer does (`approval-step-changes.ts`) — who has to say yes, and before
  *     what, is the requester's to change.
- * (Until GO19b-4 the planner writes no operation step at all: `planner.ts`
- * `refuseNewOperationSteps`.)
  * Otherwise `minor`: a different Worker, input, order or retry limit for work that only reads,
  * thinks and reports, on checks that still hold — or different files read (`filesFrom`, S11 GO14
  * F4: they only ever come from steps of the same goal run that have ended, so reading them widens
@@ -201,9 +199,26 @@ export function classifyPlannerRevision(
     for (const key of keys) add('approval_step_changed', key);
   }
 
+  /** The steps whose results reach `stepKey`, directly or through others. */
+  const sources = (stepKey: string, seen = new Set<string>()): ReadonlySet<string> => {
+    const step = proposedByKey.get(stepKey);
+    const from =
+      step === undefined || step.kind === 'approval'
+        ? []
+        : [
+            ...(step.bindings ?? []).map((binding) => binding.from),
+            ...(isWorkerPlanStep(step) ? (step.filesFrom ?? []) : []),
+          ];
+    for (const key of from) {
+      if (seen.has(key)) continue;
+      seen.add(key);
+      sources(key, seen);
+    }
+    return seen;
+  };
   for (const step of candidate.steps) {
     if (step.kind === 'operation') {
-      const fed = (step.bindings ?? []).some((binding) => changed.has(binding.from));
+      const fed = [...sources(step.key)].some((key) => changed.has(key));
       if (changed.has(step.key) || (fed && !ended(step.key))) add('execution_step', step.key);
       continue;
     }

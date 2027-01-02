@@ -473,8 +473,8 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
         ) : null}
         {done?.kind === 'done'
           ? done.notes?.map((note) => (
-              <Notice key={note} tone="warn" testId="goal-op-note">
-                {note}
+              <Notice key={note.text} tone={note.tone} testId="goal-op-note">
+                {note.text}
               </Notice>
             ))
           : null}

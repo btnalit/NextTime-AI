@@ -32,7 +32,7 @@ describe('lib/goal-actions', () => {
     expect(ops(proposed, BOB)).toEqual([]);
   });
 
-  it('GO19b: a plan with an operation step is confirmed here and not revised yet; one with a checkpoint is both', () => {
+  it('GO19: a plan with an operation step or a checkpoint is confirmed and revised here', () => {
     const base = goalDetail();
     const withStep = (step: PlanStep, overrides: Partial<GoalDetailWire>) =>
       goalDetail({
@@ -63,10 +63,7 @@ describe('lib/goal-actions', () => {
     const paused = { status: 'paused', pauseReason: 'needs_decision' } as const;
     expect(ops(withStep(go, paused), ALICE)).toContain('revise');
     const stopped = withStep(act, paused);
-    // Shown, and why not: what the page says elsewhere sends its requester to it.
-    expect(goalOperations(stopped, ALICE, zh).revise?.disabledReason).toMatch(
-      /^计划里有动作步，编辑器还装不下它/,
-    );
+    expect(goalOperations(stopped, ALICE, zh).revise?.disabledReason).toBeNull();
     expect(ops(stopped, OWNER)).not.toContain('revise');
     // What is left to its requester.
     expect(ops(stopped, ALICE)).toEqual(expect.arrayContaining(['resume', 'cancel']));

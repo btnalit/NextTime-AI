@@ -4,6 +4,7 @@ import {
   DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS,
   type GoalPlan,
   type GoalStepKind,
+  type OperationPlanStep,
   type PlanStep,
   type StepBinding,
   type WorkerPlanStep,
@@ -11,9 +12,10 @@ import {
   type WorkerStepAcceptanceCheck,
   isWorkerPlanStep,
   planStepKind,
+  visibleText,
 } from '@nexttime/shared';
 import { actionLabel } from './capability-labels.js';
-import { shortId } from './format.js';
+import { clipMiddle, redactSensitive, shortId } from './format.js';
 import {
   bindingSentence,
   filesFromSentence,
@@ -108,7 +110,23 @@ export type StepFieldChange =
       readonly before: number | undefined;
       readonly after: number | undefined;
     }
-  /** GO19: a step that is not a Worker's on both sides — what it is, and whether that changed. */
+  /** GO19b: an action calls another Operation, or the same one of another gate. */
+  | {
+      readonly kind: 'actionCall';
+      readonly before: OperationPlanStep['operation'];
+      readonly after: OperationPlanStep['operation'];
+    }
+  /** GO19b: it calls the same Operation in a definition published later. */
+  | { readonly kind: 'actionDefinition' }
+  /** GO19b: a param of an action — with its values: what runs is the person's to read. `undefined`
+   *  on the side that has none. */
+  | {
+      readonly kind: 'actionParam';
+      readonly name: string;
+      readonly before: unknown;
+      readonly after: unknown;
+    }
+  /** GO19: a step now of another kind. */
   | { readonly kind: 'definition'; readonly before: GoalStepKind; readonly after: GoalStepKind }
   /** The entry differs only in how it is written — a list reordered, a default spelled out. The
    *  platform still compares entries as written, so the step starts over all the same. */
@@ -215,11 +233,82 @@ function checkpointChanges(
   return [...changes, ...dependsOnChange(before, after)];
 }
 
+function actionChanges(
+  before: OperationPlanStep,
+  after: OperationPlanStep,
+): readonly StepFieldChange[] {
+  const changes: StepFieldChange[] = [];
+  const [was, now] = [before.operation, after.operation];
+  if (was.gatekeeperId !== now.gatekeeperId || was.name !== now.name) {
+    changes.push({ kind: 'actionCall', before: was, after: now });
+  } else if (was.digest !== now.digest) {
+    changes.push({ kind: 'actionDefinition' });
+  }
+  const [old, next] = [before.params ?? {}, after.params ?? {}];
+  // Only what the params hold themselves: a param may be called `constructor`.
+  const held = (params: Record<string, unknown>, name: string) =>
+    Object.hasOwn(params, name) ? params[name] : undefined;
+  for (const name of [...new Set([...Object.keys(old), ...Object.keys(next)])].sort()) {
+    const [was, now] = [held(old, name), held(next, name)];
+    if (stableJson(was) === stableJson(now)) continue;
+    changes.push({ kind: 'actionParam', name, before: was, after: now });
+  }
+  return [
+    ...changes,
+    ...bindingsChange(before, after),
+    ...dependsOnChange(before, after),
+    ...attemptsChange(before, after),
+    ...checksChange(before, after),
+  ];
+}
+
+type ActingStep = WorkerPlanStep | OperationPlanStep;
+
+function attemptsChange(before: ActingStep, after: ActingStep): readonly StepFieldChange[] {
+  const was = before.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
+  const now = after.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
+  return was === now ? [] : [{ kind: 'maxAttempts', before: was, after: now }];
+}
+
+function bindingsChange(before: ActingStep, after: ActingStep): readonly StepFieldChange[] {
+  const byText = (bindings: readonly StepBinding[] | undefined) =>
+    new Map((bindings ?? []).map((binding) => [stableJson(binding), binding]));
+  const [old, next] = [byText(before.bindings), byText(after.bindings)];
+  const added = [...next].filter(([key]) => !old.has(key)).map(([, binding]) => binding);
+  const removed = [...old].filter(([key]) => !next.has(key)).map(([, binding]) => binding);
+  return added.length > 0 || removed.length > 0 ? [{ kind: 'bindings', added, removed }] : [];
+}
+
+/** The step's own acceptance checks, and how an action of unknown outcome is checked. */
+function checksChange(before: ActingStep, after: ActingStep): readonly StepFieldChange[] {
+  const changes: StepFieldChange[] = [];
+  const old = new Map((before.acceptance ?? []).map((check) => [check.key, check]));
+  const next = new Map((after.acceptance ?? []).map((check) => [check.key, check]));
+  const checks = {
+    added: [...next.values()].filter((check) => !old.has(check.key)),
+    removed: [...old.values()].filter((check) => !next.has(check.key)),
+    changed: [...next.values()].flatMap((check) => {
+      const was = old.get(check.key);
+      return was && stableJson(was) !== stableJson(check) ? [{ before: was, after: check }] : [];
+    }),
+  };
+  if (checks.added.length + checks.removed.length + checks.changed.length > 0) {
+    changes.push({ kind: 'acceptance', ...checks });
+  }
+  if (stableJson(before.reconcile) !== stableJson(after.reconcile)) {
+    changes.push({ kind: 'reconcile' });
+  }
+  return changes;
+}
+
 /** What changed in one step kept under its key — empty when nothing did. */
 export function stepFieldChanges(before: PlanStep, after: PlanStep): readonly StepFieldChange[] {
   const changes: StepFieldChange[] = [];
   if (before.kind === 'approval' && after.kind === 'approval') {
     return checkpointChanges(before, after);
+  }
+  if (before.kind === 'operation' && after.kind === 'operation') {
+    return actionChanges(before, after);
   }
   if (!isWorkerPlanStep(before) || !isWorkerPlanStep(after)) {
     return stableJson(before) === stableJson(after)
@@ -235,27 +324,12 @@ export function stepFieldChanges(before: PlanStep, after: PlanStep): readonly St
     changes.push({ kind: 'input', paths: paths.slice(0, MAX_INPUT_PATHS), total: paths.length });
   }
   changes.push(...dependsOnChange(before, after));
-  const attempts = [
-    before.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
-    after.maxAttempts ?? DEFAULT_MAX_ATTEMPTS,
-  ] as const;
-  if (attempts[0] !== attempts[1]) {
-    changes.push({ kind: 'maxAttempts', before: attempts[0], after: attempts[1] });
-  }
+  changes.push(...attemptsChange(before, after));
   if ((before.nested === true) !== (after.nested === true)) {
     changes.push({ kind: 'nested', after: after.nested === true });
   }
   changes.push(...specChanges(before.spec, after.spec));
-  const bindingKeys = (bindings: readonly StepBinding[] | undefined) =>
-    new Map((bindings ?? []).map((binding) => [stableJson(binding), binding]));
-  const [oldBindings, newBindings] = [bindingKeys(before.bindings), bindingKeys(after.bindings)];
-  const bindings = {
-    added: [...newBindings].filter(([key]) => !oldBindings.has(key)).map(([, b]) => b),
-    removed: [...oldBindings].filter(([key]) => !newBindings.has(key)).map(([, b]) => b),
-  };
-  if (bindings.added.length > 0 || bindings.removed.length > 0) {
-    changes.push({ kind: 'bindings', ...bindings });
-  }
+  changes.push(...bindingsChange(before, after));
   if (stableJson(before.filesFrom ?? []) !== stableJson(after.filesFrom ?? [])) {
     changes.push({
       kind: 'filesFrom',
@@ -270,22 +344,7 @@ export function stepFieldChanges(before: PlanStep, after: PlanStep): readonly St
       after: after.outputSchema !== undefined,
     });
   }
-  const oldChecks = new Map((before.acceptance ?? []).map((check) => [check.key, check]));
-  const newChecks = new Map((after.acceptance ?? []).map((check) => [check.key, check]));
-  const checks = {
-    added: [...newChecks.values()].filter((check) => !oldChecks.has(check.key)),
-    removed: [...oldChecks.values()].filter((check) => !newChecks.has(check.key)),
-    changed: [...newChecks.values()].flatMap((check) => {
-      const was = oldChecks.get(check.key);
-      return was && stableJson(was) !== stableJson(check) ? [{ before: was, after: check }] : [];
-    }),
-  };
-  if (checks.added.length + checks.removed.length + checks.changed.length > 0) {
-    changes.push({ kind: 'acceptance', ...checks });
-  }
-  if (stableJson(before.reconcile) !== stableJson(after.reconcile)) {
-    changes.push({ kind: 'reconcile' });
-  }
+  changes.push(...checksChange(before, after));
   return changes;
 }
 
@@ -412,6 +471,22 @@ function workerShown(ref: WorkerPlanStep['worker'], names: StepChangeNames): str
   return `${name} v${ref.version}`;
 }
 
+/** How long a param's value, or its name, reads in a change before it is clipped. */
+const PARAM_VALUE_MAX = 80;
+
+/** A param's value as a change shows it — masked by its name too, as every read of params is. */
+function paramShown(name: string, value: unknown): string {
+  const shown = (redactSensitive({ [name]: value }) as Record<string, unknown>)[name];
+  return visibleText(clipMiddle(JSON.stringify(shown), PARAM_VALUE_MAX));
+}
+
+/** A param's name, or a place in an input, as a change shows it: whoever wrote the plan chose it, so
+ *  anything but a plain name is quoted, clipped and made visible as a value is. */
+function nameShown(name: string): string {
+  const plain = /^[\w.[\]-]+$/.test(name);
+  return visibleText(clipMiddle(plain ? name : JSON.stringify(name), PARAM_VALUE_MAX));
+}
+
 /** One change as a sentence (no full stop): 「改读 side、fetch-2 留下的文件（原来读 fetch）」. */
 export function stepFieldChangeText(
   change: StepFieldChange,
@@ -431,7 +506,7 @@ export function stepFieldChangeText(
           );
     case 'input': {
       const places = change.paths.map((path) =>
-        path === '' ? t('整个输入', 'the whole input') : path,
+        path === '' ? t('整个输入', 'the whole input') : nameShown(path),
       );
       const more = change.total - change.paths.length;
       return t(
@@ -570,16 +645,41 @@ export function stepFieldChangeText(
         `Waits at most ${wait(change.before)} → ${wait(change.after)}`,
       );
     }
+    case 'actionCall': {
+      const gate = (id: string) => names.gateNames.get(id) ?? shortId(id);
+      const call = ({ gatekeeperId, name }: OperationPlanStep['operation']) =>
+        t(`门「${gate(gatekeeperId)}」上的 ${name}`, `${name} on gate “${gate(gatekeeperId)}”`);
+      return t(
+        `改为执行${call(change.after)}（原来是${call(change.before)}）`,
+        `Runs ${call(change.after)} instead (was ${call(change.before)})`,
+      );
+    }
+    case 'actionDefinition':
+      return t(
+        '换成这个动作后来发布的定义',
+        'Uses a definition of its action published later than the plan’s',
+      );
+    case 'actionParam': {
+      const name = nameShown(change.name);
+      const before = change.before === undefined ? null : paramShown(change.name, change.before);
+      const after = change.after === undefined ? null : paramShown(change.name, change.after);
+      if (before !== null && before === after) {
+        return t(
+          `参数 ${name} 改了（值被遮住或太长，这里看不出差别）`,
+          `Param ${name} changed (its value is masked or too long to tell apart here)`,
+        );
+      }
+      return before === null
+        ? t(`加上参数 ${name}：${after}`, `Param ${name} added: ${after}`)
+        : after === null
+          ? t(`去掉参数 ${name}（原来是 ${before}）`, `Param ${name} dropped (was ${before})`)
+          : t(`参数 ${name}：${before} → ${after}`, `Param ${name}: ${before} → ${after}`);
+    }
     case 'definition':
-      return change.before === change.after
-        ? t(
-            `${stepKindLabel(change.after, t)}的内容改了`,
-            `The ${stepKindLabel(change.after, t).toLowerCase()} is redefined`,
-          )
-        : t(
-            `从${stepKindLabel(change.before, t)}改成${stepKindLabel(change.after, t)}`,
-            `Kind of step: ${stepKindLabel(change.before, t).toLowerCase()} → ${stepKindLabel(change.after, t).toLowerCase()}`,
-          );
+      return t(
+        `从${stepKindLabel(change.before, t)}改成${stepKindLabel(change.after, t)}`,
+        `Kind of step: ${stepKindLabel(change.before, t).toLowerCase()} → ${stepKindLabel(change.after, t).toLowerCase()}`,
+      );
     case 'notation':
       return t(
         '只改了写法（比如顺序，或写明了默认值），内容没变',

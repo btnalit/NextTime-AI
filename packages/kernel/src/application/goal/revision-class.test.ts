@@ -388,6 +388,16 @@ describe('classifyPlannerRevision', () => {
     dependsOn: ['fetch'],
     bindings: [{ to: 'id', from: 'fetch', path: 'id' }],
   };
+  const picks = step('pick', {
+    dependsOn: ['scan'],
+    bindings: [{ to: 'hosts', from: 'scan', path: 'hosts' }],
+  });
+  const readsFiles = step('pick', { dependsOn: ['scan'], filesFrom: ['scan'] });
+  const fedByPick = {
+    ...act,
+    dependsOn: ['pick'],
+    bindings: [{ to: 'id', from: 'pick', path: 'id' }],
+  };
   const kindCases: typeof cases = [
     {
       name: 'GO19: taking out an approval step is the requester’s',
@@ -459,6 +469,34 @@ describe('classifyPlannerRevision', () => {
         ]),
       },
       reasons: [reason('execution_step', 'act')],
+    },
+    {
+      name: 'GO19b: also when the value reaches it through steps the revision leaves alone',
+      input: {
+        base: plan([step('scan'), picks, fedByPick]),
+        candidate: plan([step('scan', { worker: workerB }), picks, fedByPick]),
+      },
+      reasons: [reason('execution_step', 'act')],
+    },
+    {
+      name: 'GO19b: or in the files one of them reads',
+      input: {
+        base: plan([step('scan'), readsFiles, fedByPick]),
+        candidate: plan([step('scan', { worker: workerB }), readsFiles, fedByPick]),
+      },
+      reasons: [reason('execution_step', 'act')],
+    },
+    {
+      name: 'GO19b: waiting for a changed step is not taking anything from it',
+      input: {
+        base: plan([step('scan'), step('pick'), { ...act, dependsOn: ['scan', 'pick'] }]),
+        candidate: plan([
+          step('scan', { worker: workerB }),
+          step('pick'),
+          { ...act, dependsOn: ['scan', 'pick'] },
+        ]),
+      },
+      reasons: [],
     },
     {
       name: 'GO19b: an operation step that has ended, or takes nothing from the step, is not touched by it',

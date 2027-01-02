@@ -176,12 +176,17 @@ describe('the kinds of a plan step (GO19)', () => {
     expect(reads({ ...go, timeoutSeconds: 7 * 24 * 3600 + 1 }).success).toBe(false);
   });
 
-  it('a plan being written takes worker steps and checkpoints, not operation steps', () => {
+  it('a plan being written takes the three of them, an action with or without its definition', () => {
     const writes = (...steps: unknown[]) => ProposedGoalPlanSchema.safeParse({ steps }).success;
     expect(writes(work)).toBe(true);
     expect(writes({ ...work, kind: 'worker' })).toBe(true);
     expect(writes(work, go)).toBe(true);
-    expect(writes(work, act)).toBe(false);
+    const { gatekeeperId, name, digest } = act.operation;
+    expect(writes(work, { ...act, operation: { gatekeeperId, name, digest } })).toBe(true);
+    expect(writes(work, { ...act, operation: { gatekeeperId, name } })).toBe(true);
+    // It names a step's fields and no other's, as a stored one does.
+    expect(writes({ ...act, input: { task: 'restart it' } })).toBe(false);
+    expect(writes({ ...act, kind: 'verify' })).toBe(false);
   });
 });
 

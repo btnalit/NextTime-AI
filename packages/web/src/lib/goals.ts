@@ -24,6 +24,7 @@ import type {
   ObservationAbsenceCheck,
   ObservationCheck,
   ObserveCompareCheck,
+  OperationPlanStep,
   OutputJsonValue,
   OutputSchema,
   OutputSchemaType,
@@ -1298,8 +1299,8 @@ const PLAN_HINT: Readonly<
           `${en}, whose definition was replaced after the plan was proposed — confirming would be refused now. Turn the plan down so the agent proposes it again with the definition published now.`,
         ]
       : [
-          `${zh}，它的定义在计划定下之后换过：${args.consequence[0]}可以在「修订计划…」里移除这一步，再加一个用现在定义的步骤。`,
-          `${en}, whose definition was replaced after the plan was made — ${args.consequence[1]} Under “Revise plan…”, remove the step and add one that uses the definition published now.`,
+          `${zh}，它的定义在计划定下之后换过：${args.consequence[0]}可以在「修订计划…」里让这一步改用现在的定义，或者移除它。`,
+          `${en}, whose definition was replaced after the plan was made — ${args.consequence[1]} Under “Revise plan…”, have the step use the definition published now, or remove it.`,
         ];
   },
   step_operation_unavailable: (args) => {
@@ -1470,6 +1471,7 @@ export interface PlanHintLine {
   readonly key: string;
   readonly code: PlanHint['code'];
   readonly text: string;
+  readonly tone: 'warn' | 'info';
 }
 
 /** The plan hints as lines to show, in their order: each its own (`planHintText`), but the steps a
@@ -1490,13 +1492,14 @@ export function planHintLines(
           key: planHintKey(hint),
           code: hint.code,
           text: planHintText(hint, t, gateNames, context),
+          tone: stepHintTone(hint),
         },
       ];
     }
     if (said) return [];
     said = true;
     const [zh, en] = reviewInputUnseen(unseen, stage);
-    return [{ key: hint.code, code: hint.code, text: t(zh, en) }];
+    return [{ key: hint.code, code: hint.code, text: t(zh, en), tone: 'warn' }];
   });
 }
 
@@ -1516,13 +1519,17 @@ export function isActionHint(hint: PlanHint): boolean {
 
 /** GO19b: 「3 个动作：1 个直接执行，2 个执行前还要审批」 — what the actions of a proposed plan come to
  *  by the rules in force now, from its hints, and whether any runs with nobody asked. `null`: no
- *  step of it acts itself. */
+ *  step of it acts itself. `starting`: of a revision, the steps accepting it would start
+ *  (`checkedStepKeys`) — what the others did, or wait for, is not decided here. */
 export function planActionsSentence(
   plan: GoalPlan,
   hints: readonly PlanHint[],
   t: Translate,
+  starting?: readonly string[],
 ): { readonly text: string; readonly unasked: boolean } | null {
-  const total = plan.steps.filter((step) => step.kind === 'operation').length;
+  const total = plan.steps.filter(
+    (step) => step.kind === 'operation' && (starting === undefined || starting.includes(step.key)),
+  ).length;
   if (total === 0) return null;
   const count = (...codes: readonly PlanHint['code'][]) =>
     hints.filter((hint) => codes.includes(hint.code)).length;
@@ -1539,13 +1546,54 @@ export function planActionsSentence(
     ...(asked > 0 ? [`${asked} ${asked === 1 ? 'waits' : 'wait'} for approval first`] : []),
     ...(held > 0 ? [`${held} would not start as things are`] : []),
   ];
+  const [whatZh, whatEn] =
+    starting === undefined
+      ? ['计划里有', 'The plan has']
+      : ['这一版还要执行', 'This version still takes'];
   return {
     text: t(
-      `计划里有 ${total} 个动作：${zh.join('；')}`,
-      `The plan has ${total} ${total === 1 ? 'action' : 'actions'}: ${en.join('; ')}`,
+      `${whatZh} ${total} 个动作：${zh.join('；')}`,
+      `${whatEn} ${total} ${total === 1 ? 'action' : 'actions'}: ${en.join('; ')}`,
     ),
     unasked: unasked > 0,
   };
+}
+
+/** GO19b: an action of a plan in one line, for a confirm: where it acts, what with, and what of that
+ *  an earlier step gives — secret-named params masked, though the kernel has masked them already. */
+export function planActionSentence(
+  step: OperationPlanStep,
+  gateNames: ReadonlyMap<string, string>,
+  t: Translate,
+): string {
+  const { gatekeeperId, name } = step.operation;
+  const gate = gateNames.get(gatekeeperId) ?? shortId(gatekeeperId);
+  const params = observeParamsText(step);
+  const taken = (step.bindings ?? []).map((binding) => bindingSentence(binding, t));
+  const withZh = params === null ? '不带参数' : `参数 ${params}`;
+  const withEn = params === null ? 'without params' : `with ${params}`;
+  return t(
+    `步骤 ${step.key} 会在门「${gate}」上执行 ${name}，${[withZh, ...taken].join('；')}`,
+    `Step ${step.key} runs ${name} on gate “${gate}”, ${[withEn, ...taken].join('; ')}`,
+  );
+}
+
+/** GO19b: an action a revision adds, as {@link planActionSentence}, and what it comes after: one that
+ *  waits for no step is asked for as soon as the goal goes on, a checkpoint in the plan or not. */
+export function addedActionSentence(
+  step: OperationPlanStep,
+  gateNames: ReadonlyMap<string, string>,
+  t: Translate,
+): string {
+  const after = step.dependsOn ?? [];
+  const when =
+    after.length > 0
+      ? t(`排在 ${after.join('、')} 之后`, `after ${after.join(', ')}`)
+      : t(
+          '不等别的步骤，目标继续后就发起',
+          'waiting for no other step: asked for as soon as the goal goes on',
+        );
+  return `${planActionSentence(step, gateNames, t)}${t('；', '; ')}${when}`;
 }
 
 /** S11 GO8a: why confirming a proposal was refused, when its read already said so — a model the
@@ -2060,7 +2108,9 @@ export function observationSentence(
 
 /** Two checks of one operation differ only in their params, so a sentence names them —
  *  secret-named fields masked, though the kernel has masked them already. */
-function observeParamsText(check: Pick<ObservationAbsenceCheck, 'params'>): string | null {
+function observeParamsText(check: {
+  readonly params?: Record<string, unknown> | undefined;
+}): string | null {
   return check.params && Object.keys(check.params).length > 0
     ? visibleText(clipMiddle(JSON.stringify(redactSensitive(check.params)), OBSERVE_PARAMS_MAX))
     : null;

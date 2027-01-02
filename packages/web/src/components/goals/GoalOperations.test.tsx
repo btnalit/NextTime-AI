@@ -752,6 +752,63 @@ describe('goal operations on the goal page (S11 GO6)', () => {
     );
   });
 
+  it('GO19b: continuing says first which actions it sets going, and which nobody is asked about', async () => {
+    const base = goalDetail();
+    const act = (key: string, name: string) => ({
+      key,
+      kind: 'operation' as const,
+      operation: { gatekeeperId: GATE_ID, name },
+      params: { host: 'web-1' },
+      dependsOn: ['fetch'],
+    });
+    const hint = (stepKey: string, operationName: string, code: string) => ({
+      code,
+      message: 'm',
+      stepKey,
+      operationName,
+      gatekeeperIds: [GATE_ID],
+    });
+    const planned = (hints: readonly object[]) =>
+      goalDetail({
+        status: 'paused',
+        pauseReason: 'requested',
+        confirmedAt: new Date(Date.now() - 60_000).toISOString(),
+        planRevision: {
+          ...base.planRevision,
+          plan: {
+            ...base.planRevision.plan,
+            steps: [
+              base.planRevision.plan.steps[0] as WorkerPlanStep,
+              act('reload', 'web.reload'),
+              act('purge', 'web.purge'),
+            ],
+          },
+          checkedStepKeys: ['fetch', 'reload', 'purge'],
+          hints,
+        } as GoalDetailWire['planRevision'],
+      });
+    renderPage(
+      scriptedHttp(
+        handlers(
+          planned([
+            hint('reload', 'web.reload', 'step_action_unasked'),
+            hint('purge', 'web.purge', 'step_action_needs_approval'),
+          ]),
+          workspace('p-alice', 'member'),
+        ),
+      ),
+    );
+    fireEvent.click(await screen.findByTestId('goal-op-resume'));
+    const confirm = await screen.findByTestId('goal-op-resume-confirm');
+    const lines = [...within(confirm).getByTestId('confirm-impact').children];
+    expect(lines[0]?.textContent).toBe(
+      '这一版还要执行 2 个动作：1 个直接执行，不再问人；1 个执行前还要审批',
+    );
+    expect(lines[0]?.getAttribute('data-tone')).toBe('warn');
+    expect(lines[1]?.textContent).toContain('web.reload');
+    expect(lines[1]?.getAttribute('data-tone')).toBe('warn');
+  });
+
   it('the requester’s resume on a held goal waits, and says why', async () => {
     const http = scriptedHttp(
       handlers(

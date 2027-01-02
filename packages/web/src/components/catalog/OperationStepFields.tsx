@@ -1,7 +1,7 @@
-import type { OperationParamSummaryWire } from '@nexttime/shared';
+import type { OperationParamSummaryWire, OperationSummaryWire } from '@nexttime/shared';
 import { type ReactNode, useState } from 'react';
 import type { CapabilityCaller } from '../../lib/clients.js';
-import { actionKindTagText } from '../../lib/format.js';
+import { actionKindTagText, shortId } from '../../lib/format.js';
 import {
   type OperationChoice,
   confirmsAbsence,
@@ -19,6 +19,9 @@ import { Field, describedBy } from '../kit/field.js';
 import { Notice } from '../kit/notice.js';
 import { RouteLink } from '../kit/route-link.js';
 import { Select } from '../kit/select.js';
+
+/** GO19b: what an operation step of a plan may call (`application/goal/plan.ts` `pinnedOperation`). */
+const acts = (row: OperationSummaryWire): boolean => row.mode === 'execute';
 
 /** The note beside an Operation in the picker: its declared blast radius. */
 function operationSecondary(choice: OperationChoice, t: Translate): string | undefined {
@@ -47,6 +50,7 @@ export function OperationStepFields({
   gateError,
   operationError,
   absence = false,
+  inPlan = false,
   renderParams,
   onChange,
 }: {
@@ -65,6 +69,9 @@ export function OperationStepFields({
    *  which answers mean "does not exist", confirmed when published ({@link confirmsAbsence}), are
    *  offered. */
   readonly absence?: boolean;
+  /** GO19b: an action of a goal's plan — only Operations that act are offered, and a plan naming
+   *  another is refused when it is sent, not when a Procedure is published. */
+  readonly inPlan?: boolean;
   /** Legacy 775: what goes under the Operation, given its params (legacy 465) — `undefined` when
    *  they are not known (no gate from the directory, an Operation not on its list, an older
    *  kernel). */
@@ -87,7 +94,7 @@ export function OperationStepFields({
   const operations = useGateOperations(
     http,
     gate ? { gatekeeperId: gate.id } : null,
-    absence ? confirmsAbsence : undefined,
+    absence ? confirmsAbsence : inPlan ? acts : undefined,
   );
   const choices: readonly OperationChoice[] =
     operations.state.status === 'ready' ? operations.state.choices : [];
@@ -122,7 +129,7 @@ export function OperationStepFields({
 
   return (
     <div className="stack-s">
-      <div className="row-wrap">
+      <div className="row-wrap operation-step-row">
         <Field
           id={`${prefix}-gatekeeper`}
           label={gateLabel ?? t('门', 'Gate')}
@@ -147,6 +154,14 @@ export function OperationStepFields({
               disabled={busy}
             >
               <option value="">{t('选择一个门…', 'Choose a gate…')}</option>
+              {gatekeeperId !== '' && gate === undefined ? (
+                <option value={gatekeeperId}>
+                  {t(
+                    `${shortId(gatekeeperId)}（不在列表里）`,
+                    `${shortId(gatekeeperId)} (not listed)`,
+                  )}
+                </option>
+              ) : null}
               {gatekeepers.map((row) => (
                 <option key={row.id} value={row.id}>
                   {withSameNameId(row.name, row.id, gateSame)} · {transportKindLabel(row.kind, t)}
@@ -257,10 +272,15 @@ export function OperationStepFields({
             id={`${prefix}-operations-empty`}
             data-testid={`${testPrefix}-operations-empty`}
           >
-            {t(
-              `门「${gate.name}」还没有已发布的动作，请手动输入名称。`,
-              `Gate “${gate.name}” has no published action yet — type the name manually.`,
-            )}
+            {inPlan
+              ? t(
+                  `门「${gate.name}」没有已发布的、会改动系统的动作，换一道门。`,
+                  `Gate “${gate.name}” publishes no action that changes anything — pick another gate.`,
+                )
+              : t(
+                  `门「${gate.name}」还没有已发布的动作，请手动输入名称。`,
+                  `Gate “${gate.name}” has no published action yet — type the name manually.`,
+                )}
           </span>
         )
       ) : null}
@@ -275,10 +295,15 @@ export function OperationStepFields({
                 `门「${gate.name}」上的「${actionKindTagText(name)}」没有发布、没有声明哪些回答表示不存在，或者发布时没人确认过；发布这个流程时会失败。`,
                 `On gate “${gate.name}”, “${actionKindTagText(name)}” is not published, declares no answer that means "not there", or nobody confirmed it at publish; publishing this Procedure would fail.`,
               )
-            : t(
-                `门「${gate.name}」上没有已发布的「${actionKindTagText(name)}」；发布这个流程时会失败。请从列表选择，或检查拼写。`,
-                `Gate “${gate.name}” publishes no “${actionKindTagText(name)}”; publishing this Procedure would fail. Choose from the list or check the spelling.`,
-              )}
+            : inPlan
+              ? t(
+                  `门「${gate.name}」上没有已发布的、会改动系统的动作「${actionKindTagText(name)}」，改成它会被拒绝。请从列表选择，或检查拼写。`,
+                  `Gate “${gate.name}” publishes no action “${actionKindTagText(name)}” that changes anything; changing the step to it would be refused. Choose from the list or check the spelling.`,
+                )
+              : t(
+                  `门「${gate.name}」上没有已发布的「${actionKindTagText(name)}」；发布这个流程时会失败。请从列表选择，或检查拼写。`,
+                  `Gate “${gate.name}” publishes no “${actionKindTagText(name)}”; publishing this Procedure would fail. Choose from the list or check the spelling.`,
+                )}
         </Notice>
       ) : null}
       {gate && choices.length > 0 ? (

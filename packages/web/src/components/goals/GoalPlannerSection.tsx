@@ -25,8 +25,10 @@ import {
   redactSensitive,
   shortId,
 } from '../../lib/format.js';
+import { actionFate, actionRan } from '../../lib/goal-action-draft.js';
 import type { GoalViewer } from '../../lib/goal-actions.js';
 import { deliverableChange } from '../../lib/goal-deliverable.js';
+import { releasableActions } from '../../lib/goal-plan-draft.js';
 import {
   adoptedRoundInForce,
   currentPlanningConclusion,
@@ -43,15 +45,16 @@ import {
   type AcceptanceDiff,
   type PlanDiff,
   acceptanceDiff,
+  addedActionSentence,
   bindingSentence,
   checkKindLabel,
   filesFromSentence,
+  isActionHint,
   isStepAuthorityHint,
   isStepContractHint,
   planCheckSentence,
   planDiff,
   planHintLines,
-  planHintText,
   reconcileCheckSentence,
   stepFailureText,
 } from '../../lib/goals.js';
@@ -61,7 +64,7 @@ import { hrefs } from '../../lib/router.js';
 import { planCheckpointSentence } from '../../lib/step-approvals.js';
 import { admissionStopLines, stepAdmissionView } from '../../lib/worker-spec-detail.js';
 import { Button } from '../kit/button.js';
-import { Confirm } from '../kit/confirm.js';
+import { Confirm, type ImpactLine } from '../kit/confirm.js';
 import { ErrorBanner } from '../kit/error-banner.js';
 import { Notice } from '../kit/notice.js';
 import { RefChip } from '../kit/ref-chip.js';
@@ -71,6 +74,8 @@ import { StatusChip } from '../kit/status-chip.js';
 import {
   type GoalOperationOutcome,
   goalOperationErrors,
+  hintNote,
+  revisionActionLines,
   useOperationDone,
 } from './GoalOperationsBar.js';
 import { StepAdmissionLine } from './GoalStepsSection.js';
@@ -580,7 +585,7 @@ function PlannerProposal({
       (result) =>
         result.hints
           .filter((hint) => isStepAuthorityHint(hint) || isStepContractHint(hint))
-          .map((hint) => planHintText(hint, t, gateNames, 'revision')),
+          .map((hint) => hintNote(hint, t, gateNames)),
       { goesOn: (result) => result.decision !== 'reject' && result.resumed },
     );
   const openProps = (decision: Decision) => ({
@@ -605,6 +610,9 @@ function PlannerProposal({
   // UX P3-4 on #888: a step accepting would start that would not start as it is stops the goal.
   const stopLines =
     proposed.state.status === 'ready' ? admissionStopLines(proposed.state.data, gateNames, t) : [];
+  // GO19b: and what the actions it still takes come to, as on the card that confirms a goal.
+  const actionLines =
+    proposed.state.status === 'ready' ? revisionActionLines(proposed.state.data, gateNames, t) : [];
   // S11 GO10b: a revision for the goal's acceptance not passing leads to verifying it again.
   const forAcceptance = round?.point === 'goal_acceptance';
   const verifiesAgain = forAcceptance
@@ -645,6 +653,7 @@ function PlannerProposal({
                 `计划改为规划器提的第 ${proposal.revision} 版，计入目标的修订次数`,
                 `The plan becomes the planner’s v${proposal.revision}, counted against the goal’s revisions`,
               ),
+              ...actionLines,
               ...changeLines,
               ...stopLines,
               ...verifiesAgain,
@@ -666,6 +675,7 @@ function PlannerProposal({
                 `计划改为规划器提的第 ${proposal.revision} 版，计入目标的修订次数`,
                 `The plan becomes the planner’s v${proposal.revision}, counted against the goal’s revisions`,
               ),
+              ...actionLines,
               ...changeLines,
               ...stopLines,
               ...verifiesAgain,
@@ -812,24 +822,41 @@ function diffImpact(
   goal: GoalDetailWire,
   gateNames: ReadonlyMap<string, string>,
   t: Translate,
-): string[] {
-  const lines: string[] = [];
+): ImpactLine[] {
+  const lines: ImpactLine[] = [];
   if (diff.added.length > 0)
     lines.push(t(`新增步骤：${diff.added.join('、')}`, `Steps added: ${diff.added.join(', ')}`));
   for (const step of plan.steps) {
     if (step.kind === 'approval' && diff.added.includes(step.key)) {
       lines.push(planCheckpointSentence(step, gateNames, t));
     }
+    if (step.kind === 'operation' && diff.added.includes(step.key)) {
+      lines.push(addedActionSentence(step, gateNames, t));
+    }
   }
-  if (diff.removed.length > 0) {
-    const running = diff.removed.filter((key) =>
-      goal.steps.some(
-        (step) =>
-          step.stepKey === key &&
-          step.supersededInRevision === null &&
-          (step.status === 'running' || step.status === 'waiting'),
-      ),
+  const runs = new Map(
+    goal.steps.flatMap((step) =>
+      step.supersededInRevision === null ? [[step.stepKey, step] as const] : [],
+    ),
+  );
+  const live = (key: string): boolean => {
+    const status = runs.get(key)?.status;
+    return status === 'running' || status === 'waiting';
+  };
+  // GO19b: what becomes of a step's action once the step goes or changes. One asked for and not yet
+  // run is withdrawn: accepting leaves nothing else to choose.
+  const fate = (key: string, step: 'removed' | 'changed') => {
+    const run = runs.get(key);
+    const asked = live(key) && releasableActions(run).length > 0;
+    const ran = run?.kind === 'operation' ? actionRan(run) : null;
+    return actionFate(
+      { ran, asked: run?.kind === 'operation' && asked, removal: undefined },
+      step,
+      t,
     );
+  };
+  if (diff.removed.length > 0) {
+    const running = diff.removed.filter((key) => live(key) && runs.get(key)?.kind !== 'operation');
     lines.push(
       running.length > 0
         ? t(
@@ -838,8 +865,22 @@ function diffImpact(
           )
         : t(`去掉步骤：${diff.removed.join('、')}`, `Steps removed: ${diff.removed.join(', ')}`),
     );
+    for (const key of diff.removed) {
+      const { text } = fate(key, 'removed');
+      if (text !== null) lines.push(t(`${key}：${text}`, `${key}: ${text}`));
+    }
   }
   for (const change of steps) {
+    if (plan.steps.some((step) => step.key === change.key && step.kind === 'operation')) {
+      const what = stepChangeLine(change, { gateNames }, t);
+      const { text, twice } = fate(change.key, 'changed');
+      const line = t(
+        `改动步骤 ${change.key}：${what}；${text}`,
+        `Step ${change.key} changed: ${what}; ${text}`,
+      );
+      lines.push(twice ? { text: line, tone: 'warn' } : line);
+      continue;
+    }
     lines.push(
       t(
         `改动步骤 ${change.key}，按新定义重来：${stepChangeLine(change, { gateNames }, t)}`,
@@ -1006,7 +1047,7 @@ function ProposalChanges({
         ) : null;
       })}
       {planHintLines(plan.hints, t, gateNames, 'paused').map((line) => (
-        <Notice key={line.key} tone="warn" testId="goal-planner-hint">
+        <Notice key={line.key} tone={line.tone} testId="goal-planner-hint">
           <span className="wrap-anywhere">{line.text}</span>
         </Notice>
       ))}
@@ -1084,7 +1125,12 @@ function ProposedStep({
             </ul>
           </div>
         ) : null}
-        <StepKindFields step={step} gateNames={gateNames} t={t} />
+        <StepKindFields
+          step={step}
+          gateNames={gateNames}
+          foreseen={plan.hints.some((hint) => hint.stepKey === step.key && isActionHint(hint))}
+          t={t}
+        />
         {workerStep?.nested === true ? (
           <span data-testid="goal-planner-step-nested">
             {t(
