@@ -1,7 +1,10 @@
 import type { ActionRequestStatus, MyActionRequestWire } from '@nexttime/shared';
 import { currentPrincipalId } from '../../application/chat/index.js';
 import { readFromTriggerOfStepRuns, readGoalStepsOf } from '../../application/goal/index.js';
-import { readSourceChatsOfWorkerRuns } from '../../application/linkage/index.js';
+import {
+  readSourceChatsOfGoalSteps,
+  readSourceChatsOfWorkerRuns,
+} from '../../application/linkage/index.js';
 import {
   MAX_ACTION_REQUEST_LIST_LIMIT,
   countActionRequestDeciders,
@@ -55,13 +58,22 @@ export const listMyActionRequestsHandler: CapabilityHandler = async (
     rows.flatMap((row) => row.parentWorkerRunId ?? []),
   );
   const stepRunIds = rows.flatMap((row) => row.stepRunId ?? []);
+  // GO19b: what the platform asked for itself came from its goal's conversation.
+  const stepChats = await readSourceChatsOfGoalSteps(
+    client,
+    workspaceId,
+    principalId,
+    rows.flatMap((row) => (row.parentWorkerRunId === null && row.stepRunId) || []),
+  );
   const triggers = await readFromTriggerOfStepRuns(client, workspaceId, stepRunIds);
   const goalSteps = await readGoalStepsOf(client, workspaceId, stepRunIds);
 
   const items = rows.map((row): MyActionRequestWire => {
     const wait = waiting.get(row.id);
     const decision = row.approvalDecisionId ? decisions.get(row.approvalDecisionId) : undefined;
-    const chat = row.parentWorkerRunId ? chats.get(row.parentWorkerRunId) : undefined;
+    const chat = row.parentWorkerRunId
+      ? chats.get(row.parentWorkerRunId)
+      : stepChats.get(row.stepRunId ?? '');
     const fromTrigger = row.stepRunId ? triggers.get(row.stepRunId) : undefined;
     const fromGoalStep = row.stepRunId ? goalSteps.get(row.stepRunId) : undefined;
     return {

@@ -18,9 +18,10 @@ import {
   listGoalRunStepAttempts,
   reportedAsRead,
 } from '../task/index.js';
-import { getPlanRevision, listStepRuns } from './reads.js';
+import { getGoalRun, getPlanRevision, listStepRuns } from './reads.js';
 import { stepOutputPreview } from './review.js';
 import { statementLine } from './statement-line.js';
+import { type FollowingActions, readFollowingActions } from './step-approval-actions.js';
 import {
   STEP_APPROVAL_ROW_COLUMNS,
   type StepApprovalDbRow,
@@ -43,7 +44,8 @@ import type { StepRunRow } from './types.js';
  * a member who holds a grant so that their agent can use the gate gets not found.
  *
  * What they read is not the goal: its statement's first line, who requested it and who wrote the
- * question. What the steps before it reported is only for a reader of the goal.
+ * question. What the steps before it reported is only for a reader of the goal; the actions that wait
+ * for it, GO19b, for those and whoever may approve each (`step-approval-actions.ts`).
  *
  * What a person decides by is the card ({@link readStepApprovalCard}) as this reader gets it; its
  * digest covers the content — not who is reading, how long is left, or how many others may answer —
@@ -100,6 +102,8 @@ export interface StepApprovalCardView extends StepApprovalReadView {
   readonly upstream:
     | readonly { readonly stepKey: string; readonly output: Record<string, unknown> | null }[]
     | null;
+  /** GO19b: the actions that wait for it (`step-approval-actions.ts`); `null` once it is settled. */
+  readonly following: FollowingActions | null;
   readonly deciderCount: number | null;
   readonly cardDigest: string;
 }
@@ -393,6 +397,10 @@ export async function readStepApprovalCard(
     upstream: readsGoalOf(person, approval)
       ? await readUpstream(client, workspaceId, approval, view.stepKey)
       : null,
+    following:
+      approval.status === 'pending'
+        ? await readFollowing(client, workspaceId, person, approval, view.stepKey)
+        : null,
   };
   return {
     ...content,
@@ -446,6 +454,33 @@ async function readUpstream(
   });
 }
 
+/** What the answer to `approval` lets happen, by the plan in force — a revision may have changed what
+ *  waits for a checkpoint it kept. */
+async function readFollowing(
+  client: PoolClient,
+  workspaceId: string,
+  person: StepApprovalPerson,
+  approval: StepApprovalRow,
+  stepKey: string,
+): Promise<FollowingActions> {
+  const goal = await getGoalRun(client, workspaceId, approval.goalRunId);
+  const plan = goal?.currentRevision
+    ? await storedPlan(client, workspaceId, goal.id, goal.currentRevision)
+    : null;
+  if (!goal || !plan) {
+    throw new Error(`step approval ${approval.id}: the plan in force did not read`);
+  }
+  return readFollowingActions(
+    client,
+    workspaceId,
+    { person, readsGoal: readsGoalOf(person, approval) },
+    approval.requesterId,
+    plan,
+    stepKey,
+    await listStepRuns(client, workspaceId, goal.id),
+  );
+}
+
 async function storedPlan(
   client: PoolClient,
   workspaceId: string,
@@ -472,6 +507,7 @@ function cardDigest(
     | 'approver'
     | 'previous'
     | 'upstream'
+    | 'following'
   >,
 ): string {
   const { approver, previous } = card;
@@ -499,6 +535,10 @@ function cardDigest(
         }
       : null,
     upstream: card.upstream,
+    following: card.following && {
+      actions: card.following.actions.map(({ gatekeeperName: _name, ...action }) => action),
+      elsewhere: card.following.elsewhere,
+    },
   };
   return `sha256:${createHash('sha256').update(canonicalJson(content), 'utf8').digest('hex')}`;
 }

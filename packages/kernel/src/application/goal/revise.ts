@@ -13,6 +13,7 @@ import {
 } from '../../governance/approval/index.js';
 import { refuseCredentialText, refuseRedactedText } from '../../governance/redaction/index.js';
 import { writeAudit } from '../../substrate/audit/index.js';
+import { foreseePlanActions } from './action-hints.js';
 import { planApprovalHints } from './approval-hints.js';
 import { approvalStepChanges, changesApprovalSteps } from './approval-step-changes.js';
 import { planBindingHints } from './bindings.js';
@@ -557,6 +558,16 @@ export async function adoptRevision(
   // S11 GO13: and what its steps still to start leave out of, or do not meet in, their Workers'
   // contracts (`contract-hints.ts`) — advice; they start as the plan says.
   const contract = await planContractHints(client, workspaceId, toStart);
+  const runs = await listStepRuns(client, workspaceId, goal.id);
+  const startKeys = new Set(toStart.steps.map((step) => step.key));
+  const actions = await foreseePlanActions(
+    client,
+    workspaceId,
+    goal.onBehalfOf,
+    plan,
+    startKeys,
+    runs,
+  );
   const approvals = await planApprovalHints(
     client,
     workspaceId,
@@ -564,21 +575,25 @@ export async function adoptRevision(
       requesterId: goal.onBehalfOf,
       maxWallClockSeconds: budget.maxWallClockSeconds,
       goalRunId: goal.id,
+      // What is revised is written out, whatever it began as.
+      fromProcedure: false,
     },
     plan,
-    new Set(toStart.steps.map((step) => step.key)),
+    startKeys,
+    actions,
   );
   // Legacy 1216: and what they take from a step the revision kept that has ended (`bindings.ts`).
   const bindings = await planBindingHints(
     client,
     workspaceId,
-    toStart.steps.filter(isWorkerPlanStep),
-    await listStepRuns(client, workspaceId, goal.id),
+    toStart.steps.filter((step) => step.kind !== 'approval'),
+    runs,
   );
   // Legacy 1074 (site 16): the gates are asked by the caller, once the run's row and its steps
   // are released with the commit (`accountHints`).
   const authority = await checkPlanAuthority(client, workspaceId, goal.onBehalfOf, toStart, {
     checkAccounts: options.checkAccounts,
+    actions,
   });
   return {
     revision,

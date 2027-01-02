@@ -61,7 +61,7 @@ export function changesApprovalSteps(changes: ApprovalStepChanges): boolean {
 
 /** Every step a step of `plan` waits for, directly or through others; none for a key it does not
  *  have. A validated plan has no cycle (`parsePlan`). */
-function waitsFor(plan: GoalPlan): (stepKey: string) => ReadonlySet<string> {
+export function waitsFor(plan: GoalPlan): (stepKey: string) => ReadonlySet<string> {
   const steps = new Map(plan.steps.map((step) => [step.key, step]));
   const known = new Map<string, ReadonlySet<string>>();
   const all = (stepKey: string): ReadonlySet<string> => {

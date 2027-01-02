@@ -48,6 +48,7 @@ import {
   stepFailureText,
   stepHeldLabel,
   stepHintChipLabel,
+  stepHintTone,
   stepWaitingReasonLabel,
 } from '../../lib/goals.js';
 import { type Translate, useT } from '../../lib/i18n.js';
@@ -136,7 +137,7 @@ export function GoalStepsSection({
         {authorityHints.length > 0 ? (
           <div className="stack-s wrap-anywhere">
             {authorityHints.map((hint) => (
-              <Notice key={planHintKey(hint)} tone="warn" testId="goal-step-hint">
+              <Notice key={planHintKey(hint)} tone={stepHintTone(hint)} testId="goal-step-hint">
                 {planHintText(
                   hint,
                   t,
@@ -433,20 +434,19 @@ function StepItem({
           ) : null}
         </span>
         <span className="row-wrap">
-          {[
-            ...new Map(
-              hints.map((hint) => [stepHintChipLabel(hint, t), isStepContractHint(hint)] as const),
-            ),
-          ].map(([label, advice]) =>
-            label ? (
-              <span
-                key={label}
-                className={`chip ${advice ? 'chip-info' : 'chip-warn'} chip-s`}
-                data-testid={advice ? 'goal-step-contract-chip' : 'goal-step-hint-chip'}
-              >
-                {label}
-              </span>
-            ) : null,
+          {[...new Map(hints.map((hint) => [stepHintChipLabel(hint, t), hint] as const))].map(
+            ([label, hint]) =>
+              label ? (
+                <span
+                  key={label}
+                  className={`chip chip-${stepHintTone(hint)} chip-s`}
+                  data-testid={
+                    isStepContractHint(hint) ? 'goal-step-contract-chip' : 'goal-step-hint-chip'
+                  }
+                >
+                  {label}
+                </span>
+              ) : null,
           )}
           {/* S11 GO8b (UX P3-4 on #855): a trial approved and waiting, or one that lapsed. */}
           {trialChip(trials, t)}

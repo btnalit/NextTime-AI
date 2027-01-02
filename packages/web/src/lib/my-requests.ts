@@ -3,6 +3,7 @@ import type {
   ActionRequestStatus,
   MyActionRequestWire,
 } from '@nexttime/shared';
+import { decidersText } from './action-deciders.js';
 import { waitedText } from './decisions.js';
 import type { Translate } from './i18n.js';
 import { hrefs } from './router.js';
@@ -46,29 +47,6 @@ export function askedText(since: string, t: Translate, now: number = Date.now())
 /** When the request ended, or what last happened to it: what its row in the second list shows. */
 export function endedAt(row: MyActionRequestWire): string {
   return row.executedAt ?? row.failedAt ?? row.decidedAt ?? row.requestedAt;
-}
-
-/** The people who could decide a request, by role: 「所有者 1 人、持有授权的运维 2 人」. `null` when
- *  nobody but the requester could. */
-export function decidersText(deciders: ActionRequestDecidersWire, t: Translate): string | null {
-  const parts = [
-    ...(deciders.owners > 0
-      ? [t(`所有者 ${deciders.owners} 人`, people(deciders.owners, 'owner', 'owners'))]
-      : []),
-    ...(deciders.operators > 0
-      ? [
-          t(
-            `持有授权的运维 ${deciders.operators} 人`,
-            people(deciders.operators, 'operator with a grant', 'operators with a grant'),
-          ),
-        ]
-      : []),
-  ];
-  return parts.length === 0 ? null : parts.join(t('、', ' and '));
-}
-
-function people(n: number, one: string, many: string): string {
-  return `${n} ${n === 1 ? one : many}`;
 }
 
 /** A waiting row's line: who it waits for. */

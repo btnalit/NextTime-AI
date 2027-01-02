@@ -12,6 +12,7 @@ import {
   ObservationCheckSchema,
   PREDICATE_PATH_MAX,
 } from './predicate.js';
+import { ActionRequestDecidersWireSchema } from './wire/action-deciders.js';
 import { MAX_DECLARED_TOKEN_BUDGET } from './worker-definition.js';
 
 /**
@@ -435,15 +436,21 @@ export function isWorkerPlanStep(step: PlanStep): step is WorkerPlanStep {
   return planStepKind(step) === 'worker';
 }
 
-/** GO19a: the most time a plan's checkpoints can still take, in seconds: those under `waiting` —
- *  asked already — for the seconds they have left, the others under `toAsk` for as long as they may
- *  wait. Those one after another on one line of dependencies are added up, those side by side are
- *  not. Waiting counts against the goal's wall clock (I-G6). A cycle — a plan still being written may
- *  hold one — counts once. */
+/** GO19b: how long a person has to approve an action before its request expires, in seconds (the
+ *  kernel's default, `APPROVAL_TIMEOUT_MS`). */
+export const DEFAULT_ACTION_APPROVAL_TIMEOUT_SECONDS = 24 * 60 * 60;
+
+/** GO19a: the most time the people a plan asks can still take, in seconds: a checkpoint — or, GO19b,
+ *  an action — under `waiting`, asked already, for the seconds it has left; the other checkpoints
+ *  under `toAsk` for as long as they may wait, and the operation steps under `toApprove`, whose
+ *  action a person has to approve, for as long as a request of one does. Those one after another on
+ *  one line of dependencies are added up, those side by side are not. Waiting counts against the
+ *  goal's wall clock (I-G6). A cycle — a plan still being written may hold one — counts once. */
 export function longestApprovalWait(
   steps: readonly PlanStep[],
   toAsk: ReadonlySet<string>,
   waiting: ReadonlyMap<string, number> = new Map(),
+  toApprove: ReadonlySet<string> = new Set(),
 ): number {
   const byKey = new Map(steps.map((step) => [step.key, step]));
   const known = new Map<string, number>();
@@ -452,11 +459,13 @@ export function longestApprovalWait(
     if (found !== undefined) return found;
     known.set(key, 0);
     const step = byKey.get(key);
-    const own =
-      step?.kind !== 'approval'
-        ? 0
-        : (waiting.get(key) ??
-          (toAsk.has(key) ? (step.timeoutSeconds ?? DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS) : 0));
+    const asks =
+      step?.kind === 'approval' && toAsk.has(key)
+        ? (step.timeoutSeconds ?? DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS)
+        : step?.kind === 'operation' && toApprove.has(key)
+          ? DEFAULT_ACTION_APPROVAL_TIMEOUT_SECONDS
+          : 0;
+    const own = step === undefined || isWorkerPlanStep(step) ? 0 : (waiting.get(key) ?? asks);
     const seconds = Math.max(0, ...(step?.dependsOn ?? []).map(until)) + own;
     known.set(key, seconds);
     return seconds;
@@ -721,9 +730,33 @@ export type StepTrialDraftInfo = z.infer<typeof StepTrialDraftInfoSchema>;
  *     every read like the others):
  *       - `step_approval_no_approver` — nobody may decide it now (`gatekeeperIds`: the gate whose
  *         approvers it asks): the goal would pause when it gets there;
- *       - `approval_outlasts_budget` — the approval steps not answered yet, one after another, may
- *         wait longer in all (`waitSeconds`) than what the goal has left of its
- *         `maxWallClockSeconds`; no `stepKey`.
+ *       - `approval_outlasts_budget` — the approval steps not answered yet and, GO19b, the actions a
+ *         person has to approve, one after another, may wait longer in all (`waitSeconds`) than what
+ *         the goal has left of its `maxWallClockSeconds`; no `stepKey`.
+ *   - GO19b, what an operation step would meet when the platform asks for its action, were it asked
+ *     now (the kernel's `action-hints.ts`): what stops it from asking — `step_gate_not_held` (the
+ *     requester has no Grant on its gate: the platform acts by what their agents may do, an owner's
+ *     too), `step_account_not_connected` as for a Worker, and
+ *       - `step_operation_changed` — the Operation's published definition is no longer the one the
+ *         step was proposed with;
+ *       - `step_operation_unavailable` — it is not published, not enabled by the platform, or its
+ *         gate is detached or gone (`gatekeeperIds`);
+ *     and, when it would ask, exactly one of what the rules in force say of the request:
+ *       - `step_action_needs_approval` — a person approves it first (`deciders`: who could);
+ *       - `step_action_no_other_approver` — a person has to, and there is nobody who may: it would
+ *         wait until it expires;
+ *       - `step_action_unasked` — it runs, and nobody is asked again (`sourceKeys`: the steps it
+ *         takes values from that are not known yet).
+ *     Rules change until the step is reached: the request itself is judged then. What a value from
+ *     an earlier step turns out to be changes none of these: one the credential review holds back
+ *     pauses the goal.
+ *   - GO19b, `approval_unseen_binding` — an operation step behind a checkpoint (`approvalKeys`)
+ *     takes a value from a step (`sourceKeys`) that none of those checkpoints waits for, and nobody
+ *     is asked about the action itself: whoever answers the checkpoint does not see the value.
+ *   - GO19b, `approval_not_waited_for` — steps (`unheldKeys`) that start whatever a checkpoint is
+ *     answered, where the plan reads as if they waited for it: those side by side with one no step
+ *     waits for; in a plan made from a Procedure, also those written after it. One that everything
+ *     else comes before is a last look, and is not hinted.
  *   - legacy 1216, `step_binding_unavailable` (the kernel's `planBindingHints`) — a value the step
  *     takes from an earlier step's output (`bindings`) cannot be put in its input, now that the
  *     earlier step has ended: `unavailableBindings` names each such binding and why, never the
@@ -756,6 +789,13 @@ export const PLAN_HINT_CODE_VALUES = [
   'step_approval_no_approver',
   'approval_outlasts_budget',
   'step_binding_unavailable',
+  'step_operation_changed',
+  'step_operation_unavailable',
+  'step_action_needs_approval',
+  'step_action_no_other_approver',
+  'step_action_unasked',
+  'approval_unseen_binding',
+  'approval_not_waited_for',
 ] as const;
 export type PlanHintCode = (typeof PLAN_HINT_CODE_VALUES)[number];
 export const PlanHintCodeSchema = z.enum(PLAN_HINT_CODE_VALUES);
@@ -800,7 +840,8 @@ export const PlanHintSchema = z
     checkKeys: z.array(StepKeySchema).optional(),
     /** The gates a `step_gate_not_held` step declares and the requester cannot act on; for
      *  `step_account_not_connected`, those on which the requester has not connected an account; for
-     *  `step_approval_no_approver`, the gate whose approvers it asks. */
+     *  `step_approval_no_approver`, the gate whose approvers it asks; on the hints of an operation
+     *  step (GO19b), the gate it acts on. */
     gatekeeperIds: z.array(z.guid()).optional(),
     /** The execute-class capabilities a `step_capability_not_held` step declares and the
      *  requester does not hold. */
@@ -821,6 +862,18 @@ export const PlanHintSchema = z
     /** GO19a: on `approval_outlasts_budget`, how long the approval steps may wait in all — a
      *  wall-clock budget under it is what the hint is about. */
     waitSeconds: z.number().int().positive().optional(),
+    /** GO19b: the Operation an operation step calls, by name — on its hints. */
+    operationName: z.string().optional(),
+    /** GO19b: on `step_action_needs_approval` and `step_action_no_other_approver`, how many could
+     *  approve the action now, never who. */
+    deciders: ActionRequestDecidersWireSchema.optional(),
+    /** GO19b: on `approval_unseen_binding`, the checkpoints before the step; there and on
+     *  `step_action_unasked`, the steps it takes values from that are not known yet. */
+    approvalKeys: z.array(StepKeySchema).min(1).optional(),
+    sourceKeys: z.array(StepKeySchema).min(1).optional(),
+    /** GO19b: on `approval_not_waited_for`, the steps that start whatever the checkpoint is
+     *  answered. */
+    unheldKeys: z.array(StepKeySchema).min(1).optional(),
     /** Legacy 1216: on `step_binding_unavailable`, each binding of the step without a value. */
     unavailableBindings: z.array(UnavailableBindingSchema).min(1).max(MAX_STEP_BINDINGS).optional(),
     /** S11 GO8b: on `step_skill_draft`, what one trial of the step would run and a person approves
@@ -851,7 +904,8 @@ export type PlanHintAdmission = 'refused' | 'needs_approval' | 'note' | 'plan';
  *     (GO8b); a `step_skill_draft` hint with no `trial` to approve is `refused`
  *     ({@link stepAdmissionOf});
  *   - `note` — the step starts as the plan says: advice about its Worker's contract, or what
- *     happens once it runs (a gate refuses calls for want of the requester's account);
+ *     happens once it runs (a gate refuses calls for want of the requester's account, a person is
+ *     asked about its action or is not);
  *   - `plan` — about the plan, not a step's start (`requester_confirm_only`, `review_only`,
  *     `review_and_confirm`, `review_input_unseen`, `acceptance_change_without_execution`,
  *     `approval_outlasts_budget`).
@@ -878,6 +932,13 @@ export const PLAN_HINT_ADMISSION = {
   step_approval_no_approver: 'refused',
   approval_outlasts_budget: 'plan',
   step_binding_unavailable: 'refused',
+  step_operation_changed: 'refused',
+  step_operation_unavailable: 'refused',
+  step_action_needs_approval: 'note',
+  step_action_no_other_approver: 'note',
+  step_action_unasked: 'note',
+  approval_unseen_binding: 'note',
+  approval_not_waited_for: 'note',
 } as const satisfies Record<PlanHintCode, PlanHintAdmission>;
 
 /** S11 GO15a: what a read of a revision found about one step's start, from its hints — `run` when

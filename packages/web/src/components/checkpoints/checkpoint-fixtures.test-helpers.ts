@@ -38,6 +38,7 @@ export function stepApprovalCard(
     ...stepApproval(),
     previous: null,
     upstream: null,
+    following: { actions: [], elsewhere: 0 },
     deciderCount: 2,
     cardDigest: 'sha256:one',
     ...over,

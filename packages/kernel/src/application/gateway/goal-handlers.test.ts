@@ -20,6 +20,11 @@ describe('toWirePlanHint', () => {
       inputProblems: [{ path: 'input.host', message: 'required, missing' }],
       inputProblemCount: 30,
       waitSeconds: 600,
+      operationName: 'restart_service',
+      deciders: { owners: 1, operators: 2, requesterMayDecide: false },
+      approvalKeys: ['ask'],
+      sourceKeys: ['look'],
+      unheldKeys: ['beside'],
       unavailableBindings: [
         { reason: 'nothing_selected', to: '/host', from: 'look', path: 'hosts[0]' },
       ],

@@ -588,6 +588,58 @@ describe.runIf(DATABASE_URL !== undefined)(
         });
       });
 
+      it('says which steps written after a checkpoint do not wait for it, another that does notwithstanding (GO19b-4)', async () => {
+        type Hint = { code: string; stepKey?: string; unheldKeys?: string[] };
+        const passed = (hints: readonly Hint[]) =>
+          hints
+            .filter((hint) => hint.code === 'approval_not_waited_for')
+            .map((hint) => [hint.stepKey, hint.unheldKeys]);
+        const scan = work({ key: 'scan' });
+        const go = { ...approval, key: 'go' } as ProcedureStep;
+        // What the closed entry let an author write: `apply` names the step it needs, and could not
+        // name the checkpoint.
+        const args = proposal(
+          await procedure([
+            scan,
+            go,
+            work({ key: 'tell' }),
+            work({ key: 'apply', dependsOn: ['scan'] }),
+          ]),
+        );
+        const made: string[] = [];
+        const ask = async (input: Record<string, unknown>) => {
+          const { goalRunId, hints } = await call<{ goalRunId: string; hints: Hint[] }>(
+            'propose_goal',
+            input,
+          );
+          if (!made.includes(goalRunId)) made.push(goalRunId);
+          return { goalRunId, hints };
+        };
+        const first = await ask(args);
+        expect(passed(first.hints)).toEqual([['go', ['apply']]]);
+        // Asked again, the same run answers the same.
+        expect(await ask(args)).toEqual(first);
+        const read = async () =>
+          (
+            await call<{ planRevision: { hints: Hint[] } }>('get_goal', {
+              goalRunId: first.goalRunId,
+            })
+          ).planRevision.hints;
+        expect(passed(await read())).toEqual([['go', ['apply']]]);
+        // The same steps written out say nothing of their order: one waits, and that is enough.
+        const { steps } = await planOf(first.goalRunId);
+        const { fromProcedure: _made, ...rest } = args as Record<string, unknown>;
+        expect(passed((await ask({ ...rest, plan: { steps } })).hints)).toEqual([]);
+        // All after it wait for it, at once or through another: nothing to say.
+        const held = proposal(
+          await procedure([scan, go, work({ key: 'tell' }), work({ dependsOn: ['tell'] })]),
+        );
+        expect(passed((await ask(held)).hints)).toEqual([]);
+        // A person holds a few proposals at a time: none of these is left.
+        expect(made).toHaveLength(3);
+        for (const goalRunId of made) await call('reject_goal', { goalRunId, revision: 1 });
+      });
+
       it('of a definition no longer published is refused, proposed or confirmed, until a new version', async () => {
         const made = await procedure([act()]);
         const proposed = await propose(made);

@@ -90,12 +90,57 @@ export const StepApprovalUpstreamWireSchema = z
   .strict();
 export type StepApprovalUpstreamWire = z.infer<typeof StepApprovalUpstreamWireSchema>;
 
+/** GO19b: an action that waits for the checkpoint: an operation step that directly depends on it. */
+export const StepApprovalActionWireSchema = z
+  .object({
+    stepKey: z.string(),
+    gatekeeperId: z.string(),
+    /** `null`: the gate has no name, or is gone. */
+    gatekeeperName: z.string().nullable(),
+    operationName: z.string(),
+    /** What it will be called with as far as that is known: what the plan writes, and the values
+     *  taken from steps that have ended. */
+    params: z.record(z.string(), z.unknown()),
+    /** The values it takes from earlier steps: `known` — in `params`; `later` — nobody sees it
+     *  before the step runs, unless the action itself is approved; `unavailable` — the step it comes
+     *  from gives none, and the action's step would not start. */
+    bindings: z.array(
+      z
+        .object({
+          to: z.string(),
+          from: z.string(),
+          path: z.string(),
+          value: z.enum(['known', 'later', 'unavailable']),
+        })
+        .strict(),
+    ),
+    /** Whom the platform would ask about the action itself, by the rules in force now: a person
+     *  approves it on its own, `nobody` is asked again — answering the checkpoint is the last word —
+     *  or its step would not start at all. `null`: the step asks for nothing more. */
+    asks: z.enum(['approval', 'nobody', 'would_not_start']).nullable(),
+  })
+  .strict();
+export type StepApprovalActionWire = z.infer<typeof StepApprovalActionWireSchema>;
+
+export const StepApprovalFollowingWireSchema = z
+  .object({
+    actions: z.array(StepApprovalActionWireSchema),
+    /** How many more there are, on gates whose actions this reader may not approve: nothing else is
+     *  said of them. */
+    elsewhere: z.number().int().nonnegative(),
+  })
+  .strict();
+export type StepApprovalFollowingWire = z.infer<typeof StepApprovalFollowingWireSchema>;
+
 /** `get_step_approval`: the card a person decides by. */
 export const StepApprovalDetailWireSchema = StepApprovalWireSchema.extend({
   previous: PreviousStepApprovalWireSchema.nullable(),
   /** The steps it directly depends on. `null` for a reader who may not open the goal: what the
    *  steps before it found is not theirs to see, and the card says so. */
   upstream: z.array(StepApprovalUpstreamWireSchema).nullable(),
+  /** GO19b: what the answer lets happen — the actions that wait for it. `null` once it is no longer
+   *  pending. */
+  following: StepApprovalFollowingWireSchema.nullable(),
   /** How many people may decide it now, whoever is reading; `null` once it no longer waits. */
   deciderCount: z.number().int().nonnegative().nullable(),
   /** The digest of what this reader sees on the card. `decide_step_approval` takes it back: a card

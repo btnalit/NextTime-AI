@@ -40,6 +40,7 @@ import {
   filesFromSentence,
   goalBudgetRows,
   goalPlanSource,
+  planActionsSentence,
   planHintLines,
   planSourceParameterText,
   planSourceParameters,
@@ -215,6 +216,7 @@ export function GoalOperationsBar({
     const checkpoints = goal.planRevision.plan.steps.flatMap((step) =>
       step.kind === 'approval' ? [step] : [],
     );
+    const actions = planActionsSentence(goal.planRevision.plan, goal.planRevision.hints, t);
     // Legacy 454: a plan made from a Procedure — what it was started with, and which acceptance
     // check will come back to the requester and why.
     const source = goalPlanSource(goal.revisions);
@@ -267,13 +269,15 @@ export function GoalOperationsBar({
                   ),
                 ]
               : []),
+            // GO19b: how many actions the plan takes itself, and whom it still asks.
+            ...(actions !== null ? [actions] : []),
             // GO19a-2: where the goal stops for a person, each with who and for how long.
             ...checkpoints.map((step) => planCheckpointSentence(step, gateNames, t)),
             ...(checkpoints.length > 0
               ? [
                   t(
-                    '检查点没有人同意，后面的步骤就不开始，目标暂停；它不批准任何动作',
-                    'Without a yes at a checkpoint, the steps after it do not start and the goal pauses; it approves no action',
+                    '检查点没有人同意，等它的步骤就不开始，目标暂停；它不批准任何动作',
+                    'Without a yes at a checkpoint, the steps that wait for it do not start and the goal pauses; it approves no action',
                   ),
                 ]
               : []),
@@ -310,10 +314,13 @@ export function GoalOperationsBar({
               : []),
             // S11 GO5c: what the plan's checks leave to your word, and any step your authority
             // would not start now (the kernel works it out on every read of a proposal) — marked, so
-            // they do not read like the lines above.
-            ...planHintLines(goal.planRevision.hints, t, gateNames, 'proposed').map(
-              (line) => `${t('注意：', 'Note: ')}${line.text}`,
-            ),
+            // they do not read like the lines above. An action nobody is asked about once this is
+            // confirmed stands out the most; one that is asked about is no warning (GO19b).
+            ...planHintLines(goal.planRevision.hints, t, gateNames, 'proposed').map((line) => {
+              if (line.code === 'step_action_needs_approval') return line.text;
+              const text = `${t('注意：', 'Note: ')}${line.text}`;
+              return line.code === 'step_action_unasked' ? { text, tone: 'warn' as const } : text;
+            }),
           ]}
           confirmLabel={t('确认并开始', 'Confirm and start')}
           errorOverrides={{

@@ -10,12 +10,14 @@ import { useRoleCan } from '../../hooks/useRoleCan.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { HttpError } from '../../lib/http-client.js';
 import { useT } from '../../lib/i18n.js';
+import { agreeingLines } from '../../lib/step-approvals.js';
 import { Button } from '../kit/button.js';
 import { ErrorBanner } from '../kit/error-banner.js';
 import { Notice } from '../kit/notice.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import {
   CheckpointFacts,
+  CheckpointFollowing,
   CheckpointOutcome,
   CheckpointQuestion,
   CheckpointUpstream,
@@ -116,9 +118,10 @@ function LoadedCard({
     else onStale?.();
   }, [open, read, readerId, onPage, onDecided, onStale]);
   // What the card says may change under the reader's eyes (a push reads it again): it says so, and
-  // an answer still carries the digest its own dialog opened on.
+  // an answer still carries the digest its own dialog opened on. Only while it waits: once settled it
+  // no longer lists what the answer lets happen, which is another digest and nothing to read again.
   const shownDigest = useRef<string | null>(null);
-  const digest = card.state.status === 'ready' ? card.state.data.cardDigest : null;
+  const digest = read?.status === 'pending' ? read.cardDigest : null;
   useEffect(() => {
     if (digest === null) return;
     const before = shownDigest.current;
@@ -216,6 +219,7 @@ function LoadedCard({
       reason={reason}
       onReason={setReason}
       paused={goal?.paused ?? null}
+      following={data.following}
       onConfirm={() => (open === null ? Promise.resolve() : decide(decision, open.digest))}
     />
   );
@@ -228,7 +232,7 @@ function LoadedCard({
       aria-busy={refreshing}
     >
       <output ref={noteRef} tabIndex={-1} aria-live="polite">
-        {note === null ? null : (
+        {note === null || (note === 'updated' && data.status !== 'pending') ? null : (
           <Notice tone={note === 'answered' ? 'info' : 'warn'} testId="checkpoint-note">
             {note === 'answered'
               ? t('你的回答已经记下。', 'Your answer is recorded.')
@@ -254,6 +258,7 @@ function LoadedCard({
       <CheckpointOutcome outcome={data} readerId={readerId} />
       <CheckpointFacts card={data} readerId={readerId} onGoalPage={goal !== undefined} />
       <CheckpointUpstream card={data} />
+      <CheckpointFollowing card={data} />
       {data.mayDecide && can('decide_step_approval') !== false ? (
         <div className="stack-s">
           {goal?.paused ? (
@@ -267,12 +272,18 @@ function LoadedCard({
           <div className="row-wrap" data-testid="checkpoint-answers">
             {DECISIONS.map((decision) => answer(decision))}
           </div>
-          <span className="text-small text-3">
-            {t(
-              '同意只让计划往下走，不批准任何动作；后面需要审批的动作仍然逐个审批。',
-              'Agreeing only lets the plan go on. It approves no action: any that needs approval is still approved on its own.',
-            )}
-          </span>
+          <div className="stack-s text-small wrap-anywhere" data-testid="checkpoint-agreeing">
+            {agreeingLines(data.following, t).map((line) => (
+              <span
+                key={line.key}
+                className={line.tone === 'warn' ? 'text-warn' : 'text-3'}
+                data-line={line.key}
+              >
+                {line.text}
+                {t('。', '.')}
+              </span>
+            ))}
+          </div>
         </div>
       ) : null}
     </div>

@@ -58,6 +58,9 @@ const settled = (over: Partial<StepApprovalDetailWire>) =>
     deciderCount: null,
     settledAt: '2026-12-01T07:00:00Z',
     decidedBy: { id: 'p-ada', displayName: 'Ada' },
+    // It lets nothing more happen, so it is another card by its digest.
+    following: null,
+    cardDigest: 'sha256:settled',
     ...over,
   });
 
@@ -130,6 +133,65 @@ describe('CheckpointCard (GO19a-2)', () => {
     expect(screen.getByTestId('checkpoint-note').textContent).toBe('你的回答已经记下。');
     expect(screen.getByTestId('checkpoint-outcome').textContent).toMatch(/^你同意继续 · /);
     expect(screen.queryByTestId('checkpoint-answers')).toBeNull();
+  });
+
+  it('GO19b: shows the actions that wait for the answer, whether anyone is asked again, and the values nobody sees yet', async () => {
+    const { http } = kernel(
+      stepApprovalCard({
+        following: {
+          actions: [
+            {
+              stepKey: 'renew',
+              gatekeeperId: 'gate-1',
+              gatekeeperName: 'cert-gate',
+              operationName: 'cert.renew',
+              params: { host: 'web-1', token: 'should-not-show' },
+              bindings: [
+                { to: 'host', from: 'scan', path: 'hosts[0]', value: 'known' },
+                { to: 'serial', from: 'scan', path: 'serial', value: 'later' },
+              ],
+              asks: 'nobody',
+            },
+            {
+              stepKey: 'reload',
+              gatekeeperId: 'gate-1',
+              gatekeeperName: 'cert-gate',
+              operationName: 'web.reload',
+              params: {},
+              bindings: [],
+              asks: 'approval',
+            },
+          ],
+          elsewhere: 1,
+        },
+      }),
+    );
+    show(http);
+    const [renew, reload] = await screen.findAllByTestId('checkpoint-following-action');
+    expect(renew?.dataset.asks).toBe('nobody');
+    expect(renew?.textContent).toContain('直接执行，不再问人');
+    expect(renew?.textContent).toContain('web-1');
+    expect(renew?.textContent).not.toContain('should-not-show');
+    expect(
+      within(renew as HTMLElement)
+        .getAllByTestId('checkpoint-following-binding')
+        .map((line) => line.textContent),
+    ).toEqual([
+      '参数 host 取自步骤 scan 交回的 hosts[0]',
+      '参数 serial 取自步骤 scan 交回的 serial：执行时才知道，现在看不到',
+    ]);
+    expect(reload?.textContent).toContain('执行前还要单独审批');
+    expect(reload?.textContent).toContain('不带参数');
+    expect(screen.getByTestId('checkpoint-following-elsewhere').textContent).toBe(
+      '后面还有 1 个动作在你不能审批的门上，这里不写是什么；要了解，先问请求人 Lin。',
+    );
+    // Said by the buttons, and again in the dialog that covers the card.
+    const last = '「cert.renew（cert-gate）」按现在的规则不需要审批：同意之后会直接执行，不再问人';
+    expect(screen.getByTestId('checkpoint-agreeing').textContent).toContain(last);
+    fireEvent.click(screen.getByTestId('checkpoint-approve'));
+    const dialog = await screen.findByTestId('checkpoint-approve-confirm');
+    expect(dialog.querySelector('[data-tone="warn"]')?.textContent).toBe(last);
+    expect(dialog.textContent).toContain('「web.reload（cert-gate）」执行时还要单独审批');
   });
 
   it('disagreeing needs a reason; one that is dropped does not come back', async () => {
@@ -296,6 +358,19 @@ describe('CheckpointCard (GO19a-2)', () => {
     await waitFor(() => expect(decisions()).toHaveLength(1));
     expect(decisions()[0]?.params.cardDigest).toBe('sha256:one');
     await act(async () => undefined);
+  });
+
+  it('GO19b: what it said of a change is gone once it is settled', async () => {
+    const { card, http } = kernel(stepApprovalCard());
+    const { update } = show(http, { refreshKey: 0 });
+    await screen.findByTestId('checkpoint-card');
+    card.now = stepApprovalCard({ cardDigest: 'sha256:two' });
+    update({ refreshKey: 1 });
+    await screen.findByTestId('checkpoint-note');
+    card.now = settled({ status: 'approved', decidedBy: { id: 'p-bo', displayName: 'Bo' } });
+    update({ refreshKey: 2 });
+    await screen.findByTestId('checkpoint-outcome');
+    expect(screen.queryByTestId('checkpoint-note')).toBeNull();
   });
 
   it.each([

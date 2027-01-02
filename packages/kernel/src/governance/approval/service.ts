@@ -125,6 +125,7 @@ export { SHOWN_REASON_MAX, shownAuditReason } from './shown-reason.js';
 export {
   type RequestActionInput,
   STEP_IDEMPOTENCY_KEY_PREFIX,
+  evaluateRequest,
   requestAction,
   stepIdempotencyKey,
 } from './request-action.js';

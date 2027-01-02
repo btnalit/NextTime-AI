@@ -59,7 +59,14 @@ describe('PLAN_HINT_ADMISSION (S11 GO15a)', () => {
       'step_skill_version_unavailable',
       'step_approval_no_approver',
       'step_binding_unavailable',
+      'step_operation_changed',
+      'step_operation_unavailable',
     ]);
+    // GO19b: whom an action asks is news, never what stops its step.
+    for (const code of PLAN_HINT_CODE_VALUES.filter((code) => code.startsWith('step_action_'))) {
+      expect(PLAN_HINT_ADMISSION[code], code).toBe('note');
+    }
+    expect(PLAN_HINT_ADMISSION.approval_unseen_binding).toBe('note');
   });
 });
 
@@ -300,6 +307,25 @@ describe('how long the checkpoints of a plan can wait (GO19a)', () => {
     // Asked already, whatever is still to be answered.
     expect(longestApprovalWait(line, new Set(['a', 'b']), left)).toBe(3 * HOUR);
     expect(longestApprovalWait(line, new Set(['a', 'b']))).toBe(10 * HOUR);
+  });
+
+  it('counts an action somebody has to approve for a day, or for what its request has left (GO19b)', () => {
+    const act = (key: string, ...dependsOn: string[]) =>
+      ({
+        key,
+        kind: 'operation',
+        operation: { gatekeeperId: '00000000-0000-4000-8000-000000000004', name: 'restart' },
+        dependsOn,
+      }) as const;
+    const line = [ask('a', HOUR), act('x', 'a'), act('y', 'x')];
+    const asked = (approve: string[], waiting?: ReadonlyMap<string, number>) =>
+      longestApprovalWait(line, new Set(['a']), waiting, new Set(approve));
+    expect(asked([])).toBe(HOUR);
+    expect(asked(['x'])).toBe(25 * HOUR);
+    expect(asked(['x', 'y'])).toBe(49 * HOUR);
+    expect(asked(['x'], new Map([['x', 2 * HOUR]]))).toBe(3 * HOUR);
+    // The two lists go by what a step is: an action is none to ask, a checkpoint none to approve.
+    expect(longestApprovalWait(line, new Set(['x', 'y']), undefined, new Set(['a']))).toBe(0);
   });
 
   it('ends on a plan whose steps wait for each other or for one that is not there', () => {

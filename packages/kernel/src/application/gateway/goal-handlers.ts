@@ -328,6 +328,12 @@ export function toWirePlanHint(hint: PlanHint): PlanHint {
     ...(hint.inputProblemCount !== undefined ? { inputProblemCount: hint.inputProblemCount } : {}),
     // GO19a: how long a plan's checkpoints may wait in all.
     ...(hint.waitSeconds !== undefined ? { waitSeconds: hint.waitSeconds } : {}),
+    // GO19b: the action an operation step would ask for, and who could approve it — a count.
+    ...(hint.operationName !== undefined ? { operationName: hint.operationName } : {}),
+    ...(hint.deciders !== undefined ? { deciders: { ...hint.deciders } } : {}),
+    ...(hint.approvalKeys !== undefined ? { approvalKeys: [...hint.approvalKeys] } : {}),
+    ...(hint.sourceKeys !== undefined ? { sourceKeys: [...hint.sourceKeys] } : {}),
+    ...(hint.unheldKeys !== undefined ? { unheldKeys: [...hint.unheldKeys] } : {}),
     // Legacy 1216: which of a step's bindings have no value, and why — never the value.
     ...(hint.unavailableBindings !== undefined
       ? { unavailableBindings: hint.unavailableBindings.map((binding) => ({ ...binding })) }
@@ -1291,6 +1297,10 @@ export const getStepApprovalHandler: CapabilityHandler = async (
     ...toWireStepApproval(card),
     previous: card.previous ? { ...card.previous, settledAt: iso(card.previous.settledAt) } : null,
     upstream: card.upstream ? [...card.upstream] : null,
+    following: card.following && {
+      actions: [...card.following.actions],
+      elsewhere: card.following.elsewhere,
+    },
     deciderCount: card.deciderCount,
     cardDigest: card.cardDigest,
   };

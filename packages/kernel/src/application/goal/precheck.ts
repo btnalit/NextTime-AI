@@ -21,6 +21,7 @@ import {
   workerSpecDigest,
   workerSpecModelRefusal,
 } from '../task/index.js';
+import { NO_ACTIONS, type PlanActionForecasts, stepActionHint } from './action-hints.js';
 
 /**
  * application/goal/precheck (S11 GO5c; plan §4.3, §4.4, I-G7; input from GO2 and review #493): the
@@ -69,6 +70,10 @@ import {
  * holds a lock (proposing, revising, accepting the planner's revision) takes
  * {@link checkPlanAuthority}'s `accountHints` and asks the gates once its transaction has
  * committed; only a read asks them in its transaction ({@link planAuthorityHints}).
+ *
+ * GO19b: an operation step is hinted beside them, by what the platform would come to if it asked for
+ * its action now (`action-hints.ts`, worked out by the caller: `actions`), its gate asked about the
+ * requester's account like a Worker step's.
  */
 
 const consequence = 'the step would not start, and the goal would pause there for a person';
@@ -221,6 +226,9 @@ export interface PlanAuthorityHintOptions {
   /** Legacy 544: by Skill id, the names the drafts of the run's approved trials had — a discarded
    *  draft's rows are gone, and a retry's hint still names it. */
   readonly knownSkillNames?: ReadonlyMap<string, string>;
+  /** GO19b: what the operation steps of `plan` checked would meet (`action-hints.ts`
+   *  `foreseePlanActions`); a step without one is not hinted. */
+  readonly actions?: PlanActionForecasts;
 }
 
 /** The hints on the requester's own accounts, still to be worked out by asking the gates: call it
@@ -275,13 +283,37 @@ export async function checkPlanAuthority(
   const startingGates: { readonly stepKey: string; readonly gatekeeperIds: readonly string[] }[] =
     [];
   const seen = new Map<string, StepCheck>();
-  // GO19: a step of another kind starts no Worker, so none of this is about it.
-  const steps = plan.steps.filter(isWorkerPlanStep);
+  const actions = options.actions ?? NO_ACTIONS;
   const offered =
-    options.modelCatalog && steps.some((step) => step.spec?.model !== undefined)
+    options.modelCatalog &&
+    plan.steps.filter(isWorkerPlanStep).some((step) => step.spec?.model !== undefined)
       ? await options.modelCatalog()
       : null;
-  for (const step of steps) {
+  const cannotStart = (why: string): PlanAuthorityCheck => ({
+    hints: [
+      {
+        code: 'requester_cannot_start_workers',
+        message: `${why}: no step of this plan can start`,
+      },
+    ],
+    accountHints: null,
+  });
+  if (actions.requesterRefusal !== null) return cannotStart(actions.requesterRefusal);
+  for (const step of plan.steps) {
+    // GO19: an operation step starts no Worker, a checkpoint nothing at all.
+    if (!isWorkerPlanStep(step)) {
+      const action = actions.byStep.get(step.key);
+      if (action === undefined) continue;
+      const hint = stepActionHint(action);
+      if (hint) hints.push(hint);
+      if (action.forecast.kind !== 'refused') {
+        startingGates.push({
+          stepKey: step.key,
+          gatekeeperIds: [action.step.operation.gatekeeperId],
+        });
+      }
+      continue;
+    }
     const retried = options.retried?.has(step.key) === true;
     const key = checkKey(step, retried);
     let checked = seen.get(key);
@@ -314,15 +346,7 @@ export async function checkPlanAuthority(
     }
     for (const refusal of refusals) {
       if (refusal.kind === 'authority_lost' && refusal.reason === 'requester') {
-        return {
-          hints: [
-            {
-              code: 'requester_cannot_start_workers',
-              message: `${refusal.detail}: no step of this plan can start`,
-            },
-          ],
-          accountHints: null,
-        };
+        return cannotStart(refusal.detail);
       }
       const hint = stepHint(step, refusal);
       if (hint) hints.push(hint);

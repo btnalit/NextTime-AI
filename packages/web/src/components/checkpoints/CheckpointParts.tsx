@@ -1,19 +1,23 @@
 import {
   type PreviousStepApprovalWire,
+  type StepApprovalActionWire,
   type StepApprovalDetailWire,
   type StepApprovalWire,
   visibleLines,
+  visibleText,
 } from '@nexttime/shared';
-import { prettyJsonVisible, redactSensitive } from '../../lib/format.js';
+import { prettyJsonVisible, redactSensitive, shortId } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
 import { hrefs } from '../../lib/router.js';
 import {
   approverPhrase,
   expiryText,
+  followingBindingText,
   outcomeSentence,
   personName,
   promptAuthorText,
 } from '../../lib/step-approvals.js';
+import { ApprovalParams } from '../approvals/ApprovalParams.js';
 import { KeyValue, type KeyValueItem } from '../kit/key-value.js';
 import { OutputReader } from '../kit/markdown-reader.js';
 import { RedactedNote } from '../kit/redacted-note.js';
@@ -222,4 +226,96 @@ export function CheckpointUpstream({ card }: { readonly card: StepApprovalDetail
 /** The start of an output too long for the card (`StepApprovalUpstreamWireSchema`), or `null`. */
 function cutShortOf(output: Record<string, unknown> | null): string | null {
   return output?.cutShort === true && typeof output.json === 'string' ? output.json : null;
+}
+
+/** GO19b (design §8.4): the actions that wait for the answer — which gate does what, with which
+ *  parameters as far as they are known, and whether somebody is asked about it again. Nothing where
+ *  none waits, or once it is answered. */
+export function CheckpointFollowing({ card }: { readonly card: StepApprovalDetailWire }) {
+  const t = useT();
+  const { following } = card;
+  if (following === null || (following.actions.length === 0 && following.elsewhere === 0)) {
+    return null;
+  }
+  return (
+    <section
+      className="stack-s"
+      aria-label={t('同意之后的动作', 'Actions after a yes')}
+      data-testid="checkpoint-following"
+    >
+      <span className="section-title">{t('同意之后的动作', 'Actions after a yes')}</span>
+      {following.actions.length > 0 ? (
+        <ul className="stack-s goal-steps">
+          {following.actions.map((action) => (
+            <FollowingAction key={action.stepKey} action={action} />
+          ))}
+        </ul>
+      ) : null}
+      {following.elsewhere > 0 ? (
+        <span className="text-small text-3" data-testid="checkpoint-following-elsewhere">
+          {t(
+            `后面${following.actions.length > 0 ? '还' : ''}有 ${following.elsewhere} 个动作在你不能审批的门上，这里不写是什么；要了解，先问请求人 ${personName(card.requester)}。`,
+            `${following.elsewhere} ${following.actions.length > 0 ? 'more ' : ''}${following.elsewhere === 1 ? 'action waits' : 'actions wait'} for it on gates whose actions you may not approve, so what ${following.elsewhere === 1 ? 'it is' : 'they are'} is not shown; ask the requester, ${personName(card.requester)}, first.`,
+          )}
+        </span>
+      ) : null}
+    </section>
+  );
+}
+
+/** Whether somebody is asked about an action once the plan gets to it. */
+const FOLLOWING_ASKS: Readonly<
+  Record<NonNullable<StepApprovalActionWire['asks']>, readonly [string, string, 'info' | 'warn']>
+> = {
+  approval: ['执行前还要单独审批', 'Approved on its own first', 'info'],
+  nobody: ['直接执行，不再问人', 'Runs without asking', 'warn'],
+  would_not_start: ['现在不会开始', 'Would not start now', 'warn'],
+};
+
+function FollowingAction({ action }: { readonly action: StepApprovalActionWire }) {
+  const t = useT();
+  const asks = action.asks === null ? null : FOLLOWING_ASKS[action.asks];
+  const hasParams = Object.keys(action.params).length > 0;
+  return (
+    <li
+      className="goal-step stack-s"
+      data-testid="checkpoint-following-action"
+      data-step-key={action.stepKey}
+      data-asks={action.asks ?? 'none'}
+    >
+      <div className="row-wrap" style={{ justifyContent: 'space-between' }}>
+        <strong className="mono wrap-anywhere">{visibleText(action.operationName)}</strong>
+        {asks === null ? null : (
+          <span className={`chip chip-${asks[2]} chip-s`}>{t(asks[0], asks[1])}</span>
+        )}
+      </div>
+      <span className="text-small text-3 wrap-anywhere">
+        {t(
+          `门「${action.gatekeeperName ?? shortId(action.gatekeeperId)}」 · 步骤 ${action.stepKey}`,
+          `Gate “${action.gatekeeperName ?? shortId(action.gatekeeperId)}” · step ${action.stepKey}`,
+        )}
+        {hasParams || action.bindings.length > 0 ? '' : t(' · 不带参数', ' · no parameters')}
+      </span>
+      {hasParams ? (
+        <>
+          <ApprovalParams params={action.params} />
+          <RedactedNote value={redactSensitive(action.params)} />
+        </>
+      ) : null}
+      {action.bindings.length > 0 ? (
+        <ul className="stack-s wrap-anywhere text-small">
+          {action.bindings.map((binding) => (
+            <li
+              key={binding.to}
+              className={binding.value === 'known' ? 'text-3' : 'text-warn'}
+              data-testid="checkpoint-following-binding"
+              data-value={binding.value}
+            >
+              {followingBindingText(binding, t)}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </li>
+  );
 }

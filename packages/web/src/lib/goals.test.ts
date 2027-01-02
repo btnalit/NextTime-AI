@@ -46,6 +46,7 @@ import {
   observationSentence,
   outputProblemText,
   planAbsenceChecks,
+  planActionsSentence,
   planCheckSentence,
   planDiff,
   planHintKey,
@@ -62,6 +63,7 @@ import {
   stepFailureText,
   stepHeldLabel,
   stepHintChipLabel,
+  stepHintTone,
   unresolvedActionText,
   unresolvedCheckErrorText,
   waitPastLeftText,
@@ -952,12 +954,12 @@ describe('lib/goals', () => {
             },
           ]),
         ),
-        '你已经没有步骤「a」需要的授权，这一步没有开始，目标暂停了。授权恢复或改计划之后才能继续，见下面「步骤」里的说明。',
+        '你现在没有步骤「a」需要的授权，这一步没有开始，目标暂停了。有了授权或改计划之后才能继续，见下面「步骤」里的说明。',
       ],
       [
         'lost authority, no hint',
         paused('authority_lost'),
-        '你已经没有下一步需要的授权，目标暂停了。授权恢复或改计划之后才能继续。',
+        '你现在没有下一步需要的授权，目标暂停了。有了授权或改计划之后才能继续。',
       ],
       [
         'agent settings exclude the step',
@@ -1013,7 +1015,7 @@ describe('lib/goals', () => {
       'You cannot start Workers now (your role, or your account is disabled), so the goal is paused. A workspace owner can check your role and status in Members; it goes on once that is back.',
     );
     expect(both(paused('authority_lost')).en).toBe(
-      'You no longer hold what the next step needs; the goal is paused until that authority is back or the plan changes.',
+      'You do not hold what the next step needs; the goal is paused until that authority is there or the plan changes.',
     );
   });
 
@@ -1309,7 +1311,7 @@ describe('lib/goals', () => {
       gatekeeperIds: ['11111111-2222-4333-8444-555555555555'],
     };
     expect(goalStateNote(paused('authority_lost', [gate]), undefined, budget, zh)?.text).toBe(
-      '请求人已经没有步骤「a」需要的授权，这一步没有开始，目标暂停了。授权恢复或改计划之后才能继续，见下面「步骤」里的说明。',
+      '请求人现在没有步骤「a」需要的授权，这一步没有开始，目标暂停了。有了授权或改计划之后才能继续，见下面「步骤」里的说明。',
     );
     expect(
       goalStateNote(
@@ -1333,7 +1335,7 @@ describe('lib/goals', () => {
     ).toMatch(/^请求人现在不能启动 Worker（角色不允许，或已被停用），目标暂停了。/);
     // Read without the plan (a list row), or with no hint: the general note.
     expect(goalStateNote(paused('authority_lost', []), undefined, budget, zh)?.text).toBe(
-      '请求人已经没有下一步需要的授权，目标暂停了。授权恢复或改计划之后才能继续。',
+      '请求人现在没有下一步需要的授权，目标暂停了。有了授权或改计划之后才能继续。',
     );
   });
 
@@ -1950,32 +1952,172 @@ describe('lib/goals', () => {
     ).toBe('需要人决定：现在没有失败的步骤要处理。可以继续、修订计划或结束目标。');
   });
 
-  it('GO19: a run paused at a step this version does not run says which, and what is left to do', () => {
+  it('GO19b: what an action step would meet, as a sentence each for a proposal and for a plan in force', () => {
+    const gates = new Map([['g', 'cert-gate']]);
+    const operationName = 'restart';
+    const hint = (code: PlanHint['code'], over: Partial<PlanHint> = {}): PlanHint => ({
+      code,
+      message: 'm',
+      stepKey: 'act',
+      operationName,
+      gatekeeperIds: ['g'],
+      ...over,
+    });
+    const say = (one: PlanHint, context: 'proposal' | 'revision' = 'proposal', t = zh) =>
+      planHintText(one, t, gates, context);
+    const does = `步骤「act」要在门「cert-gate」上执行 ${operationName}`;
+
+    const asks = hint('step_action_needs_approval', {
+      deciders: { owners: 1, operators: 2, requesterMayDecide: true },
+    });
+    expect(say(asks)).toBe(
+      `${does}：按现在的规则，执行到这一步会停下来等审批，能批的人：所有者 1 人、持有授权的运维 2 人、请求人自己。`,
+    );
+    expect(say(asks, 'proposal', en)).toBe(
+      'Step “act” runs restart on gate “cert-gate”: by the rules in force now, it stops there and waits for approval. Who may give it: 1 owner and 2 operators with a grant, or the requester themselves.',
+    );
+    expect(
+      say(
+        hint('step_action_needs_approval', {
+          deciders: { owners: 0, operators: 0, requesterMayDecide: true },
+        }),
+      ),
+    ).toMatch(/能批的人：请求人自己。$/);
+
+    const nobody = hint('step_action_no_other_approver', {
+      deciders: { owners: 0, operators: 0, requesterMayDecide: false },
+    });
+    expect(say(nobody)).toMatch(/现在没有人能批，请求人自己也不能：.*开通这个门的授权，再确认。$/);
+    expect(say(nobody, 'revision')).toMatch(/开通这个门的授权。$/);
+
+    expect(say(hint('step_action_unasked'))).toBe(
+      `${does}：按现在的规则，执行到这一步会直接执行，不再问人。`,
+    );
+    expect(say(hint('step_action_unasked', { sourceKeys: ['scan'] }))).toBe(
+      `${does}：按现在的规则，执行到这一步会直接执行，不再问人。它用的参数有的取自步骤「scan」的结果，现在还不知道是什么。`,
+    );
+
+    const unseen = hint('approval_unseen_binding', { approvalKeys: ['go'], sourceKeys: ['scan'] });
+    expect(say(unseen)).toBe(
+      '检查点「go」看不到步骤「act」要用的全部参数：有的取自步骤「scan」的结果，检查点没有等它，而这个动作执行时不再问人。可以驳回，让智能体把检查点排在步骤「scan」之后。',
+    );
+    expect(say(unseen, 'revision')).toMatch(/可以在「修订计划…」里把检查点排在步骤「scan」之后。$/);
+
+    const idle = hint('approval_not_waited_for', { stepKey: 'go', unheldKeys: ['a', 'b'] });
+    expect(say(idle)).toBe(
+      '步骤「a」、「b」不等检查点「go」：不管检查点怎么回答，它们都会照常开始。要让检查点把关，可以驳回，让智能体把该等的步骤排在它之后。',
+    );
+    expect(say(idle, 'revision')).toMatch(/在「修订计划…」里把该等的步骤排在它之后。$/);
+
+    // What stops the step: a proposal cannot be confirmed with it, a plan in force pauses there.
+    for (const code of ['step_operation_changed', 'step_operation_unavailable'] as const) {
+      expect(say(hint(code)), code).toMatch(/：现在确认会被拒绝。/);
+      expect(say(hint(code)), code).toContain('驳回，让智能体');
+      expect(say(hint(code), 'revision'), code).toMatch(
+        /：这一步不会开始，目标会停在这里等人处理。.*「修订计划…」/,
+      );
+      expect(say(hint(code), 'revision', en), code).toContain('would pause there for a person');
+    }
+
+    // The platform acts by the requester's grants: an owner, who holds every gate, needs one too.
+    const held = say(hint('step_gate_not_held'));
+    expect(held).toMatch(
+      /^步骤「act」要在门「cert-gate」上执行 restart，请求人现在没有这个门的权限/,
+    );
+    expect(held).toContain('工作区所有者也要有这个授权');
+    expect(held).not.toContain('Worker');
+  });
+
+  it('GO19b: a step row marks an action nobody is asked about; one that waits for approval is told quietly', () => {
+    const tones = (
+      [
+        'step_action_unasked',
+        'step_action_no_other_approver',
+        'approval_unseen_binding',
+        'step_operation_changed',
+        'step_gate_not_held',
+        'step_action_needs_approval',
+        'step_input_mismatch',
+      ] as const
+    ).map((code) => {
+      const hint: PlanHint = { code, message: 'm', stepKey: 'act' };
+      return [code, stepHintTone(hint), stepHintChipLabel(hint, zh)];
+    });
+    expect(tones).toEqual([
+      ['step_action_unasked', 'warn', '直接执行，不再问人'],
+      ['step_action_no_other_approver', 'warn', '没有人能批'],
+      ['approval_unseen_binding', 'warn', '检查点看不到参数'],
+      ['step_operation_changed', 'warn', '动作的定义换过'],
+      ['step_gate_not_held', 'warn', '请求人无权限'],
+      ['step_action_needs_approval', 'info', '会等审批'],
+      ['step_input_mismatch', 'info', '输入与约定不符'],
+    ]);
+  });
+
+  it('GO19b: sums a plan’s actions up, and says why a confirmation was refused over one', () => {
+    const act = (key: string) => ({
+      key,
+      kind: 'operation' as const,
+      operation: { gatekeeperId: GATE_ID, name: 'restart' },
+    });
+    const about = (code: PlanHint['code'], stepKey: string): PlanHint => ({
+      code,
+      message: 'm',
+      stepKey,
+    });
+    const plan: GoalPlan = { steps: [act('a'), act('b'), act('c'), act('d')] };
+    const hints = [
+      about('step_action_unasked', 'a'),
+      about('step_action_needs_approval', 'b'),
+      about('step_action_no_other_approver', 'c'),
+      about('step_operation_changed', 'd'),
+      // About a step counted already.
+      about('approval_unseen_binding', 'a'),
+    ];
+    expect(planActionsSentence(plan, hints, zh)).toBe(
+      '计划里有 4 个动作：1 个直接执行，不再问人；2 个执行前还要审批；1 个按现在的情况不会开始',
+    );
+    expect(planActionsSentence({ steps: [act('a')] }, hints.slice(0, 1), en)).toBe(
+      'The plan has 1 action: 1 runs without asking anyone',
+    );
+    expect(planActionsSentence(goalDetail().planRevision.plan, hints, zh)).toBeNull();
+
+    expect(confirmRefusedText(hints, zh)).toBe(
+      '步骤「d」要执行的动作换过定义，确认没有通过，这个提议不能再确认了。驳回它，或者在对话里让智能体重新提一个目标。',
+    );
+    expect(confirmRefusedText([about('step_operation_unavailable', 'd')], zh)).toMatch(
+      /^步骤「d」要执行的动作现在用不了，确认没有通过。.*等它能用了再确认/,
+    );
+    expect(confirmRefusedText(hints.slice(0, 3), zh)).toBeNull();
+  });
+
+  it('GO19b: a run paused at an action step says what is wrong with its Operation, and that step alone reads as held back', () => {
     const budget = goalBudgetRows(goalRun(), zh);
-    const paused = (...steps: Partial<StepRunWire>[]) => ({
-      ...goalDetail(),
+    const base = goalDetail();
+    const about = { message: 'm', stepKey: 'act', operationName: 'restart', gatekeeperIds: ['g'] };
+    const paused = (hints: PlanHint[], status: StepRunWire['status'] = 'ready') => ({
+      ...base,
       status: 'paused' as const,
       pauseReason: 'needs_decision' as const,
-      steps: steps.map((step, index) => stepRun({ id: `sr-${index}`, attempts: [], ...step })),
+      planRevision: { ...base.planRevision, hints },
+      steps: [
+        stepRun({ stepKey: 'act', kind: 'operation', status, attemptCount: 0, attempts: [] }),
+      ],
     });
-    const act = { stepKey: 'act', kind: 'operation', status: 'waiting' } as const;
-    expect(goalStateNote(paused({ status: 'succeeded' }, act), undefined, budget, zh)?.text).toBe(
-      '需要人决定：步骤「act」是动作步，这个版本的平台不执行这种步骤。平台升级到能执行它的版本后按「继续」，或者结束目标。',
+    const note = (goal: GoalDetailWire, t = zh) => goalStateNote(goal, undefined, budget, t)?.text;
+    const changed = paused([{ code: 'step_operation_changed', ...about }]);
+    expect(note(changed)).toBe(
+      '需要人决定：步骤「act」要执行的 restart，定义在计划定下之后换过，这一步没有开始。按「继续」还会停在这里；可以怎么做，见下面「步骤」里的说明。',
     );
-    expect(goalStateNote(paused(act), undefined, budget, en)?.text).toBe(
-      'A person must decide: step “act” is a kind this version of the platform does not run (action step). Resume once the platform runs a version that does, or end the goal.',
+    expect(stepHeldLabel(changed, 'act', zh)).toBe('没有开始（被拦下）');
+    const gone = paused([{ code: 'step_operation_unavailable', ...about }]);
+    expect(note(gone, en)).toBe(
+      'A person must decide: restart, which step “act” runs, cannot be used now, so the step did not start. Resume once it can be used, or change the plan; see the note under Steps.',
     );
-    // One that is done, not reached yet or replaced is not why it paused; a failed step is.
-    for (const other of [
-      { ...act, status: 'succeeded' },
-      { ...act, status: 'pending' },
-      { ...act, supersededInRevision: 2 },
-    ] as const) {
-      expect(goalStateNote(paused(other), undefined, budget, zh)?.text).not.toContain('动作步');
-    }
-    expect(goalStateNote(paused({ status: 'failed' }, act), undefined, budget, zh)?.text).toMatch(
-      /^需要人决定：验收没通过、动作被拒绝或过期/,
-    );
+    // Whom its action asks is not why a goal paused, nor what holds the step back.
+    const asks = paused([{ code: 'step_action_unasked', ...about }]);
+    expect(note(asks)).toBe('需要人决定：现在没有失败的步骤要处理。可以继续、修订计划或结束目标。');
+    expect(stepHeldLabel(asks, 'act', zh)).toBeNull();
   });
 
   it('OC-0: a run paused at a step with a check this version does not make says which, and what is left to do', () => {
@@ -2031,7 +2173,7 @@ describe('lib/goals', () => {
     expect(note(beside)).not.toContain('读数对照');
   });
 
-  it('GO19, OC-0: a proposal this version cannot start says so first, not that it waits to be confirmed', () => {
+  it('OC-0: a proposal this version cannot start says so first, not that it waits to be confirmed', () => {
     const budget = goalBudgetRows(goalRun(), zh);
     const base = goalDetail({ status: 'proposed', currentRevision: null });
     const note = (steps: readonly object[], readerIsRequester: boolean) =>
@@ -2056,9 +2198,7 @@ describe('lib/goals', () => {
       relation: 'equals',
     };
     expect(note([worker], true)).toBe('等你确认计划、验收检查和预算；确认之后才开始。');
-    expect(note([worker, act], true)).toBe(
-      '计划里有这个版本的平台不执行的动作步：等平台升级后你才能确认，现在只能驳回。',
-    );
+    expect(note([worker, act], true)).toBe('等你确认计划、验收检查和预算；确认之后才开始。');
     expect(note([{ ...worker, acceptance: [compare] }], false)).toBe(
       '计划里有这个版本的平台不做的读数对照检查：等平台升级后请求人才能确认，现在只能驳回。',
     );

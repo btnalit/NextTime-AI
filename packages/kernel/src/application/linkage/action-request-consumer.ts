@@ -308,8 +308,7 @@ export function registerActionRequestConsumers(
         isRequester,
         event.actionRequestId,
         isRequester
-          ? (client, ws, pid) =>
-              resolveRequesterChat(client, ws, pid, actionRequest.parentWorkerRunId)
+          ? (client, ws, pid) => resolveRequesterChat(client, ws, pid, actionRequest)
           : resolveDefaultChat,
         // Legacy 1036: decided before this delivery, it no longer waits.
         isHolder && actionRequest.status === 'pending_approval'
@@ -385,7 +384,7 @@ export function registerActionRequestConsumers(
             ws,
             pid,
             event.actionRequestId,
-            isRequester ? actionRequest.parentWorkerRunId : null,
+            isRequester ? actionRequest : null,
           ),
         isRequester && decision
           ? {

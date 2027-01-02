@@ -394,6 +394,56 @@ export async function assembleStepInput(
   return { kind: 'ready', input, ...(redacted.count > 0 ? { redacted } : {}) };
 }
 
+/** {@link takeValue} as an attempt of `entry` would end up with it. An operation step's params go to
+ *  the gate as they are, so its request is not made with the mark a redaction left anywhere in them
+ *  (`application/gates`' `governed-request.ts`); a Worker reads past one inside other text. */
+async function takeValueFor(
+  entry: WorkerPlanStep | OperationPlanStep,
+  judged: Judging,
+  binding: StepBinding,
+  steps: readonly StepRunRow[],
+): Promise<TakenValue> {
+  const taken = await takeValue(judged, binding, steps);
+  if (entry.kind !== 'operation' || taken.kind === 'none') return taken;
+  if (redactedValuesIn(taken.value).count === 0) return taken;
+  return {
+    kind: 'none',
+    reason: 'credential_redacted',
+    why: `part of the value was redacted as a suspected credential when step ${binding.from} reported it, and the gate would take the mark for the value itself — revise the plan or cancel`,
+  };
+}
+
+/** GO19b: an operation step's params as far as they are known. */
+export interface ParamsNow {
+  /** The ones the plan writes, with the value of every binding that has one put in. */
+  readonly params: Record<string, unknown>;
+  /** The bindings without one: what they take from has not ended yet (`reason: null`), or it gives
+   *  none, and the attempt does not start either. */
+  readonly open: readonly {
+    readonly binding: StepBinding;
+    readonly reason: BindingUnavailableReason | null;
+  }[];
+}
+
+/** {@link ParamsNow} of `entry`, by the rules an attempt of it is assembled by
+ *  ({@link assembleStepInput}). `steps`: the StepRuns in force, none for a plan nobody confirmed. */
+export async function operationParamsNow(
+  client: PoolClient,
+  workspaceId: string,
+  entry: OperationPlanStep,
+  steps: readonly StepRunRow[],
+): Promise<ParamsNow> {
+  let params: Record<string, unknown> = entry.params ?? {};
+  const open: ParamsNow['open'][number][] = [];
+  const judged = judging(client, workspaceId);
+  for (const binding of entry.bindings ?? []) {
+    const taken = await takeValueFor(entry, judged, binding, steps);
+    if (taken.kind === 'none') open.push({ binding, reason: taken.reason });
+    else params = placeAt(params, binding.to.split('.'), taken.value);
+  }
+  return { params, open };
+}
+
 /** How much one read judges, as {@link Judging} counts it (about 0.2 s of the kernel's event loop):
  *  a plan may hold 800 bindings, and a paused goal's page reads them all again each time. */
 const READ_JUDGED_MAX_CHARS = 8 * OUTPUT_MAX_CHARS;
@@ -413,7 +463,7 @@ const READ_JUDGED_MAX_CHARS = 8 * OUTPUT_MAX_CHARS;
 export async function planBindingHints(
   client: PoolClient,
   workspaceId: string,
-  checked: readonly WorkerPlanStep[],
+  checked: readonly (WorkerPlanStep | OperationPlanStep)[],
   steps: readonly StepRunRow[],
 ): Promise<{ readonly hints: readonly PlanHint[]; readonly notJudged: ReadonlySet<string> }> {
   const hints = new Map<string, PlanHint>();
@@ -434,7 +484,7 @@ export async function planBindingHints(
         notJudged.add(entry.key);
         break;
       }
-      const taken = await takeValue(judged, binding, steps);
+      const taken = await takeValueFor(entry, judged, binding, steps);
       if (taken.kind === 'value' || taken.reason === null) continue;
       const { to, from, path } = binding;
       unavailable.push({

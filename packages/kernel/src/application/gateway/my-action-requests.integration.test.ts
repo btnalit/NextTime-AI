@@ -598,6 +598,12 @@ describe.runIf(DATABASE_URL !== undefined)(
         shared: await requestOf({ onBehalfOf: member, turnId: shared.turnId }),
         adminAgent: await requestOf({ onBehalfOf: member, turnId: adminAgent.turnId }),
         none: await requestOf({ onBehalfOf: member }),
+        // GO19b: the platform's own, for an operation step — no Worker stands between it and the goal.
+        goalAction: await seedRequest({ onBehalfOf: member, stepRunId: goal.stepRunId }),
+        scheduledAction: await seedRequest({
+          onBehalfOf: member,
+          stepRunId: scheduledGoal.stepRunId,
+        }),
       };
       const page = await mine(member, 'member');
       const chatOf = (id: string) => byId(page, id)?.chat;
@@ -610,6 +616,8 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(chatOf(ids.shared)).toBeNull();
       expect(chatOf(ids.adminAgent)).toBeNull();
       expect(chatOf(ids.none)).toBeNull();
+      expect(chatOf(ids.goalAction)).toEqual({ id: proposed.chatId, title: null });
+      expect(chatOf(ids.scheduledAction)).toEqual({ id: scheduled.chatId, title: 'Nightly check' });
       expect(byId(page, ids.goal)?.fromGoalStep).toEqual({
         goalRunId: goal.goalRunId,
         statement: 'Keep the report service up',

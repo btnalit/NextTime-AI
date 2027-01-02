@@ -13,6 +13,7 @@ import {
 import type { PoolClient } from 'pg';
 import { assertGatekeeperAttached, normalizeGateEndpoint } from '../gatekeepers/index.js';
 import {
+  type PolicyEvaluationResult,
   evaluate,
   hasGatekeeperScope,
   readEffectivePolicy,
@@ -433,6 +434,49 @@ async function insertActionRequestRow(
   return mapActionRequestRow(row);
 }
 
+/** What the rules in force say of the request `input` describes — {@link requestAction} resolves it
+ *  by this, and a goal's plan is told of it before there is a request (GO19b,
+ *  `application/gates`' `foreseeOperationRequest`). Only reads. */
+export async function evaluateRequest(
+  client: PoolClient,
+  workspaceId: string,
+  input: Pick<
+    RequestActionInput,
+    | 'gatekeeperId'
+    | 'actionKind'
+    | 'blastRadius'
+    | 'operationAutoApprovable'
+    | 'mcpTrustBlocked'
+    | 'params'
+    | 'operationDigest'
+    | 'requesterScope'
+    | 'principalAutoApproveLowEnabled'
+  >,
+): Promise<PolicyEvaluationResult> {
+  // R-20 / D-15: the rule for this gate's action kind, and the workspace-wide one.
+  const policy = await readEffectivePolicy(
+    client,
+    workspaceId,
+    input.gatekeeperId,
+    input.actionKind,
+  );
+  return evaluate({
+    gatekeeperId: input.gatekeeperId,
+    blastRadius: input.blastRadius,
+    operationAutoApprovable: input.operationAutoApprovable,
+    mcpTrustBlocked: input.mcpTrustBlocked,
+    paramsCarrySuspectedSecrets:
+      countSuspectedSecrets(input.params ?? {}, { secretFields: true }) > 0,
+    // Legacy 218: an "always allow" applies only to the definition it was given for.
+    ...toPolicyEvaluationInput(policy, {
+      operationDigest: input.operationDigest,
+      blastRadius: input.blastRadius,
+    }),
+    requesterScope: input.requesterScope,
+    principalAutoApproveLowEnabled: input.principalAutoApproveLowEnabled,
+  });
+}
+
 /**
  * Idempotent: a repeat call with the same `idempotencyKey` returns the existing row unchanged — no
  * new insert, no new audit/outbox writes (a true no-op replay, not merely "the same resulting
@@ -484,28 +528,7 @@ export async function requestAction(
     }
   }
 
-  // R-20 / D-15: the rule for this gate's action kind, and the workspace-wide one.
-  const policy = await readEffectivePolicy(
-    client,
-    workspaceId,
-    input.gatekeeperId,
-    input.actionKind,
-  );
-  const evaluation = evaluate({
-    gatekeeperId: input.gatekeeperId,
-    blastRadius: input.blastRadius,
-    operationAutoApprovable: input.operationAutoApprovable,
-    mcpTrustBlocked: input.mcpTrustBlocked,
-    paramsCarrySuspectedSecrets:
-      countSuspectedSecrets(input.params ?? {}, { secretFields: true }) > 0,
-    // Legacy 218: an "always allow" applies only to the definition it was given for.
-    ...toPolicyEvaluationInput(policy, {
-      operationDigest: input.operationDigest,
-      blastRadius: input.blastRadius,
-    }),
-    requesterScope: input.requesterScope,
-    principalAutoApproveLowEnabled: input.principalAutoApproveLowEnabled,
-  });
+  const evaluation = await evaluateRequest(client, workspaceId, input);
 
   // I6: validate the full hop sequence against the shared transition table before writing
   // anything. `transition()` throws IllegalTransition if either edge is missing — it never is,
