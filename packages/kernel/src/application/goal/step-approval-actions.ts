@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   type GoalPlan,
   type OperationPlanStep,
@@ -43,6 +44,9 @@ export interface FollowingActions {
   readonly actions: readonly StepApprovalActionWire[];
   /** How many more there are that this reader may not read. */
   readonly elsewhere: number;
+  /** Of each action's params in whole, as the reader may see them, in the order of `actions`: what a
+   *  card had no room for is part of what its answer is given to (I-G15, `cardDigest`). Not sent. */
+  readonly paramsDigests: readonly string[];
 }
 
 const ENDED: ReadonlySet<StepRunRow['status']> = new Set(['succeeded', 'skipped']);
@@ -93,7 +97,7 @@ export async function readFollowingActions(
     if (mayApprove) theirs.push(step);
   }
   const elsewhere = waiting.length - theirs.length;
-  if (theirs.length === 0) return { actions: [], elsewhere };
+  if (theirs.length === 0) return { actions: [], elsewhere, paramsDigests: [] };
   const judged = judging(client, workspaceId, steps);
   const foreseen = await foreseePlanActions(
     client,
@@ -151,5 +155,8 @@ export async function readFollowingActions(
         : { ...action, params: {}, paramsCutShort: `${sliceKeepingPairs(json, share)}…` };
     }),
     elsewhere,
+    paramsDigests: actions.map(({ json }) =>
+      createHash('sha256').update(json, 'utf8').digest('hex'),
+    ),
   };
 }

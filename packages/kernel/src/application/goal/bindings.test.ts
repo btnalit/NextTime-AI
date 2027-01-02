@@ -253,6 +253,25 @@ describe('a binding and the values a read of the output hides', () => {
     expect(unread.length).toBeLessThan(acts.length);
   });
 
+  it('a value that is not to be had is said where the read stopped too: nothing has to be read for it', async () => {
+    outputs.set('sr-scan#1', { text: 'the disk is full '.repeat(1_000) });
+    const runs = [...scanned, run('sr-gone', 'gone', 0, 'skipped')];
+    const checked = Array.from({ length: 60 }, (_, i) => ({
+      ...applyStep(
+        { to: 'note', from: 'scan', path: 'text' },
+        ...(i === 59 ? [{ to: 'host', from: 'gone', path: 'host' }] : []),
+      ),
+      key: `s${i}`,
+      dependsOn: ['scan', 'gone'],
+    }));
+    const { hints, notJudged } = await planBindingHints(judging(client, 'ws', runs), checked);
+    expect(notJudged.has('s58')).toBe(true);
+    expect(hints).toMatchObject([
+      { stepKey: 's59', unavailableBindings: [{ to: 'host', from: 'gone' }] },
+    ]);
+    expect(notJudged.has('s59')).toBe(false);
+  });
+
   it('where a read stops says nothing of the length of a value a read hides', async () => {
     const checked = Array.from({ length: 60 }, (_, i) => ({
       ...taking(['db.password', 'text', 'length(reverse(text))'][i % 3] as string),

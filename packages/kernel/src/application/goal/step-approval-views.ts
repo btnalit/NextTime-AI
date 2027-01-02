@@ -493,7 +493,7 @@ async function storedPlan(
 }
 
 /** What the reader is asked and on what grounds — see the module comment. Names are left out: a
- *  person renamed meanwhile asks nothing else. */
+ *  person renamed meanwhile asks nothing else. Params too long for the card are in it whole. */
 function cardDigest(
   card: Pick<
     StepApprovalCardView,
@@ -538,6 +538,7 @@ function cardDigest(
     following: card.following && {
       actions: card.following.actions.map(({ gatekeeperName: _name, ...action }) => action),
       elsewhere: card.following.elsewhere,
+      paramsDigests: card.following.paramsDigests,
     },
   };
   return `sha256:${createHash('sha256').update(canonicalJson(content), 'utf8').digest('hex')}`;

@@ -505,8 +505,9 @@ export async function planBindingHints(
     for (const [index, binding] of (entry.bindings ?? []).entries()) {
       const taken = await takeWithinRead(entry, judged, binding);
       if (taken === null) {
+        // The others are still looked at: one that is not to be had is known without reading.
         notJudged.add(entry.key);
-        break;
+        continue;
       }
       if (taken.kind === 'value' || taken.reason === null) continue;
       const { to, from, path } = binding;

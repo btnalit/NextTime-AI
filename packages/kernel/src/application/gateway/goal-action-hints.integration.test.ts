@@ -82,6 +82,8 @@ function operation(name: string, overrides: Partial<Operation> = {}): Operation 
 }
 /** Synthetic — `.gitleaks.toml` allows fixtures spelled out from the alphabet. */
 const FAKE = 'abcdefghijklmnopqrstuvwxyz0123';
+/** More than a card shows of what its actions are called with. */
+const LONG = 'the disk is full '.repeat(2_100);
 /** The same Operation as its gate makes it later: another definition. */
 const V2: Partial<Operation> = { binding: { kind: 'http', method: 'POST', path: '/v2' } };
 
@@ -782,32 +784,65 @@ describe.runIf(DATABASE_URL !== undefined)(
           for (const name of [runs, asks]) {
             const goalRunId = await confirmed([
               scan(),
-              ask({ dependsOn: ['scan'] }),
+              scan({ key: 'late' }),
+              ask({ dependsOn: ['scan'], timeoutSeconds: 600 }),
               act(name, {
-                dependsOn: ['scan', 'go'],
+                dependsOn: ['scan', 'late', 'go'],
                 bindings: [
                   { to: 'host', from: 'scan', path: 'password' in output ? 'password' : 'host' },
+                  { to: 'note', from: 'late', path: 'note' },
                 ],
                 params: undefined,
               }),
             ]);
+            await raw(
+              `update goal_runs set budget_max_wall_clock_seconds = 4200
+                where workspace_id = $1 and id = $2`,
+              [workspaceId, goalRunId],
+            );
             await finish(goalRunId, 'scan', output);
             const { following } = await card(await asked(goalRunId));
             expect(following?.actions[0]).toMatchObject({
               params: {},
-              bindings: [{ value: 'unavailable' }],
+              bindings: [{ value: 'unavailable' }, { value: 'later' }],
               asks: 'would_not_start',
             });
             await call('pause_goal', { goalRunId });
             const hints = await hintsOf(goalRunId);
-            // Nothing of who would be asked: the step stops before it asks anybody.
+            // Nothing of who would be asked: the step stops before it asks anybody, and no day is
+            // counted for an approval.
             expect(codes(hints)).toEqual(['step_binding_unavailable']);
+            expect(hints.map((hint) => hint.code)).not.toContain('approval_outlasts_budget');
             expect(
               on(hints).flatMap((hint) => hint.unavailableBindings?.map((b) => b.reason) ?? []),
             ).toEqual([reason]);
           }
         },
       );
+
+      it('one of them is not to be had: nothing is said of the others nobody has seen', async () => {
+        const goalRunId = await confirmed([
+          scan(),
+          scan({ key: 'late' }),
+          ask({ dependsOn: ['scan'] }),
+          act(runs, {
+            dependsOn: ['scan', 'late', 'go'],
+            bindings: [
+              { to: 'host', from: 'scan', path: 'host' },
+              { to: 'note', from: 'late', path: 'note' },
+            ],
+            params: undefined,
+          }),
+        ]);
+        // Paused before the checkpoint asks, so that what its answer would not see is looked for.
+        await call('pause_goal', { goalRunId });
+        expect(codes(await hintsOf(goalRunId))).toEqual([
+          'approval_unseen_binding',
+          'step_action_unasked',
+        ]);
+        await finish(goalRunId, 'scan', {});
+        expect(codes(await hintsOf(goalRunId))).toEqual(['step_binding_unavailable']);
+      });
 
       it('seen through a step between, they are seen; from a step behind the checkpoint, no checkpoint can wait for it', async () => {
         // The checkpoint waits for the step that reports, if not by name.
@@ -1076,7 +1111,8 @@ describe.runIf(DATABASE_URL !== undefined)(
         // The value it takes is there to be read before the answer that lets it run.
         expect(await shown()).toEqual([['act', true, 'web-7']]);
 
-        // Once the later one has its answer, nobody else stands before what is behind both.
+        // Once the later one has its answer, nobody else stands before what is behind both — and an
+        // action that has ended is not there to be let run.
         await raw(
           `update step_runs set status = 'succeeded', ended_at = now()
             where workspace_id = $1 and goal_run_id = $2 and step_key in ('tell', 'sure')`,
@@ -1087,6 +1123,12 @@ describe.runIf(DATABASE_URL !== undefined)(
           ['last', false, 'web-1'],
           ['both', false, 'web-1'],
         ]);
+        await raw(
+          `update step_runs set status = 'skipped', ended_at = now()
+            where workspace_id = $1 and goal_run_id = $2 and step_key = 'last'`,
+          [workspaceId, goalRunId],
+        );
+        expect((await shown())?.map(([key]) => key)).toEqual(['act', 'both']);
       });
 
       it('masks a credential in what an action will be called with', async () => {
@@ -1104,6 +1146,54 @@ describe.runIf(DATABASE_URL !== undefined)(
           note: 'use [redacted]',
         });
         expect(JSON.stringify(read)).not.toContain(FAKE);
+      });
+
+      it('and in the start of what is too long to show whole', async () => {
+        const goalRunId = await confirmed([ask(), act(runs, { dependsOn: ['go'] })]);
+        await raw(
+          `update plan_revisions
+              set plan = jsonb_set(plan, '{steps,1,params,host}', to_jsonb($3::text))
+            where workspace_id = $1 and goal_run_id = $2`,
+          [workspaceId, goalRunId, `sk-ant-${FAKE} ${LONG}`],
+        );
+        const read = await card(await asked(goalRunId));
+        expect(read.following?.actions).toMatchObject([
+          { params: {}, paramsCutShort: expect.stringMatching(/^\{"host":"\[redacted\] the disk/) },
+        ]);
+        expect(JSON.stringify(read)).not.toContain(FAKE);
+      });
+
+      it('an answer to a card that had no room for the end of it is refused once the end is another', async () => {
+        const decider = await person('operator', [gateId]);
+        const steps = (host: string) => [
+          ask({ approver: { kind: 'gate', gatekeeperId: gateId } }),
+          act(runs, { dependsOn: ['go'], params: { host } }),
+        ];
+        const goalRunId = await confirmed(steps(`${LONG}web-1`));
+        const id = await asked(goalRunId);
+        const read = await card(id, decider);
+        expect(read.following?.actions[0]?.paramsCutShort).toMatch(/^\{"host":"the disk/);
+        await call('pause_goal', { goalRunId });
+        await as(requesterId, (client) =>
+          reviseGoalRun(client, workspaceId, {
+            goalRunId,
+            basedOnRevision: 1,
+            actor: { principalId: requesterId, role: 'builder' },
+            plan: { steps: steps(`${LONG}db-9`) } as GoalPlan,
+          }),
+        );
+        const now = await card(id, decider);
+        expect(now.following).toEqual(read.following);
+        const answer = (cardDigest: string) =>
+          call(
+            'decide_step_approval',
+            { stepApprovalId: id, decision: 'approve', cardDigest },
+            decider,
+          );
+        await expect(answer(read.cardDigest)).rejects.toSatisfy(
+          (err) => mapCapabilityError(err).status === 409,
+        );
+        await answer(now.cardDigest);
       });
 
       it('another decider reads the actions they may approve, and of the rest only that there are some', async () => {
