@@ -606,6 +606,15 @@ describe.runIf(DATABASE_URL !== undefined)(
             work({ key: 'apply', dependsOn: ['scan'] }),
           ]),
         );
+        // One written before it does not read as if it waited.
+        const beside = proposal(
+          await procedure([
+            scan,
+            work({ key: 'aside', dependsOn: ['scan'] }),
+            { ...go, dependsOn: ['scan'] } as ProcedureStep,
+            work({ key: 'tell' }),
+          ]),
+        );
         const made: string[] = [];
         const ask = async (input: Record<string, unknown>) => {
           const { goalRunId, hints } = await call<{ goalRunId: string; hints: Hint[] }>(
@@ -617,6 +626,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         };
         const first = await ask(args);
         expect(passed(first.hints)).toEqual([['go', ['apply']]]);
+        expect(passed((await ask(beside)).hints)).toEqual([]);
         // Asked again, the same run answers the same.
         expect(await ask(args)).toEqual(first);
         const read = async () =>
@@ -636,7 +646,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         );
         expect(passed((await ask(held)).hints)).toEqual([]);
         // A person holds a few proposals at a time: none of these is left.
-        expect(made).toHaveLength(3);
+        expect(made).toHaveLength(4);
         for (const goalRunId of made) await call('reject_goal', { goalRunId, revision: 1 });
       });
 

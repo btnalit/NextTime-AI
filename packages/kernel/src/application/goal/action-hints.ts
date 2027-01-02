@@ -9,7 +9,7 @@ import {
 } from '../gates/index.js';
 import { requesterStartAuthority } from '../task/index.js';
 import { waitsFor } from './approval-step-changes.js';
-import { type ParamsNow, operationParamsNow } from './bindings.js';
+import { type Judging, type ParamsNow, operationParamsNow } from './bindings.js';
 import { operationStepEffect } from './disposition.js';
 import type { StepRunRow } from './types.js';
 
@@ -44,9 +44,9 @@ export interface PlanActionForecasts {
 export const NO_ACTIONS: PlanActionForecasts = { requesterRefusal: null, byStep: new Map() };
 
 /**
- * The operation steps of `plan` under `keys`, asked about now. `runs`: the StepRuns in force under
- * `plan` (none for a plan nobody confirmed) — where the values its bindings take come from, and
- * which steps have an attempt ahead that asks for something: one that runs, waits or ended has none,
+ * The operation steps of `plan` under `keys`, asked about now. `judged`: the values its bindings take
+ * from the StepRuns in force under `plan` (none for a plan nobody confirmed), as this read judges
+ * them — and, by those StepRuns, which steps have an attempt ahead that asks for something: one that runs, waits or ended has none,
  * nor has one whose action already ran and is only verified again (`advance.ts` `startOperation`).
  */
 export async function foreseePlanActions(
@@ -55,12 +55,12 @@ export async function foreseePlanActions(
   requesterId: string,
   plan: GoalPlan,
   keys: ReadonlySet<string>,
-  runs: readonly StepRunRow[] = [],
+  judged: Judging,
 ): Promise<PlanActionForecasts> {
   const ahead: OperationPlanStep[] = [];
   for (const step of plan.steps) {
     if (step.kind !== 'operation' || !keys.has(step.key)) continue;
-    const run = runs.find((row) => row.stepKey === step.key && row.status !== 'superseded');
+    const run = judged.steps.find((row) => row.stepKey === step.key && row.status !== 'superseded');
     if (run === undefined || (await asksAnew(client, workspaceId, run))) ahead.push(step);
   }
   if (ahead.length === 0) return NO_ACTIONS;
@@ -73,7 +73,7 @@ export async function foreseePlanActions(
     const { gatekeeperId, name, digest } = step.operation;
     // The kernel writes it into every plan it keeps (`plan.ts` `pinnedOperation`).
     if (digest === undefined) continue;
-    const params = await operationParamsNow(client, workspaceId, step, runs);
+    const params = await operationParamsNow(judged, step);
     const forecast = await foreseeOperationRequest(client, workspaceId, {
       onBehalfOf: requesterId,
       gatekeeperId,
@@ -98,19 +98,25 @@ async function asksAnew(
   return last === null || operationStepEffect(last).kind !== 'clear';
 }
 
+/** Whether the step would stop before it asks for anything: a value its action takes is not to be had
+ *  (`bindings.ts` says which, `step_binding_unavailable`). */
+export const lacksValue = ({ params }: StepActionForecast): boolean =>
+  params.open.some(({ state }) => state === 'unavailable');
+
 /** The steps of `actions` a person would be asked about before they act. */
 export function stepsToApprove(actions: PlanActionForecasts): ReadonlySet<string> {
   return new Set(
     [...actions.byStep]
-      .filter(([, { forecast }]) => forecast.kind === 'needs_approval')
+      .filter(([, action]) => action.forecast.kind === 'needs_approval' && !lacksValue(action))
       .map(([key]) => key),
   );
 }
 
 /** What `action` says to whoever confirms or reads the plan — `null` where something else says it:
- *  a plan whose params hold a redacted value is refused, and the evaluation seal's pause is on the
- *  goal's page. */
-export function stepActionHint({ step, forecast, params }: StepActionForecast): PlanHint | null {
+ *  a plan whose params hold a redacted value is refused, the evaluation seal's pause is on the
+ *  goal's page, and a step that lacks a value asks nobody anything. */
+export function stepActionHint(action: StepActionForecast): PlanHint | null {
+  const { step, forecast, params } = action;
   const { gatekeeperId, name } = step.operation;
   const about = {
     stepKey: step.key,
@@ -122,6 +128,7 @@ export function stepActionHint({ step, forecast, params }: StepActionForecast): 
     const hint = refusalHint(forecast.refusal);
     return hint && { ...about, code: hint.code, message: `${calls} ${hint.says}` };
   }
+  if (lacksValue(action)) return null;
   if (forecast.kind === 'needs_approval') {
     const { deciders } = forecast;
     const nobody = deciders.owners + deciders.operators === 0 && !deciders.requesterMayDecide;
@@ -139,18 +146,21 @@ export function stepActionHint({ step, forecast, params }: StepActionForecast): 
           deciders,
         };
   }
-  const sourceKeys = openSources(params);
+  const sourceKeys = openSources(params, 'later');
+  const unreadSourceKeys = openSources(params, 'unread');
+  const from = (keys: readonly string[]) => `values from step "${keys.join('", "')}"`;
   return {
     ...about,
     code: 'step_action_unasked',
-    message: `${calls} runs when the step gets there without asking anyone again, by the rules in force now${sourceKeys.length > 0 ? ` — with values from step "${sourceKeys.join('", "')}" that nobody has seen yet` : ''}`,
+    message: `${calls} runs when the step gets there without asking anyone again, by the rules in force now${sourceKeys.length > 0 ? ` — with ${from(sourceKeys)} that nobody has seen yet` : ''}${unreadSourceKeys.length > 0 ? ` — this read took too many values to read its ${from(unreadSourceKeys)}, so it does not say whether they are there` : ''}`,
     ...(sourceKeys.length > 0 ? { sourceKeys } : {}),
+    ...(unreadSourceKeys.length > 0 ? { unreadSourceKeys } : {}),
   };
 }
 
-/** The steps the values still to come are taken from. */
-const openSources = ({ open }: ParamsNow): string[] => [
-  ...new Set(open.filter(({ reason }) => reason === null).map(({ binding }) => binding.from)),
+/** The steps the values in `state` are taken from. */
+const openSources = ({ open }: ParamsNow, state: 'later' | 'unread'): string[] => [
+  ...new Set(open.filter((value) => value.state === state).map(({ binding }) => binding.from)),
 ];
 
 const PAUSES = 'the step would not start, and the goal would pause there for a person';
@@ -197,6 +207,10 @@ function refusalHint(
  * The steps behind a checkpoint yet to be answered (`asking`) that take a value none of those
  * checkpoints' deciders can see: it comes from a step no such checkpoint waits for. Only of an action
  * nobody is asked about again — the approval of one shows every value it is called with.
+ *
+ * `movableKeys`: the ones of those checkpoints that can be made to wait for the steps the values come
+ * from. One those steps wait for themselves cannot — the plan would be a cycle; when that is every
+ * one, only another checkpoint between those steps and the action shows the values.
  */
 export function unseenBindingHints(
   plan: GoalPlan,
@@ -210,22 +224,29 @@ export function unseenBindingHints(
       .map((step) => step.key),
   );
   const hints: PlanHint[] = [];
-  for (const [key, { step, forecast, params }] of actions.byStep) {
-    if (forecast.kind !== 'unasked') continue;
+  for (const [key, action] of actions.byStep) {
+    const { step, forecast, params } = action;
+    if (forecast.kind !== 'unasked' || lacksValue(action)) continue;
     const ahead = [...before(key)].filter((other) => checkpoints.has(other));
     if (ahead.length === 0) continue;
     const seen = new Set(ahead.flatMap((other) => [...before(other)]));
-    const sourceKeys = openSources(params).filter((from) => !seen.has(from));
+    const sourceKeys = openSources(params, 'later').filter((from) => !seen.has(from));
     if (sourceKeys.length === 0) continue;
     const approvalKeys = plan.steps.map((other) => other.key).filter((k) => ahead.includes(k));
+    const movableKeys = approvalKeys.filter((k) => !sourceKeys.some((from) => before(from).has(k)));
+    const advice =
+      movableKeys.length > 0
+        ? `have checkpoint "${movableKeys[0]}" depend on ${sourceKeys.length === 1 ? 'that step' : 'those steps'}`
+        : `${sourceKeys.length === 1 ? 'that step comes' : 'those steps come'} after the checkpoint, so add another checkpoint that depends on ${sourceKeys.length === 1 ? 'it' : 'them'}, and have "${key}" wait for that one`;
     hints.push({
       code: 'approval_unseen_binding',
-      message: `step "${key}": its action takes values from step "${sourceKeys.join('", "')}", which ${approvalKeys.length === 1 ? `checkpoint "${approvalKeys[0]}" does` : `checkpoints "${approvalKeys.join('", "')}" do`} not wait for, so whoever answers does not see them — have the checkpoint depend on that step`,
+      message: `step "${key}": its action takes values from step "${sourceKeys.join('", "')}", which ${approvalKeys.length === 1 ? `checkpoint "${approvalKeys[0]}" does` : `checkpoints "${approvalKeys.join('", "')}" do`} not wait for, so whoever answers does not see them — ${advice}`,
       stepKey: key,
       operationName: shownFreeText(step.operation.name),
       gatekeeperIds: [step.operation.gatekeeperId],
       approvalKeys,
       sourceKeys,
+      ...(movableKeys.length > 0 ? { movableKeys } : {}),
     });
   }
   return hints;

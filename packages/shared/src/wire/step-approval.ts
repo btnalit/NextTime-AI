@@ -90,7 +90,8 @@ export const StepApprovalUpstreamWireSchema = z
   .strict();
 export type StepApprovalUpstreamWire = z.infer<typeof StepApprovalUpstreamWireSchema>;
 
-/** GO19b: an action that waits for the checkpoint: an operation step that directly depends on it. */
+/** GO19b: an action the answer lets happen: an operation step behind the checkpoint, directly or
+ *  through other steps, with no other checkpoint still to ask in between. */
 export const StepApprovalActionWireSchema = z
   .object({
     stepKey: z.string(),
@@ -98,19 +99,25 @@ export const StepApprovalActionWireSchema = z
     /** `null`: the gate has no name, or is gone. */
     gatekeeperName: z.string().nullable(),
     operationName: z.string(),
+    /** Other steps, not yet ended, come between the answer and the action. */
+    afterOthers: z.boolean(),
     /** What it will be called with as far as that is known: what the plan writes, and the values
      *  taken from steps that have ended. */
     params: z.record(z.string(), z.unknown()),
+    /** When `params` is too long to show: its JSON up to the cut — `params` is then empty. `null`
+     *  otherwise. */
+    paramsCutShort: z.string().nullable(),
     /** The values it takes from earlier steps: `known` — in `params`; `later` — nobody sees it
      *  before the step runs, unless the action itself is approved; `unavailable` — the step it comes
-     *  from gives none, and the action's step would not start. */
+     *  from gives none, and the action's step would not start; `unread` — the card takes too many
+     *  values to read this one, and says nothing of it. */
     bindings: z.array(
       z
         .object({
           to: z.string(),
           from: z.string(),
           path: z.string(),
-          value: z.enum(['known', 'later', 'unavailable']),
+          value: z.enum(['known', 'later', 'unavailable', 'unread']),
         })
         .strict(),
     ),

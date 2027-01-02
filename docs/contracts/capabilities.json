@@ -14089,6 +14089,14 @@
               "model": {
                 "type": "string"
               },
+              "movableKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
               "operationName": {
                 "type": "string"
               },
@@ -14199,6 +14207,14 @@
                 "type": "array"
               },
               "unheldKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "unreadSourceKeys": {
                 "items": {
                   "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
                   "type": "string"
@@ -34451,6 +34467,14 @@
                   "model": {
                     "type": "string"
                   },
+                  "movableKeys": {
+                    "items": {
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  },
                   "operationName": {
                     "type": "string"
                   },
@@ -34561,6 +34585,14 @@
                     "type": "array"
                   },
                   "unheldKeys": {
+                    "items": {
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                      "type": "string"
+                    },
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "unreadSourceKeys": {
                     "items": {
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
                       "type": "string"
@@ -39108,6 +39140,14 @@
               "model": {
                 "type": "string"
               },
+              "movableKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
               "operationName": {
                 "type": "string"
               },
@@ -39218,6 +39258,14 @@
                 "type": "array"
               },
               "unheldKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "unreadSourceKeys": {
                 "items": {
                   "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
                   "type": "string"
@@ -46988,6 +47036,9 @@
                   "items": {
                     "additionalProperties": false,
                     "properties": {
+                      "afterOthers": {
+                        "type": "boolean"
+                      },
                       "asks": {
                         "anyOf": [
                           {
@@ -47020,7 +47071,8 @@
                               "enum": [
                                 "known",
                                 "later",
-                                "unavailable"
+                                "unavailable",
+                                "unread"
                               ],
                               "type": "string"
                             }
@@ -47051,6 +47103,12 @@
                         "additionalProperties": {},
                         "type": "object"
                       },
+                      "paramsCutShort": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "stepKey": {
                         "type": "string"
                       }
@@ -47060,7 +47118,9 @@
                       "gatekeeperId",
                       "gatekeeperName",
                       "operationName",
+                      "afterOthers",
                       "params",
+                      "paramsCutShort",
                       "bindings",
                       "asks"
                     ],
@@ -85059,6 +85119,14 @@
               "model": {
                 "type": "string"
               },
+              "movableKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
               "operationName": {
                 "type": "string"
               },
@@ -85169,6 +85237,14 @@
                 "type": "array"
               },
               "unheldKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "unreadSourceKeys": {
                 "items": {
                   "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
                   "type": "string"
@@ -100126,6 +100202,14 @@
               "model": {
                 "type": "string"
               },
+              "movableKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
               "operationName": {
                 "type": "string"
               },
@@ -100236,6 +100320,14 @@
                 "type": "array"
               },
               "unheldKeys": {
+                "items": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              "unreadSourceKeys": {
                 "items": {
                   "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
                   "type": "string"

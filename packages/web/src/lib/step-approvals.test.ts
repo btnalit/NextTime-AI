@@ -26,12 +26,18 @@ const en: Translate = (_text, text) => text;
 
 describe('lib/step-approvals', () => {
   it('GO19b: what agreeing does to the actions behind a checkpoint: first those nobody is asked about again', () => {
-    const action = (operationName: string, asks: StepApprovalActionWire['asks']) => ({
+    const action = (
+      operationName: string,
+      asks: StepApprovalActionWire['asks'],
+      afterOthers = false,
+    ) => ({
       stepKey: operationName,
       gatekeeperId: 'gate-1',
       gatekeeperName: 'cert-gate',
       operationName,
+      afterOthers,
       params: {},
+      paramsCutShort: null,
       bindings: [],
       asks,
     });
@@ -39,30 +45,54 @@ describe('lib/step-approvals', () => {
       {
         actions: [
           action('renew', 'approval'),
+          action('reload', 'nobody', true),
           action('restart', 'nobody'),
           action('drop', 'would_not_start'),
           action('done', null),
         ],
-        elsewhere: 0,
+        elsewhere: 2,
       },
       zh,
     );
     expect(all.map(({ key, tone }) => [key, tone])).toEqual([
       ['unasked', 'warn'],
+      ['unasked_later', 'warn'],
+      ['elsewhere', undefined],
       ['would_not_start', undefined],
       ['approval', undefined],
     ]);
     expect(all.map(({ text }) => text)).toEqual([
       '「restart（cert-gate）」按现在的规则不需要审批：同意之后会直接执行，不再问人',
+      '「reload（cert-gate）」按现在的规则也不需要审批：同意之后，计划走到那一步就直接执行，不再问人',
+      '另有 2 个动作在你不能审批的门上，执行前还问不问人，这里不写',
       '「drop（cert-gate）」按现在的情况不会开始：目标会停在那一步等人处理',
       '同意只让计划往下走，不批准任何动作：「renew（cert-gate）」执行时还要单独审批',
     ]);
-    // No action behind it, more on gates the reader may not approve, or answered already.
-    for (const following of [{ actions: [], elsewhere: 0 }, { actions: [], elsewhere: 2 }, null]) {
-      expect(agreeingLines(following, zh).map(({ text }) => text)).toEqual([
-        '同意只让计划往下走，不批准任何动作；后面的动作要不要审批，按审批规则决定',
-      ]);
+    // Two steps that call the same action are told apart.
+    const twice = { ...action('restart', 'nobody', true), stepKey: 'again' };
+    expect(
+      agreeingLines({ actions: [action('restart', 'nobody'), twice], elsewhere: 0 }, zh)
+        .map(({ text }) => text)
+        .slice(0, 2),
+    ).toEqual([
+      '「restart（cert-gate，步骤 restart）」按现在的规则不需要审批：同意之后会直接执行，不再问人',
+      '「restart（cert-gate，步骤 again）」按现在的规则也不需要审批：同意之后，计划走到那一步就直接执行，不再问人',
+    ]);
+    // No action behind it, or answered already.
+    const otherwise = '同意只让计划往下走，不批准任何动作；后面的动作要不要审批，按审批规则决定';
+    for (const following of [{ actions: [], elsewhere: 0 }, null]) {
+      expect(agreeingLines(following, zh).map(({ text }) => text)).toEqual([otherwise]);
     }
+    // Only ones the reader is told nothing of: that, and no more, is said of them.
+    expect(agreeingLines({ actions: [], elsewhere: 1 }, zh).map(({ text }) => text)).toEqual([
+      '后面有 1 个动作在你不能审批的门上，执行前还问不问人，这里不写',
+      otherwise,
+    ]);
+    expect(
+      agreeingLines({ actions: [action('a', 'nobody', true)], elsewhere: 0 }, zh)[0]?.text,
+    ).toBe(
+      '「a（cert-gate）」按现在的规则不需要审批：同意之后，计划走到那一步就直接执行，不再问人',
+    );
     expect(
       agreeingLines(
         { actions: [action('a', 'nobody'), action('b', 'nobody')], elsewhere: 0 },

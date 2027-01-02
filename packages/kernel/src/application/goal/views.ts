@@ -41,7 +41,7 @@ import {
 } from './acceptance.js';
 import { foreseePlanActions } from './action-hints.js';
 import { planApprovalHints } from './approval-hints.js';
-import { planBindingHints } from './bindings.js';
+import { judging, planBindingHints } from './bindings.js';
 import { readCancelLeftovers } from './cancelling.js';
 import { type CitedPrecedentView, readCitedPrecedents } from './cited-precedents.js';
 import { planContractHints } from './contract-hints.js';
@@ -724,6 +724,13 @@ async function planRevisionView(
     live,
     kept,
   } = await stepsToCheck(client, workspaceId, goal, revision, plan);
+  const starting = plan.steps
+    .filter((step) => step.kind !== 'approval')
+    .filter((step) => checkedKeys.has(step.key));
+  // First of the two to judge the values taken from earlier steps: it begins with the steps the run
+  // tried to start, and the read judges only so much.
+  const judged = judging(client, workspaceId, kept);
+  const bindings = await planBindingHints(judged, starting);
   // GO19b: what the operation steps among them would meet when the platform asks for their action.
   const actions = await foreseePlanActions(
     client,
@@ -731,11 +738,8 @@ async function planRevisionView(
     goal.onBehalfOf,
     plan,
     checkedKeys,
-    kept,
+    judged,
   );
-  const starting = plan.steps
-    .filter((step) => step.kind !== 'approval')
-    .filter((step) => checkedKeys.has(step.key));
   // GO19: only a Worker step has a Worker to check.
   const checked = plan.steps.filter(isWorkerPlanStep).filter((step) => checkedKeys.has(step.key));
   // S11 GO8b: a step whose trial a person approved starts with that approval — not hinted.
@@ -764,7 +768,6 @@ async function planRevisionView(
     const last = await readStepAttemptTask(client, workspaceId, step.id, step.attemptCount);
     if (last?.runConfig) previousAttempts.set(key, last.runConfig);
   }
-  const bindings = await planBindingHints(client, workspaceId, starting, kept);
   return {
     revision,
     plan: planAsRead(plan),

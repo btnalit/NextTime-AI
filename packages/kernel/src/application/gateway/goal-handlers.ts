@@ -333,6 +333,10 @@ export function toWirePlanHint(hint: PlanHint): PlanHint {
     ...(hint.deciders !== undefined ? { deciders: { ...hint.deciders } } : {}),
     ...(hint.approvalKeys !== undefined ? { approvalKeys: [...hint.approvalKeys] } : {}),
     ...(hint.sourceKeys !== undefined ? { sourceKeys: [...hint.sourceKeys] } : {}),
+    ...(hint.movableKeys !== undefined ? { movableKeys: [...hint.movableKeys] } : {}),
+    ...(hint.unreadSourceKeys !== undefined
+      ? { unreadSourceKeys: [...hint.unreadSourceKeys] }
+      : {}),
     ...(hint.unheldKeys !== undefined ? { unheldKeys: [...hint.unheldKeys] } : {}),
     // Legacy 1216: which of a step's bindings have no value, and why — never the value.
     ...(hint.unavailableBindings !== undefined

@@ -16,6 +16,8 @@ import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
 import { createPool, withWorkspace } from '../../adapters/db/pool.js';
+import { newConnectionSecretSalt } from '../../adapters/gatekeeper-client/connection-secret.js';
+import type { GatekeeperClient } from '../../adapters/gatekeeper-client/index.js';
 import {
   markActionRequestExecuted,
   startActionRequestExecution,
@@ -33,9 +35,11 @@ import { newChat } from '../chat/index.js';
 import { advanceGoalRun } from '../goal/advance.js';
 import { createGoalRun } from '../goal/index.js';
 import { reviseGoalRun } from '../goal/revise.js';
+import { STEP_APPROVAL_PARAMS_MAX_CHARS } from '../goal/step-approval-actions.js';
 import { registerActionRequestConsumers } from '../linkage/action-request-consumer.js';
 import { completeTaskWithResult } from '../task/index.js';
 import { proposeWorkerDefinition, publishWorkerDefinition } from '../worker/index.js';
+import { setCredentialPresenceDeps } from './credential-presence.js';
 import { dispatchCapability } from './dispatch.js';
 import type { ResolvedCaller } from './resolve-caller.js';
 
@@ -76,6 +80,8 @@ function operation(name: string, overrides: Partial<Operation> = {}): Operation 
     ...overrides,
   };
 }
+/** Synthetic — `.gitleaks.toml` allows fixtures spelled out from the alphabet. */
+const FAKE = 'abcdefghijklmnopqrstuvwxyz0123';
 /** The same Operation as its gate makes it later: another definition. */
 const V2: Partial<Operation> = { binding: { kind: 'http', method: 'POST', path: '/v2' } };
 
@@ -154,8 +160,12 @@ describe.runIf(DATABASE_URL !== undefined)(
     const call = async <T>(name: string, params: Record<string, unknown>, by = requesterId) =>
       (await dispatchCapability({ pool }, caller(by), name, params)) as T;
 
-    const registerGate = (name: string) =>
-      as(ownerId, async (client) => {
+    /** A gate the workspace connected itself. */
+    const registerGate = async (
+      name: string,
+      options: Partial<Parameters<typeof registerGatekeeper>[2]> = {},
+    ) => {
+      const gatekeeperId = await as(ownerId, async (client) => {
         const activity = await startActivity(client, workspaceId, {
           kind: 'test.connection',
           principalId: ownerId,
@@ -167,9 +177,18 @@ describe.runIf(DATABASE_URL !== undefined)(
           endpoint: 'http://127.0.0.1:9',
           activityId: activity.id,
           registeredBy: { id: ownerId, kind: 'human' },
+          ...options,
         });
         return gate.gatekeeperId;
       });
+      await raw(
+        `insert into workspace_self_connections
+           (workspace_id, gatekeeper_object_id, connector, target, endpoint)
+         values ($1, $2, 'http', $3, 'http://127.0.0.1:9')`,
+        [workspaceId, gatekeeperId, name],
+      );
+      return gatekeeperId;
+    };
     async function publish(proposed: Operation, gatekeeperId = gateId): Promise<void> {
       await as(ownerId, async (client) => {
         const activity = await startActivity(client, workspaceId, {
@@ -453,6 +472,20 @@ describe.runIf(DATABASE_URL !== undefined)(
           'needs_decision',
         ],
         [
+          'a workspace owner detached the gate',
+          'step_operation_unavailable',
+          async () => {
+            const { name, previewDigest } = await call<{ name: string; previewDigest: string }>(
+              'preview_gatekeeper_detach',
+              { gatekeeperId: gateId },
+              ownerId,
+            );
+            const detached = { gatekeeperId: gateId, confirmName: name, previewDigest };
+            await call('detach_gatekeeper', detached, ownerId);
+          },
+          'needs_decision',
+        ],
+        [
           'the Operation is deprecated',
           'step_operation_unavailable',
           () =>
@@ -469,25 +502,110 @@ describe.runIf(DATABASE_URL !== undefined)(
           const unconfirmed = await propose([act(runs, { maxAttempts: 2 })]);
           await call('confirm_goal', { goalRunId, revision: 1 });
           await change();
-          // What the console says of a proposal: a definition gone or replaced refuses it.
-          const confirming = call('confirm_goal', {
-            goalRunId: unconfirmed.goalRunId,
-            revision: 1,
-          }).then(
-            () => 'confirmed',
-            (error: unknown) => mapCapabilityError(error).code,
-          );
-          expect(await confirming).toBe(
-            code === 'step_gate_not_held' ? 'confirmed' : 'invalid_params',
-          );
-          expect(await advance(goalRunId)).toEqual({ status: 'paused', pause_reason: reason });
-          expect(await requestOf(goalRunId)).toBeUndefined();
-          const [hint, ...more] = on(await hintsOf(goalRunId));
-          expect(more).toEqual([]);
-          expect(hint).toMatchObject({ code, operationName: runs, gatekeeperIds: [gateId] });
-          expect(hint?.deciders).toBeUndefined();
+          // What the console says of a proposal: one whose action cannot be called is refused.
+          try {
+            const confirming = call('confirm_goal', {
+              goalRunId: unconfirmed.goalRunId,
+              revision: 1,
+            }).then(
+              () => 'confirmed',
+              (error: unknown) => mapCapabilityError(error).code,
+            );
+            expect(await confirming).toBe(
+              code === 'step_gate_not_held' ? 'confirmed' : 'invalid_params',
+            );
+            expect(await advance(goalRunId)).toEqual({ status: 'paused', pause_reason: reason });
+            expect(await requestOf(goalRunId)).toBeUndefined();
+            const [hint, ...more] = on(await hintsOf(goalRunId));
+            expect(more).toEqual([]);
+            expect(hint).toMatchObject({ code, operationName: runs, gatekeeperIds: [gateId] });
+            expect(hint?.deciders).toBeUndefined();
+          } finally {
+            await raw(
+              `update workspace_gate_detachments
+                  set reattached_by = $2, reattached_at = clock_timestamp()
+                where workspace_id = $1 and reattached_at is null`,
+              [workspaceId, ownerId],
+            );
+          }
         },
       );
+
+      it('the requester’s own settings, and the trust of the service behind a gate, as the request is judged by them', async () => {
+        const askedOf = async (name: string, gatekeeperId = gateId) => {
+          const { goalRunId, hints } = await propose([act(name, {}, gatekeeperId)]);
+          await call('confirm_goal', { goalRunId, revision: 1 });
+          await advance(goalRunId);
+          return [codes(hints), (await requestOf(goalRunId))?.status];
+        };
+        const UNASKED = [['step_action_unasked'], 'auto_approved'];
+        const ASKED = [['step_action_needs_approval'], 'pending_approval'];
+        expect(await askedOf(runs)).toEqual(UNASKED);
+        await call('set_agent_profile', { autoApproveLow: false });
+        expect(await askedOf(runs)).toEqual(ASKED);
+        await call('set_agent_profile', { autoApproveLow: null });
+
+        // An MCP service nobody vouched for: its Operation is as low, and a person is asked.
+        const mcp = await registerGate(`tools-${randomUUID().slice(0, 8)}`, {
+          transportKind: 'mcp',
+        });
+        await grant(requesterId, mcp);
+        await publish(operation('sync', { binding: { kind: 'mcp', tool_name: 'sync' } }), mcp);
+        expect(await askedOf('sync', mcp)).toEqual(ASKED);
+
+        // A standing yes is for the definition it was given on.
+        const name = `cert.medium-${randomUUID().slice(0, 8)}`;
+        await publish(operation(name, { blast_radius: 'medium' }));
+        const { goalRunId } = await propose([act(name)]);
+        await call('confirm_goal', { goalRunId, revision: 1 });
+        await advance(goalRunId);
+        await call(
+          'set_auto_approved_action_kind',
+          {
+            gatekeeperId: gateId,
+            actionKindTag: name,
+            actionRequestId: (await requestOf(goalRunId))?.id,
+          },
+          ownerId,
+        );
+        expect(await askedOf(name)).toEqual(UNASKED);
+        await publish(operation(name, { blast_radius: 'medium', ...V2 }));
+        expect(await askedOf(name)).toEqual(ASKED);
+      });
+
+      it('that the requester’s own account on the gate is not connected; of a step that would not start the gate is not asked', async () => {
+        const own = await registerGate(`own-${randomUUID().slice(0, 8)}`, {
+          connectionSecretSalt: newConnectionSecretSalt(),
+        });
+        const silent = await registerGate(`silent-${randomUUID().slice(0, 8)}`, {
+          endpoint: 'http://127.0.0.1:10',
+          connectionSecretSalt: newConnectionSecretSalt(),
+        });
+        await grant(requesterId, own);
+        await publish(operation('push'), own);
+        await publish(operation('push'), silent);
+        const gates: string[] = [];
+        setCredentialPresenceDeps({
+          gatekeeperClient: {
+            credentialPresence: async ({ endpoint }) => {
+              gates.push(endpoint);
+              return { credentialMode: 'connected_account', present: false };
+            },
+          } as Pick<GatekeeperClient, 'credentialPresence'> as GatekeeperClient,
+        });
+        try {
+          const { goalRunId } = await propose([
+            act('push', {}, own),
+            act('push', { key: 'closed' }, silent),
+          ]);
+          const hints = await hintsOf(goalRunId);
+          expect(codes(hints)).toEqual(['step_action_unasked', 'step_account_not_connected']);
+          expect(codes(hints, 'closed')).toEqual(['step_gate_not_held']);
+          expect(gates).toEqual(['http://127.0.0.1:9']);
+        } finally {
+          setCredentialPresenceDeps({});
+        }
+      });
 
       it('an inactive requester: once for the whole plan, and nothing of its actions', async () => {
         const { goalRunId } = await propose([act(runs), act(asks, { key: 'again' })]);
@@ -572,6 +690,28 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(codes(hints)).toEqual(['step_action_needs_approval']);
         expect(codes(hints, 'check')).toEqual(['step_action_unasked']);
       });
+
+      it('a revision says of a step it keeps what its action would come to now that a step before it has ended', async () => {
+        const steps = [
+          scan(),
+          act(runs, { dependsOn: ['scan'], ...fromScan }),
+          act(asks, { key: 'replace', dependsOn: ['act'] }),
+        ];
+        const goalRunId = await confirmed(steps);
+        // Paused before the report comes in: the step that takes from it is kept, and yet to start.
+        await call('pause_goal', { goalRunId });
+        await finish(goalRunId, 'scan', {});
+        const { hints } = await as(requesterId, (client) =>
+          reviseGoalRun(client, workspaceId, {
+            goalRunId,
+            basedOnRevision: 1,
+            actor: { principalId: requesterId, role: 'builder' },
+            plan: { steps: [...steps, work('tell', { dependsOn: ['replace'] })] } as GoalPlan,
+          }),
+        );
+        expect(codes(hints)).toEqual(['step_binding_unavailable']);
+        expect(codes(hints, 'replace')).toEqual(['step_action_needs_approval']);
+      });
     });
 
     describe('values an action takes from a step before it', () => {
@@ -635,25 +775,131 @@ describe.runIf(DATABASE_URL !== undefined)(
           { host: 'web-1 with Authorization: [redacted]' },
           'credential_redacted',
         ],
+        ['it is under a name for a credential', { password: 'plain-word-1' }, 'credential_field'],
       ] as const)(
         '%s: the step would not start, on the card and on the paused goal',
         async (_name, output, reason) => {
-          const goalRunId = await confirmed(checkpointed(['scan']));
-          await finish(goalRunId, 'scan', output);
-          const { following } = await card(await asked(goalRunId));
-          expect(following?.actions[0]).toMatchObject({
-            params: {},
-            bindings: [{ value: 'unavailable' }],
-          });
-          await call('pause_goal', { goalRunId });
-          const hints = await hintsOf(goalRunId);
-          expect(codes(hints)).toContain('step_binding_unavailable');
-          expect(codes(hints)).not.toContain('approval_unseen_binding');
-          expect(
-            on(hints).flatMap((hint) => hint.unavailableBindings?.map((b) => b.reason) ?? []),
-          ).toEqual([reason]);
+          for (const name of [runs, asks]) {
+            const goalRunId = await confirmed([
+              scan(),
+              ask({ dependsOn: ['scan'] }),
+              act(name, {
+                dependsOn: ['scan', 'go'],
+                bindings: [
+                  { to: 'host', from: 'scan', path: 'password' in output ? 'password' : 'host' },
+                ],
+                params: undefined,
+              }),
+            ]);
+            await finish(goalRunId, 'scan', output);
+            const { following } = await card(await asked(goalRunId));
+            expect(following?.actions[0]).toMatchObject({
+              params: {},
+              bindings: [{ value: 'unavailable' }],
+              asks: 'would_not_start',
+            });
+            await call('pause_goal', { goalRunId });
+            const hints = await hintsOf(goalRunId);
+            // Nothing of who would be asked: the step stops before it asks anybody.
+            expect(codes(hints)).toEqual(['step_binding_unavailable']);
+            expect(
+              on(hints).flatMap((hint) => hint.unavailableBindings?.map((b) => b.reason) ?? []),
+            ).toEqual([reason]);
+          }
         },
       );
+
+      it('seen through a step between, they are seen; from a step behind the checkpoint, no checkpoint can wait for it', async () => {
+        // The checkpoint waits for the step that reports, if not by name.
+        const through = [
+          scan(),
+          work('sum', { dependsOn: ['scan'] }),
+          ask({ dependsOn: ['sum'] }),
+          act(runs, { dependsOn: ['scan', 'go'], ...fromScan }),
+        ];
+        expect(codes((await propose(through)).hints)).toEqual(['step_action_unasked']);
+
+        const before = on((await propose(checkpointed([]))).hints)[0];
+        expect(before).toMatchObject({ code: 'approval_unseen_binding', movableKeys: ['go'] });
+        expect(before?.message).toContain('have checkpoint "go" depend on that step');
+
+        const behind = [
+          ask(),
+          scan({ dependsOn: ['go'] }),
+          act(runs, { dependsOn: ['scan'], ...fromScan }),
+        ];
+        const [hint] = on((await propose(behind)).hints);
+        expect(hint).toMatchObject({ code: 'approval_unseen_binding', approvalKeys: ['go'] });
+        expect(hint?.movableKeys).toBeUndefined();
+        expect(hint?.message).toContain('add another checkpoint that depends on it');
+        // What it says to do is what the plan then accepts, and the hint is gone.
+        const second = ask({ key: 'look', dependsOn: ['scan'] });
+        const followed = await propose([
+          ask(),
+          scan({ dependsOn: ['go'] }),
+          second,
+          act(runs, { dependsOn: ['scan', 'look'], ...fromScan }),
+        ]);
+        expect(codes(followed.hints)).toEqual(['step_action_unasked']);
+      });
+
+      it('one read takes so many of them and says which it left: on the card, and on the paused goal', async () => {
+        const MANY = 30;
+        const fields = Array.from({ length: 8 }, (_, i) => `field${i}`);
+        const own = `cert.many-${randomUUID().slice(0, 8)}`;
+        await publish(
+          operation(own, {
+            params_schema: {
+              type: 'object',
+              properties: Object.fromEntries(fields.map((to) => [to, { type: 'string' }])),
+            },
+          }),
+        );
+        const goalRunId = await confirmed([
+          scan(),
+          ask({ dependsOn: ['scan'] }),
+          ...Array.from({ length: MANY }, (_, i) =>
+            act(own, {
+              key: `act-${i}`,
+              dependsOn: ['scan', 'go'],
+              params: { host: `web-${i}` },
+              bindings: fields.map((to) => ({ to, from: 'scan', path: 'log' })),
+            }),
+          ),
+        ]);
+        await finish(goalRunId, 'scan', { log: 'the disk is full '.repeat(1_500) });
+        const read = await card(await asked(goalRunId));
+        const { actions = [] } = read.following ?? {};
+        expect(actions).toHaveLength(MANY);
+        const states = actions.map(({ bindings }) => [...new Set(bindings.map((b) => b.value))]);
+        expect(states[0]).toEqual(['known']);
+        expect(states.at(-1)).toEqual(['unread']);
+        // What it did not read is neither there nor missing: the rules still say who is asked.
+        expect(new Set(actions.map((action) => action.asks))).toEqual(new Set(['nobody']));
+        // And what it shows of them together is bounded, each saying that it is cut.
+        expect(actions[0]).toMatchObject({ params: {} });
+        expect(actions[0]?.paramsCutShort).toMatch(/^\{"host":"web-0","field0":"the disk is full/);
+        expect(actions.at(-1)).toMatchObject({
+          params: { host: `web-${MANY - 1}` },
+          paramsCutShort: null,
+        });
+        const shown = actions.map(
+          ({ params, paramsCutShort }) => paramsCutShort ?? JSON.stringify(params),
+        );
+        expect(shown.join('').length).toBeLessThanOrEqual(STEP_APPROVAL_PARAMS_MAX_CHARS + MANY);
+
+        await call('pause_goal', { goalRunId });
+        const { planRevision } = await detail(goalRunId);
+        const [first] = on(planRevision.hints, 'act-0');
+        expect(first).toMatchObject({ code: 'step_action_unasked' });
+        expect(first?.unreadSourceKeys).toBeUndefined();
+        const last = `act-${MANY - 1}`;
+        expect(on(planRevision.hints, last)).toMatchObject([
+          { code: 'step_action_unasked', unreadSourceKeys: ['scan'] },
+        ]);
+        expect(planRevision.checkedStepKeys).toContain('act-0');
+        expect(planRevision.checkedStepKeys).not.toContain(last);
+      });
     });
 
     describe('a checkpoint nothing waits for', () => {
@@ -684,10 +930,18 @@ describe.runIf(DATABASE_URL !== undefined)(
         ]) {
           expect(idle((await propose(steps)).hints)).toEqual([]);
         }
-        // Said while the goal is paused too, for as long as it is to be answered.
+        // Said while the goal is paused too, for as long as it is to be answered — and not of a step
+        // that has ended: nothing holds it back any more.
         await call('confirm_goal', { goalRunId, revision: 1 });
+        await advance(goalRunId);
         await call('pause_goal', { goalRunId });
         expect(idle(await hintsOf(goalRunId))).toEqual([['go', ['report']]]);
+        await raw(
+          `update step_runs set status = 'succeeded', ended_at = now()
+            where workspace_id = $1 and goal_run_id = $2 and step_key = 'report'`,
+          [workspaceId, goalRunId],
+        );
+        expect(idle(await hintsOf(goalRunId))).toEqual([]);
       });
     });
 
@@ -731,7 +985,7 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     describe('on the card of the checkpoint they wait for (§8.4)', () => {
-      it('the requester reads each one that directly waits for it, and whether it is asked about again', async () => {
+      it('the requester reads each one behind it, and whether it is asked about again', async () => {
         const goalRunId = await confirmed([
           ask(),
           act(runs, { dependsOn: ['go'] }),
@@ -748,7 +1002,9 @@ describe.runIf(DATABASE_URL !== undefined)(
               gatekeeperId: gateId,
               gatekeeperName: 'certificates',
               operationName: runs,
+              afterOthers: false,
               params: { host: 'web-1' },
+              paramsCutShort: null,
               bindings: [],
               asks: 'nobody',
             },
@@ -757,9 +1013,22 @@ describe.runIf(DATABASE_URL !== undefined)(
               gatekeeperId: gateId,
               gatekeeperName: 'certificates',
               operationName: asks,
+              afterOthers: false,
               params: { host: 'web-2' },
+              paramsCutShort: null,
               bindings: [],
               asks: 'approval',
+            },
+            {
+              stepKey: 'later',
+              gatekeeperId: gateId,
+              gatekeeperName: 'certificates',
+              operationName: runs,
+              afterOthers: true,
+              params: { host: 'web-1' },
+              paramsCutShort: null,
+              bindings: [],
+              asks: 'nobody',
             },
           ],
           elsewhere: 0,
@@ -782,6 +1051,61 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect((await card(id)).following).toBeNull();
       });
 
+      it('those behind other steps too, up to the next checkpoint that is still to ask', async () => {
+        const second = ask({ key: 'sure', dependsOn: ['tell'] });
+        const goalRunId = await confirmed([
+          scan(),
+          ask({ dependsOn: ['scan'] }),
+          work('tell', { dependsOn: ['go'] }),
+          act(runs, { dependsOn: ['tell', 'scan'], ...fromScan }),
+          second,
+          act(runs, { key: 'last', dependsOn: ['sure'] }),
+          // Waits for both answers, and for nobody else after the second.
+          act(runs, { key: 'both', dependsOn: ['go', 'sure'] }),
+          act(runs, { key: 'beside' }),
+        ]);
+        await finish(goalRunId, 'scan', { host: 'web-7' });
+        const shown = async () => {
+          const { following } = await card(await asked(goalRunId));
+          return following?.actions.map(({ stepKey, afterOthers, params }) => [
+            stepKey,
+            afterOthers,
+            params.host,
+          ]);
+        };
+        // The value it takes is there to be read before the answer that lets it run.
+        expect(await shown()).toEqual([['act', true, 'web-7']]);
+
+        // Once the later one has its answer, nobody else stands before what is behind both.
+        await raw(
+          `update step_runs set status = 'succeeded', ended_at = now()
+            where workspace_id = $1 and goal_run_id = $2 and step_key in ('tell', 'sure')`,
+          [workspaceId, goalRunId],
+        );
+        expect(await shown()).toEqual([
+          ['act', false, 'web-7'],
+          ['last', false, 'web-1'],
+          ['both', false, 'web-1'],
+        ]);
+      });
+
+      it('masks a credential in what an action will be called with', async () => {
+        const goalRunId = await confirmed([ask(), act(runs, { dependsOn: ['go'] })]);
+        // A plan that holds one is refused; one stored before the rule knew it is not.
+        await raw(
+          `update plan_revisions
+              set plan = jsonb_set(plan, '{steps,1,params,note}', to_jsonb($3::text))
+            where workspace_id = $1 and goal_run_id = $2`,
+          [workspaceId, goalRunId, `use sk-ant-${FAKE}`],
+        );
+        const read = await card(await asked(goalRunId));
+        expect(read.following?.actions[0]?.params).toEqual({
+          host: 'web-1',
+          note: 'use [redacted]',
+        });
+        expect(JSON.stringify(read)).not.toContain(FAKE);
+      });
+
       it('another decider reads the actions they may approve, and of the rest only that there are some', async () => {
         const decider = await person('operator', [gateId]);
         const goalRunId = await confirmed([
@@ -799,10 +1123,53 @@ describe.runIf(DATABASE_URL !== undefined)(
           actions: [{ stepKey: 'act' }, { stepKey: 'tell' }],
           elsewhere: 0,
         });
-        // What they cannot see does not change what they have read.
+        // What they cannot see does not change what they have read, nor does a gate's new name.
         await publish(operation('mail.send', V2), otherGateId);
         expect((await card(id, decider)).cardDigest).toBe(theirs.cardDigest);
         await publish(operation('mail.send'), otherGateId);
+        const rename = (name: string) =>
+          raw(
+            `update objects set properties = jsonb_set(properties, '{name}', to_jsonb($3::text))
+              where workspace_id = $1 and id = $2`,
+            [workspaceId, gateId, name],
+          );
+        await rename('certificates (new)');
+        const renamed = await card(id, decider);
+        await rename('certificates');
+        expect(renamed.following?.actions[0]?.gatekeeperName).toBe('certificates (new)');
+        expect(renamed.cardDigest).toBe(theirs.cardDigest);
+        // That there is one more of them does.
+        await call('pause_goal', { goalRunId });
+        await as(requesterId, (client) =>
+          reviseGoalRun(client, workspaceId, {
+            goalRunId,
+            basedOnRevision: 1,
+            actor: { principalId: requesterId, role: 'builder' },
+            plan: {
+              steps: [
+                ask({ approver: { kind: 'gate', gatekeeperId: gateId } }),
+                act(asks, { dependsOn: ['go'] }),
+                act('mail.send', { key: 'tell', dependsOn: ['go'] }, otherGateId),
+                act('mail.send', { key: 'again', dependsOn: ['tell'] }, otherGateId),
+              ],
+            } as GoalPlan,
+          }),
+        );
+        const more = await card(id, decider);
+        expect(more.following).toEqual({ ...theirs.following, elsewhere: 2 });
+        expect(more.cardDigest).not.toBe(theirs.cardDigest);
+      });
+
+      it('of a requester who is not active any more none would start', async () => {
+        const goalRunId = await confirmed([ask(), act(runs, { dependsOn: ['go'] })]);
+        const id = await asked(goalRunId);
+        await raw('update principals set disabled_at = now() where workspace_id = $1 and id = $2', [
+          workspaceId,
+          requesterId,
+        ]);
+        expect((await card(id, ownerId)).following?.actions).toMatchObject([
+          { stepKey: 'act', params: { host: 'web-1' }, asks: 'would_not_start' },
+        ]);
       });
 
       it('a revision that adds one behind a checkpoint it keeps is on the card', async () => {

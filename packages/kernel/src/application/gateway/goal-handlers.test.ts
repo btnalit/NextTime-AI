@@ -24,6 +24,8 @@ describe('toWirePlanHint', () => {
       deciders: { owners: 1, operators: 2, requesterMayDecide: false },
       approvalKeys: ['ask'],
       sourceKeys: ['look'],
+      movableKeys: ['ask'],
+      unreadSourceKeys: ['list'],
       unheldKeys: ['beside'],
       unavailableBindings: [
         { reason: 'nothing_selected', to: '/host', from: 'look', path: 'hosts[0]' },

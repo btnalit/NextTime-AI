@@ -106,6 +106,8 @@ describe('CheckpointCard (GO19a-2)', () => {
     expect(upstream.textContent).toContain('三台都能换');
     expect(upstream.textContent).not.toContain('should-not-show');
     expect(upstream.textContent).toContain('太长，这里只有开头');
+    // As the JSON it is the start of, not as a quoted string.
+    expect(upstream.textContent).toContain('{"rows":[1,2');
     expect(upstream.textContent).toContain('步骤 none 没有交回结果');
     expect(screen.getByTestId('checkpoint-goal-link').getAttribute('href')).toBe(
       '#/work/goals/g-1',
@@ -145,10 +147,13 @@ describe('CheckpointCard (GO19a-2)', () => {
               gatekeeperId: 'gate-1',
               gatekeeperName: 'cert-gate',
               operationName: 'cert.renew',
+              afterOthers: false,
+              paramsCutShort: null,
               params: { host: 'web-1', token: 'should-not-show' },
               bindings: [
                 { to: 'host', from: 'scan', path: 'hosts[0]', value: 'known' },
                 { to: 'serial', from: 'scan', path: 'serial', value: 'later' },
+                { to: 'zone', from: 'scan', path: 'zone', value: 'unread' },
               ],
               asks: 'nobody',
             },
@@ -157,7 +162,20 @@ describe('CheckpointCard (GO19a-2)', () => {
               gatekeeperId: 'gate-1',
               gatekeeperName: 'cert-gate',
               operationName: 'web.reload',
+              afterOthers: true,
               params: {},
+              paramsCutShort: null,
+              bindings: [],
+              asks: 'approval',
+            },
+            {
+              stepKey: 'push',
+              gatekeeperId: 'gate-1',
+              gatekeeperName: 'cert-gate',
+              operationName: 'web.push',
+              afterOthers: true,
+              params: {},
+              paramsCutShort: '{"body":"a long text, cut he…',
               bindings: [],
               asks: 'approval',
             },
@@ -167,7 +185,7 @@ describe('CheckpointCard (GO19a-2)', () => {
       }),
     );
     show(http);
-    const [renew, reload] = await screen.findAllByTestId('checkpoint-following-action');
+    const [renew, reload, push] = await screen.findAllByTestId('checkpoint-following-action');
     expect(renew?.dataset.asks).toBe('nobody');
     expect(renew?.textContent).toContain('直接执行，不再问人');
     expect(renew?.textContent).toContain('web-1');
@@ -179,11 +197,19 @@ describe('CheckpointCard (GO19a-2)', () => {
     ).toEqual([
       '参数 host 取自步骤 scan 交回的 hosts[0]',
       '参数 serial 取自步骤 scan 交回的 serial：执行时才知道，现在看不到',
+      '参数 zone 取自步骤 scan 交回的 zone：这个检查点后面要取的值太多，这里没有读，不知道取不取得到',
     ]);
     expect(reload?.textContent).toContain('执行前还要单独审批');
     expect(reload?.textContent).toContain('不带参数');
+    expect(reload?.textContent).toContain('前面还有别的步骤');
+    expect(renew?.textContent).not.toContain('前面还有别的步骤');
+    const cut = within(push as HTMLElement).getByTestId('checkpoint-following-params-cut');
+    expect(cut.textContent).toBe(
+      '参数太长，这里只有开头；其余的先问请求人。{"body":"a long text, cut he…',
+    );
+    expect(push?.textContent).not.toContain('不带参数');
     expect(screen.getByTestId('checkpoint-following-elsewhere').textContent).toBe(
-      '后面还有 1 个动作在你不能审批的门上，这里不写是什么；要了解，先问请求人 Lin。',
+      '后面还有 1 个动作在你不能审批的门上，这里不写是什么，执行前还问不问人也不写；要了解，先问请求人 Lin。',
     );
     // Said by the buttons, and again in the dialog that covers the card.
     const last = '「cert.renew（cert-gate）」按现在的规则不需要审批：同意之后会直接执行，不再问人';
@@ -191,7 +217,10 @@ describe('CheckpointCard (GO19a-2)', () => {
     fireEvent.click(screen.getByTestId('checkpoint-approve'));
     const dialog = await screen.findByTestId('checkpoint-approve-confirm');
     expect(dialog.querySelector('[data-tone="warn"]')?.textContent).toBe(last);
-    expect(dialog.textContent).toContain('「web.reload（cert-gate）」执行时还要单独审批');
+    expect(dialog.textContent).toContain(
+      '「web.reload（cert-gate）」、「web.push（cert-gate）」执行时还要单独审批',
+    );
+    expect(dialog.textContent).toContain('另有 1 个动作在你不能审批的门上，执行前还问不问人');
   });
 
   it('disagreeing needs a reason; one that is dropped does not come back', async () => {

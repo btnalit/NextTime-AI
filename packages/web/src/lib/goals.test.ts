@@ -1997,11 +1997,29 @@ describe('lib/goals', () => {
       `${does}：按现在的规则，执行到这一步会直接执行，不再问人。它用的参数有的取自步骤「scan」的结果，现在还不知道是什么。`,
     );
 
-    const unseen = hint('approval_unseen_binding', { approvalKeys: ['go'], sourceKeys: ['scan'] });
-    expect(say(unseen)).toBe(
-      '回答检查点「go」的人看不到步骤「act」要用的全部参数：有的取自步骤「scan」的结果，检查点没有等它，而这个动作执行时不再问人。可以驳回，让智能体把检查点排在步骤「scan」之后。',
+    expect(say(hint('step_action_unasked', { unreadSourceKeys: ['scan', 'list'] }))).toBe(
+      `${does}：按现在的规则，执行到这一步会直接执行，不再问人。取自步骤「scan」、「list」的参数，因为整个计划要取的值太多，这里没有读，不知道取不取得到。`,
     );
-    expect(say(unseen, 'revision')).toMatch(/可以在「修订计划…」里把检查点排在步骤「scan」之后。$/);
+
+    const unseen = hint('approval_unseen_binding', {
+      approvalKeys: ['go', 'again'],
+      movableKeys: ['again'],
+      sourceKeys: ['scan'],
+    });
+    expect(say(unseen)).toBe(
+      '回答检查点「go」、「again」的人看不到步骤「act」要用的全部参数：有的取自步骤「scan」的结果，检查点没有等它，而这个动作执行时不再问人。可以驳回，让智能体把检查点「again」排在步骤「scan」之后。',
+    );
+    expect(say(unseen, 'revision')).toMatch(
+      /可以在「修订计划…」里把检查点「again」排在步骤「scan」之后。$/,
+    );
+    // `scan` itself waits for the checkpoint: moved behind it, the plan would be a cycle.
+    const between = hint('approval_unseen_binding', { approvalKeys: ['go'], sourceKeys: ['scan'] });
+    expect(say(between)).toMatch(
+      /可以驳回，让智能体在步骤「scan」和步骤「act」之间再加一个检查点。$/,
+    );
+    expect(say(between, 'revision', en)).toMatch(
+      /Under “Revise plan…”, put another checkpoint between “scan” and “act”\.$/,
+    );
 
     const idle = hint('approval_not_waited_for', { stepKey: 'go', unheldKeys: ['a', 'b'] });
     expect(say(idle)).toBe(

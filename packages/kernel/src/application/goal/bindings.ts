@@ -270,19 +270,31 @@ type TakenValue =
     };
 
 /** The outputs the bindings judged together take from, and how much judging them took so far. */
-interface Judging {
+export interface Judging {
+  /** The run's StepRuns, superseded ones included: a binding takes from the live one of its key. */
+  readonly steps: readonly StepRunRow[];
   /** The accepted output of a step's current attempt — `null` when it reported none — read once
    *  per step. */
   readonly outputOf: (step: StepRunRow) => Promise<StepOutput | null>;
+  /** What one read found of each binding, so that it judges none twice. */
+  readonly taken: Map<StepBinding, TakenValue>;
   /** In characters checked for credentials, or what selecting them takes in as many
    *  (`StepOutput.takes`). By what a read shows, so that where a read stops judging says nothing of
    *  a value it hides. */
   chars: number;
 }
 
-function judging(client: PoolClient, workspaceId: string): Judging {
+/** `steps`: none for a plan nobody confirmed. One read of a goal judges by one of these, however many
+ *  of its steps and of their bindings it tells of ({@link READ_JUDGED_MAX_CHARS}). */
+export function judging(
+  client: PoolClient,
+  workspaceId: string,
+  steps: readonly StepRunRow[],
+): Judging {
   const read = new Map<string, Promise<StepOutput | null>>();
   return {
+    steps,
+    taken: new Map(),
     chars: 0,
     outputOf: (step) => {
       const output =
@@ -296,17 +308,16 @@ function judging(client: PoolClient, workspaceId: string): Judging {
   };
 }
 
-async function takeValue(
-  judged: Judging,
-  binding: StepBinding,
-  steps: readonly StepRunRow[],
-): Promise<TakenValue> {
+const liveSource = ({ steps }: Judging, { from }: StepBinding): StepRunRow | undefined =>
+  steps.find((step) => step.stepKey === from && step.status !== 'superseded');
+
+async function takeValue(judged: Judging, binding: StepBinding): Promise<TakenValue> {
   const none = (reason: BindingUnavailableReason | null, why: string): TakenValue => ({
     kind: 'none',
     reason,
     why,
   });
-  const from = steps.find((step) => step.stepKey === binding.from && step.status !== 'superseded');
+  const from = liveSource(judged, binding);
   if (!from || from.status !== 'succeeded') {
     const skipped = from?.status === 'skipped';
     return none(
@@ -382,9 +393,9 @@ export async function assembleStepInput(
   const written = entry.kind === 'operation' ? (entry.params ?? {}) : entry.input;
   if (bindings.length === 0) return { kind: 'ready', input: written };
   let input: Record<string, unknown> = isRecord(written) ? written : {};
-  const judged = judging(client, workspaceId);
+  const judged = judging(client, workspaceId, steps);
   for (const [index, binding] of bindings.entries()) {
-    const taken = await takeValue(judged, binding, steps);
+    const taken = await takeValue(judged, binding);
     if (taken.kind === 'none') {
       return { kind: 'blocked', detail: `${described(entry, binding, index)}: ${taken.why}` };
     }
@@ -401,9 +412,8 @@ async function takeValueFor(
   entry: WorkerPlanStep | OperationPlanStep,
   judged: Judging,
   binding: StepBinding,
-  steps: readonly StepRunRow[],
 ): Promise<TakenValue> {
-  const taken = await takeValue(judged, binding, steps);
+  const taken = await takeValue(judged, binding);
   if (entry.kind !== 'operation' || taken.kind === 'none') return taken;
   if (redactedValuesIn(taken.value).count === 0) return taken;
   return {
@@ -413,64 +423,77 @@ async function takeValueFor(
   };
 }
 
-/** GO19b: an operation step's params as far as they are known. */
+/** How much one read judges, as {@link Judging} counts it (about 0.2 s of the kernel's event loop):
+ *  a plan may hold 800 bindings, and a paused goal's page reads them all again each time. */
+export const READ_JUDGED_MAX_CHARS = 8 * OUTPUT_MAX_CHARS;
+
+/** {@link takeValueFor} as a read asks it: each binding judged once, and `null` for one whose step
+ *  has ended with a result when the read has judged its share already. */
+async function takeWithinRead(
+  entry: WorkerPlanStep | OperationPlanStep,
+  judged: Judging,
+  binding: StepBinding,
+): Promise<TakenValue | null> {
+  const known = judged.taken.get(binding);
+  if (known) return known;
+  if (judged.chars > READ_JUDGED_MAX_CHARS && liveSource(judged, binding)?.status === 'succeeded') {
+    return null;
+  }
+  const taken = await takeValueFor(entry, judged, binding);
+  judged.taken.set(binding, taken);
+  return taken;
+}
+
+/** GO19b: an operation step's params as far as a read knows them. */
 export interface ParamsNow {
   /** The ones the plan writes, with the value of every binding that has one put in. */
   readonly params: Record<string, unknown>;
-  /** The bindings without one: what they take from has not ended yet (`reason: null`), or it gives
-   *  none, and the attempt does not start either. */
+  /** The bindings without one there: what it takes from has not ended yet (`later`); it gives none,
+   *  and the attempt does not start either (`unavailable`); or the read stopped before it, and says
+   *  neither (`unread`, {@link READ_JUDGED_MAX_CHARS}). */
   readonly open: readonly {
     readonly binding: StepBinding;
-    readonly reason: BindingUnavailableReason | null;
+    readonly state: 'later' | 'unavailable' | 'unread';
   }[];
 }
 
 /** {@link ParamsNow} of `entry`, by the rules an attempt of it is assembled by
- *  ({@link assembleStepInput}). `steps`: the StepRuns in force, none for a plan nobody confirmed. */
+ *  ({@link assembleStepInput}). */
 export async function operationParamsNow(
-  client: PoolClient,
-  workspaceId: string,
+  judged: Judging,
   entry: OperationPlanStep,
-  steps: readonly StepRunRow[],
 ): Promise<ParamsNow> {
   let params: Record<string, unknown> = entry.params ?? {};
   const open: ParamsNow['open'][number][] = [];
-  const judged = judging(client, workspaceId);
   for (const binding of entry.bindings ?? []) {
-    const taken = await takeValueFor(entry, judged, binding, steps);
-    if (taken.kind === 'none') open.push({ binding, reason: taken.reason });
-    else params = placeAt(params, binding.to.split('.'), taken.value);
+    const taken = await takeWithinRead(entry, judged, binding);
+    if (taken === null) open.push({ binding, state: 'unread' });
+    else if (taken.kind === 'value') params = placeAt(params, binding.to.split('.'), taken.value);
+    else open.push({ binding, state: taken.reason === null ? 'later' : 'unavailable' });
   }
   return { params, open };
 }
-
-/** How much one read judges, as {@link Judging} counts it (about 0.2 s of the kernel's event loop):
- *  a plan may hold 800 bindings, and a paused goal's page reads them all again each time. */
-const READ_JUDGED_MAX_CHARS = 8 * OUTPUT_MAX_CHARS;
 
 /**
  * Legacy 1216: the steps of `checked` whose next attempt {@link assembleStepInput} would stop, one
  * hint each, naming every binding without a value and why — never the value. The pause itself says
  * so in the audit log alone, and nothing among the steps shows it: the step stays `ready` and none
  * has failed. Worked out on every read, by the check the attempt itself makes, so a revision that
- * takes the binding out clears it. `steps`: the StepRuns the run keeps under the revision read —
- * a binding whose earlier step is not among them, or has not ended yet, is not judged.
+ * takes the binding out clears it. `judged.steps`: the StepRuns the run keeps under the revision
+ * read — a binding whose earlier step is not among them, or has not ended yet, is not judged.
  *
  * Past {@link READ_JUDGED_MAX_CHARS} the steps left are `notJudged`: this read does not say whether
  * they would start, and the attempt checks them as ever. The steps the run tried to start go
  * first: they are what a pause is about.
  */
 export async function planBindingHints(
-  client: PoolClient,
-  workspaceId: string,
+  judged: Judging,
   checked: readonly (WorkerPlanStep | OperationPlanStep)[],
-  steps: readonly StepRunRow[],
 ): Promise<{ readonly hints: readonly PlanHint[]; readonly notJudged: ReadonlySet<string> }> {
   const hints = new Map<string, PlanHint>();
   const notJudged = new Set<string>();
-  const judged = judging(client, workspaceId);
   const ready = new Set(
-    steps.filter((step) => step.status === 'ready').map((step) => step.stepKey),
+    judged.steps.filter((step) => step.status === 'ready').map((step) => step.stepKey),
   );
   const bound = checked.filter((entry) => (entry.bindings ?? []).length > 0);
   for (const entry of [
@@ -480,11 +503,11 @@ export async function planBindingHints(
     const unavailable: UnavailableBinding[] = [];
     const details: string[] = [];
     for (const [index, binding] of (entry.bindings ?? []).entries()) {
-      if (judged.chars > READ_JUDGED_MAX_CHARS) {
+      const taken = await takeWithinRead(entry, judged, binding);
+      if (taken === null) {
         notJudged.add(entry.key);
         break;
       }
-      const taken = await takeValueFor(entry, judged, binding, steps);
       if (taken.kind === 'value' || taken.reason === null) continue;
       const { to, from, path } = binding;
       unavailable.push({

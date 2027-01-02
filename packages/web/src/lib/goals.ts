@@ -957,6 +957,10 @@ interface PlanHintArgs {
    *  yet. */
   readonly checkpoints: readonly string[];
   readonly sources: readonly string[];
+  /** GO19b: those of `checkpoints` that can be made to wait for `sources`, and the sources whose
+   *  values the kernel left unread. */
+  readonly movable: readonly string[];
+  readonly unread: readonly string[];
   /** GO19b: the steps that start whatever an `approval_not_waited_for` checkpoint is answered. */
   readonly unheld: readonly string[];
 }
@@ -1329,9 +1333,10 @@ const PLAN_HINT: Readonly<
     const [zh, en] = stepActs(args);
     const [fromZh, fromEn] = namesIn(args.sources);
     const one = args.sources.length === 1;
+    const [unreadZh, unreadEn] = namesIn(args.unread);
     return [
-      `${zh}：按现在的规则，执行到这一步会直接执行，不再问人。${args.sources.length > 0 ? `它用的参数有的取自步骤${fromZh}的结果，现在还不知道是什么。` : ''}`,
-      `${en}: by the rules in force now, it runs as soon as the plan gets there, and nobody is asked again.${args.sources.length > 0 ? ` Some of its parameters come from what ${one ? 'step' : 'steps'} ${fromEn} will find, not known yet.` : ''}`,
+      `${zh}：按现在的规则，执行到这一步会直接执行，不再问人。${args.sources.length > 0 ? `它用的参数有的取自步骤${fromZh}的结果，现在还不知道是什么。` : ''}${args.unread.length > 0 ? `取自步骤${unreadZh}的参数，因为整个计划要取的值太多，这里没有读，不知道取不取得到。` : ''}`,
+      `${en}: by the rules in force now, it runs as soon as the plan gets there, and nobody is asked again.${args.sources.length > 0 ? ` Some of its parameters come from what ${one ? 'step' : 'steps'} ${fromEn} will find, not known yet.` : ''}${args.unread.length > 0 ? ` The plan takes too many values to read the ones from ${args.unread.length === 1 ? 'step' : 'steps'} ${unreadEn} here, so they may be missing.` : ''}`,
     ];
   },
   approval_not_waited_for: ({ step, unheld, context }) => {
@@ -1342,13 +1347,23 @@ const PLAN_HINT: Readonly<
       `${one ? 'Step' : 'Steps'} ${en} ${one ? 'does' : 'do'} not wait for checkpoint “${step}” and ${one ? 'starts' : 'start'} whatever it is answered. To have it hold a step back, ${context === 'proposal' ? 'turn the plan down so the agent puts that step' : 'put that step, under “Revise plan…”,'} after the checkpoint.`,
     ];
   },
-  approval_unseen_binding: ({ step, checkpoints, sources, context }) => {
+  approval_unseen_binding: ({ step, checkpoints, sources, movable, context }) => {
     const [askedZh, askedEn] = namesIn(checkpoints);
     const [fromZh, fromEn] = namesIn(sources);
     const one = checkpoints.length === 1;
+    const oneSource = sources.length === 1;
+    // A checkpoint those steps wait for cannot wait for them: another one has to, before the action.
+    const [moveZh, moveEn] = namesIn(movable.slice(0, 1));
+    const [fixZh, fixEn] =
+      movable.length > 0
+        ? [`把检查点${moveZh}排在步骤${fromZh}之后`, `checkpoint ${moveEn} after ${fromEn}`]
+        : [
+            `在步骤${fromZh}和步骤「${step}」之间再加一个检查点`,
+            `another checkpoint between ${fromEn} and “${step}”`,
+          ];
     return [
-      `回答检查点${askedZh}的人看不到步骤「${step}」要用的全部参数：有的取自步骤${fromZh}的结果，检查点没有等${sources.length === 1 ? '它' : '它们'}，而这个动作执行时不再问人。${context === 'proposal' ? '可以驳回，让智能体' : '可以在「修订计划…」里'}把检查点排在步骤${fromZh}之后。`,
-      `Whoever answers ${one ? 'checkpoint' : 'checkpoints'} ${askedEn} does not see every parameter of step “${step}”: some come from ${sources.length === 1 ? 'step' : 'steps'} ${fromEn}, which the ${one ? 'checkpoint does' : 'checkpoints do'} not wait for, and nobody is asked again when the action runs. ${context === 'proposal' ? 'Turn the plan down so the agent puts' : 'Under “Revise plan…”, put'} the checkpoint after ${fromEn}.`,
+      `回答检查点${askedZh}的人看不到步骤「${step}」要用的全部参数：有的取自步骤${fromZh}的结果，检查点没有等${oneSource ? '它' : '它们'}，而这个动作执行时不再问人。${context === 'proposal' ? '可以驳回，让智能体' : '可以在「修订计划…」里'}${fixZh}。`,
+      `Whoever answers ${one ? 'checkpoint' : 'checkpoints'} ${askedEn} does not see every parameter of step “${step}”: some come from ${oneSource ? 'step' : 'steps'} ${fromEn}, which the ${one ? 'checkpoint does' : 'checkpoints do'} not wait for, and nobody is asked again when the action runs. ${context === 'proposal' ? 'Turn the plan down so the agent puts' : 'Under “Revise plan…”, put'} ${fixEn}.`,
     ];
   },
 };
@@ -1444,6 +1459,8 @@ export function planHintText(
     deciders: hint.deciders ?? null,
     checkpoints: hint.approvalKeys ?? [],
     sources: hint.sourceKeys ?? [],
+    movable: hint.movableKeys ?? [],
+    unread: hint.unreadSourceKeys ?? [],
     unheld: hint.unheldKeys ?? [],
   });
   return t(zh, en);

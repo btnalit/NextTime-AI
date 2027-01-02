@@ -6,7 +6,7 @@ import {
   visibleLines,
   visibleText,
 } from '@nexttime/shared';
-import { prettyJsonVisible, redactSensitive, shortId } from '../../lib/format.js';
+import { redactSensitive, shortId } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
 import { hrefs } from '../../lib/router.js';
 import {
@@ -212,7 +212,7 @@ export function CheckpointUpstream({ card }: { readonly card: StepApprovalDetail
                       'Too long to show whole: this is the start. The goal’s page has all of it, on that step.',
                     )}
                   </span>
-                  <pre className="code-block">{prettyJsonVisible(cut)}</pre>
+                  <pre className="code-block pre-wrap checkpoint-cut">{visibleLines(cut)}</pre>
                 </>
               )}
             </div>
@@ -228,9 +228,9 @@ function cutShortOf(output: Record<string, unknown> | null): string | null {
   return output?.cutShort === true && typeof output.json === 'string' ? output.json : null;
 }
 
-/** GO19b (design §8.4): the actions that wait for the answer — which gate does what, with which
- *  parameters as far as they are known, and whether somebody is asked about it again. Nothing where
- *  none waits, or once it is answered. */
+/** GO19b (design §8.4): the actions the answer lets happen — which gate does what, with which
+ *  parameters as far as they are known, whether other steps come first, and whether somebody is asked
+ *  about it again. Nothing where there is none, or once it is answered. */
 export function CheckpointFollowing({ card }: { readonly card: StepApprovalDetailWire }) {
   const t = useT();
   const { following } = card;
@@ -247,15 +247,19 @@ export function CheckpointFollowing({ card }: { readonly card: StepApprovalDetai
       {following.actions.length > 0 ? (
         <ul className="stack-s goal-steps">
           {following.actions.map((action) => (
-            <FollowingAction key={action.stepKey} action={action} />
+            <FollowingAction
+              key={action.stepKey}
+              action={action}
+              opensGoal={card.goalRunId !== null}
+            />
           ))}
         </ul>
       ) : null}
       {following.elsewhere > 0 ? (
         <span className="text-small text-3" data-testid="checkpoint-following-elsewhere">
           {t(
-            `后面${following.actions.length > 0 ? '还' : ''}有 ${following.elsewhere} 个动作在你不能审批的门上，这里不写是什么；要了解，先问请求人 ${personName(card.requester)}。`,
-            `${following.elsewhere} ${following.actions.length > 0 ? 'more ' : ''}${following.elsewhere === 1 ? 'action waits' : 'actions wait'} for it on gates whose actions you may not approve, and ${following.elsewhere === 1 ? 'is' : 'are'} not described here; ask the requester, ${personName(card.requester)}, first.`,
+            `后面${following.actions.length > 0 ? '还' : ''}有 ${following.elsewhere} 个动作在你不能审批的门上，这里不写是什么，执行前还问不问人也不写；要了解，先问请求人 ${personName(card.requester)}。`,
+            `${following.elsewhere} ${following.actions.length > 0 ? 'more ' : ''}${following.elsewhere === 1 ? 'action comes' : 'actions come'} after it on gates whose actions you may not approve. What ${following.elsewhere === 1 ? 'it is' : 'they are'}, and whether anybody is asked before ${following.elsewhere === 1 ? 'it runs' : 'they run'}, is not said here; ask the requester, ${personName(card.requester)}, first.`,
           )}
         </span>
       ) : null}
@@ -272,10 +276,18 @@ const FOLLOWING_ASKS: Readonly<
   would_not_start: ['现在不会开始', 'Would not start now', 'warn'],
 };
 
-function FollowingAction({ action }: { readonly action: StepApprovalActionWire }) {
+function FollowingAction({
+  action,
+  opensGoal,
+}: {
+  readonly action: StepApprovalActionWire;
+  /** The reader can open the goal, which has the plan whole. */
+  readonly opensGoal: boolean;
+}) {
   const t = useT();
   const asks = action.asks === null ? null : FOLLOWING_ASKS[action.asks];
   const hasParams = Object.keys(action.params).length > 0;
+  const bare = !hasParams && action.paramsCutShort === null && action.bindings.length === 0;
   return (
     <li
       className="goal-step stack-s"
@@ -294,7 +306,8 @@ function FollowingAction({ action }: { readonly action: StepApprovalActionWire }
           `门「${action.gatekeeperName ?? shortId(action.gatekeeperId)}」 · 步骤 ${action.stepKey}`,
           `Gate “${action.gatekeeperName ?? shortId(action.gatekeeperId)}” · step ${action.stepKey}`,
         )}
-        {hasParams || action.bindings.length > 0 ? '' : t(' · 不带参数', ' · no parameters')}
+        {action.afterOthers ? t(' · 前面还有别的步骤', ' · other steps come first') : ''}
+        {bare ? t(' · 不带参数', ' · no parameters') : ''}
       </span>
       {hasParams ? (
         <>
@@ -302,6 +315,24 @@ function FollowingAction({ action }: { readonly action: StepApprovalActionWire }
           <RedactedNote value={redactSensitive(action.params)} />
         </>
       ) : null}
+      {action.paramsCutShort === null ? null : (
+        <div className="stack-s" data-testid="checkpoint-following-params-cut">
+          <span className="text-small text-warn">
+            {opensGoal
+              ? t(
+                  '参数太长，这里只有开头；完整的在目标页的这一步里。',
+                  'The parameters are too long to show whole: this is the start. The goal’s page has all of them, on that step.',
+                )
+              : t(
+                  '参数太长，这里只有开头；其余的先问请求人。',
+                  'The parameters are too long to show whole: this is the start. Ask the requester for the rest.',
+                )}
+          </span>
+          <pre className="code-block pre-wrap checkpoint-cut">
+            {visibleLines(action.paramsCutShort)}
+          </pre>
+        </div>
+      )}
       {action.bindings.length > 0 ? (
         <ul className="stack-s wrap-anywhere text-small">
           {action.bindings.map((binding) => (

@@ -269,6 +269,14 @@ legend {
   white-space: pre-wrap;
 }
 
+/* GO19b: the start of a JSON text too long for a checkpoint's card — one line that can be tens of
+   thousands of characters, so it wraps and scrolls in its own box. */
+.code-block.checkpoint-cut {
+  max-height: 240px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
 .divider {
   height: 1px;
   background: var(--border);

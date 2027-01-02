@@ -10,6 +10,7 @@ import { refuseCredentialText, refuseRedactedText } from '../../governance/redac
 import { writeAudit } from '../../substrate/audit/index.js';
 import { NO_ACTIONS, foreseePlanActions } from './action-hints.js';
 import { planApprovalHints } from './approval-hints.js';
+import { judging } from './bindings.js';
 import { citedPrecedentProblems } from './cited-precedents.js';
 import { planContractHints } from './contract-hints.js';
 import { type PlanSource, planFromProcedure, refuseProcedureParameters } from './from-procedure.js';
@@ -326,7 +327,14 @@ async function replayProposal(
   const keys = new Set(parsed.data.steps.map((step) => step.key));
   const actions =
     run.status === 'proposed'
-      ? await foreseePlanActions(client, workspaceId, run.requesterId, parsed.data, keys)
+      ? await foreseePlanActions(
+          client,
+          workspaceId,
+          run.requesterId,
+          parsed.data,
+          keys,
+          judging(client, workspaceId, []),
+        )
       : NO_ACTIONS;
   const approvals =
     run.status === 'proposed'
@@ -543,7 +551,14 @@ async function insertGoalRun(
   });
   const contract = await planContractHints(client, workspaceId, plan);
   const keys = new Set(plan.steps.map((step) => step.key));
-  const actions = await foreseePlanActions(client, workspaceId, input.requesterId, plan, keys);
+  const actions = await foreseePlanActions(
+    client,
+    workspaceId,
+    input.requesterId,
+    plan,
+    keys,
+    judging(client, workspaceId, []),
+  );
   const approvals = await planApprovalHints(
     client,
     workspaceId,

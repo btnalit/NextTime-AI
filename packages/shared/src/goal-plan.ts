@@ -746,13 +746,17 @@ export type StepTrialDraftInfo = z.infer<typeof StepTrialDraftInfoSchema>;
  *       - `step_action_no_other_approver` — a person has to, and there is nobody who may: it would
  *         wait until it expires;
  *       - `step_action_unasked` — it runs, and nobody is asked again (`sourceKeys`: the steps it
- *         takes values from that are not known yet).
+ *         takes values from that are not known yet; `unreadSourceKeys`: those whose values this
+ *         read left unread, there being too many).
+ *     none of the three on a step that lacks a value (`step_binding_unavailable`): it asks nobody.
  *     Rules change until the step is reached: the request itself is judged then. What a value from
  *     an earlier step turns out to be changes none of these: one the credential review holds back
  *     pauses the goal.
  *   - GO19b, `approval_unseen_binding` — an operation step behind a checkpoint (`approvalKeys`)
  *     takes a value from a step (`sourceKeys`) that none of those checkpoints waits for, and nobody
  *     is asked about the action itself: whoever answers the checkpoint does not see the value.
+ *     `movableKeys`: the checkpoints that can be made to wait for those steps; absent when those
+ *     steps come after every one, and only another checkpoint behind them would show the value.
  *   - GO19b, `approval_not_waited_for` — steps (`unheldKeys`) that start whatever a checkpoint is
  *     answered, where the plan reads as if they waited for it: those side by side with one no step
  *     waits for; in a plan made from a Procedure, also those written after it. One that everything
@@ -871,6 +875,11 @@ export const PlanHintSchema = z
      *  `step_action_unasked`, the steps it takes values from that are not known yet. */
     approvalKeys: z.array(StepKeySchema).min(1).optional(),
     sourceKeys: z.array(StepKeySchema).min(1).optional(),
+    /** GO19b: on `approval_unseen_binding`, the ones of `approvalKeys` that can be made to wait for
+     *  `sourceKeys` without a cycle. */
+    movableKeys: z.array(StepKeySchema).min(1).optional(),
+    /** GO19b: on `step_action_unasked`, the steps it takes values from that this read left unread. */
+    unreadSourceKeys: z.array(StepKeySchema).min(1).optional(),
     /** GO19b: on `approval_not_waited_for`, the steps that start whatever the checkpoint is
      *  answered. */
     unheldKeys: z.array(StepKeySchema).min(1).optional(),
