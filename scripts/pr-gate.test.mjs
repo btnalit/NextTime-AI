@@ -828,6 +828,32 @@ test('baseMergeTester: a stack records the squash of its lower layer with -s our
   assert.equal(baseMergeTester(capped, 'main')({ sha: 's', parents: ['q', 'sq'] }), false);
 });
 
+test('baseMergeTester: a file of the base that the merge dropped shows under the name it was renamed from (legacy 1301)', () => {
+  // main1 added theirs.ts and the branch added the like mine.ts; the merge kept only mine.ts. compare
+  // pairs the two as one rename, so theirs.ts is nowhere but in previous_filename.
+  const renamed = (filename, previous_filename) => ({ files: [{ filename, previous_filename }] });
+  const files = (...names) => ({ files: names.map((filename) => ({ filename })) });
+  const table = {
+    'p...main1': files('theirs.ts'),
+    'main1...p': files('mine.ts'),
+    'p...o': files(), // kept p's tree
+    'main1...o': renamed('mine.ts', 'theirs.ts'),
+    'p...m': files('theirs.ts'), // the whole merge keeps both
+    'main1...m': files('mine.ts'),
+  };
+  const compare = (a, b) => (a === 'main' ? { ahead_by: 0 } : table[`${a}...${b}`]);
+  assert.equal(baseMergeTester(compare, 'main')({ sha: 'o', parents: ['p', 'main1'] }), false);
+  assert.equal(baseMergeTester(compare, 'main')({ sha: 'm', parents: ['p', 'main1'] }), true);
+  // A rename that is the base's own, or the branch's own, is on both sides of the comparison.
+  const own = { 'p...main1': renamed('new.ts', 'old.ts'), 'p...m': renamed('new.ts', 'old.ts'), 'main1...p': renamed('b.ts', 'a.ts'), 'main1...m': renamed('b.ts', 'a.ts') };
+  assert.equal(baseMergeTester((a, b) => (a === 'main' ? { ahead_by: 0 } : own[`${a}...${b}`]), 'main')({ sha: 'm', parents: ['p', 'main1'] }), true);
+  // Paired another way in the merge than on the branch: the same files all the same.
+  const other = { ...own, 'main1...p': files('a.ts', 'b.ts') };
+  assert.equal(baseMergeTester((a, b) => (a === 'main' ? { ahead_by: 0 } : other[`${a}...${b}`]), 'main')({ sha: 'm', parents: ['p', 'main1'] }), true);
+  const split = { ...own, 'main1...m': files('a.ts', 'b.ts') }; // was asked about for nothing
+  assert.equal(baseMergeTester((a, b) => (a === 'main' ? { ahead_by: 0 } : split[`${a}...${b}`]), 'main')({ sha: 'm', parents: ['p', 'main1'] }), true);
+});
+
 test('filesOf: a list at the compare API\'s cap is read from git, or is not known (legacy 1203)', () => {
   const listed = (n) => ({ merge_base_commit: { sha: 'fork' }, files: Array.from({ length: n }, (_, k) => ({ filename: `f${k}.ts` })) });
   const never = () => assert.fail('GitHub had the whole list');
