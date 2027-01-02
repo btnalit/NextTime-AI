@@ -1,4 +1,4 @@
-import type { PlanSourceProcedureWire } from '@nexttime/shared';
+import { type PlanSourceProcedureWire, visibleText } from '@nexttime/shared';
 import { useCanOpen } from '../../hooks/useCanOpen.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { planSourceParameters } from '../../lib/goals.js';
@@ -67,14 +67,14 @@ export function PlanSourceParameters({
         <span key={row.name} data-parameter={row.name}>
           {row.description !== undefined ? (
             <>
-              <span>{row.description}</span>{' '}
-              <span className="mono text-3 text-small">{row.name}</span>
+              <span>{visibleText(row.description)}</span>{' '}
+              <span className="mono text-3 text-small">{visibleText(row.name)}</span>
             </>
           ) : (
-            <span className="mono">{row.name}</span>
+            <span className="mono">{visibleText(row.name)}</span>
           )}
           <span className="text-3"> = </span>
-          <span className="mono">{row.value}</span>
+          <span className="mono">{visibleText(row.value)}</span>
         </span>
       ))}
     </span>

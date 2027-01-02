@@ -256,6 +256,41 @@ describe('ChatPage inline approval card (C8)', () => {
     await waitFor(() => expect(within(card).getByTestId('approval-policy')).toBeTruthy());
   });
 
+  it('GO19b: the card of a scheduled run’s action says nobody confirmed its plan, and why', async () => {
+    const fake = fakeClient();
+    const http = scriptedHttp({
+      get_action: () => ({
+        id: 'ar-1',
+        params: { container: 'web-1' },
+        onBehalfOf: 'someone-else',
+        requesterCanApprove: null,
+        publishedDefinition: { version: 1, requestIsCurrent: true },
+        fromGoalStep: {
+          goalRunId: 'goal-1',
+          statement: '巡检',
+          statementTruncated: false,
+          stepKey: 'restart',
+          planned: { confirmedAt: null, settledSince: [] },
+        },
+        fromTrigger: {
+          triggerId: 'trigger-1',
+          triggerName: '每日巡检',
+          triggerRunId: 'trigger-run-1',
+          chatId: 'chat-1',
+        },
+      }),
+    });
+    renderChat(fake.client, http);
+    await waitFor(() => expect(fake.client.subscribeChat).toHaveBeenCalled());
+    act(() => {
+      fake.deliver(pendingCardMessage(1, 'ar-1'));
+      fake.caughtUp();
+    });
+    expect((await screen.findByTestId('action-card-planned')).textContent).toBe(
+      '这一步来自定时任务的一次运行，这次的计划没有人确认过。',
+    );
+  });
+
   it('legacy 1247: what a suspected credential asks for reads as one paragraph, link included', async () => {
     const fake = fakeClient();
     const http = scriptedHttp({

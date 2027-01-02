@@ -2,6 +2,7 @@ import {
   type ApprovalPlanStep,
   DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS,
   MAX_ACCEPTANCE_PROMPT_CHARS,
+  type StepApprover,
 } from '@nexttime/shared';
 import type { Translate } from './i18n.js';
 
@@ -10,8 +11,13 @@ import type { Translate } from './i18n.js';
  * checkpoint of a plan as the plan editor holds it (`lib/goal-plan-draft.ts`, `StepDraft`) — the
  * question is typed; who answers it and how long it waits are picked.
  */
-export interface CheckpointDraft {
+export interface CheckpointDraft extends CheckpointDecider {
   readonly prompt: string;
+}
+
+/** Who answers a checkpoint and how long it waits: what the plan editor and the Procedure editor
+ *  (`lib/catalog.ts`) pick alike. */
+export interface CheckpointDecider {
   readonly approver: 'requester' | 'gate';
   /** The gate whose approvers decide; `''` until one is picked. Kept while the requester is picked
    *  instead, so going back finds it. */
@@ -24,13 +30,14 @@ export interface CheckpointDraft {
 
 export type CheckpointField = 'prompt' | 'approver';
 
-export const EMPTY_CHECKPOINT_DRAFT: CheckpointDraft = {
-  prompt: '',
+export const EMPTY_CHECKPOINT_DECIDER: CheckpointDecider = {
   approver: 'requester',
   gatekeeperId: '',
   requesterMayDecide: false,
   timeoutSeconds: '',
 };
+
+export const EMPTY_CHECKPOINT_DRAFT: CheckpointDraft = { prompt: '', ...EMPTY_CHECKPOINT_DECIDER };
 
 const HOUR = 60 * 60;
 
@@ -44,13 +51,35 @@ export const CHECKPOINT_WAIT_CHOICES: readonly number[] = [
   7 * 24 * HOUR,
 ].filter((seconds) => seconds !== DEFAULT_STEP_APPROVAL_TIMEOUT_SECONDS);
 
-export function checkpointDraftOf(step: ApprovalPlanStep): CheckpointDraft {
-  const { approver } = step;
+/** Who decides, as it is picked, from who a checkpoint names. */
+export function checkpointDeciderOf(approver: StepApprover): CheckpointDecider {
   return {
-    prompt: step.prompt,
+    ...EMPTY_CHECKPOINT_DECIDER,
     approver: approver.kind,
-    gatekeeperId: approver.kind === 'gate' ? approver.gatekeeperId : '',
-    requesterMayDecide: approver.kind === 'gate' && approver.requesterMayDecide === true,
+    ...(approver.kind === 'gate'
+      ? {
+          gatekeeperId: approver.gatekeeperId,
+          requesterMayDecide: approver.requesterMayDecide === true,
+        }
+      : {}),
+  };
+}
+
+/** Who a checkpoint names, from who is picked. */
+export function checkpointApproverOf(decider: CheckpointDecider): StepApprover {
+  return decider.approver === 'requester'
+    ? { kind: 'requester' }
+    : {
+        kind: 'gate',
+        gatekeeperId: decider.gatekeeperId,
+        ...(decider.requesterMayDecide ? { requesterMayDecide: true } : {}),
+      };
+}
+
+export function checkpointDraftOf(step: ApprovalPlanStep): CheckpointDraft {
+  return {
+    ...checkpointDeciderOf(step.approver),
+    prompt: step.prompt,
     timeoutSeconds: step.timeoutSeconds === undefined ? '' : String(step.timeoutSeconds),
   };
 }
@@ -75,14 +104,7 @@ export function checkpointStepOf(
     key: step.key,
     kind: 'approval',
     prompt: draft.prompt,
-    approver:
-      draft.approver === 'requester'
-        ? { kind: 'requester' }
-        : {
-            kind: 'gate',
-            gatekeeperId: draft.gatekeeperId,
-            ...(draft.requesterMayDecide ? { requesterMayDecide: true } : {}),
-          },
+    approver: checkpointApproverOf(draft),
     ...(draft.timeoutSeconds === '' ? {} : { timeoutSeconds: Number(draft.timeoutSeconds) }),
     ...(step.dependsOn === undefined ? {} : { dependsOn: [...step.dependsOn] }),
   };

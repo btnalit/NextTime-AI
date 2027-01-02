@@ -36,6 +36,7 @@ import { RefChip } from '../kit/ref-chip.js';
 import { DashboardCard } from '../kit/section.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { StatusChip } from '../kit/status-chip.js';
+import { EachRun, type SeenProcedures, useSeenProcedures } from './ProcedureRuns.js';
 import { type TriggerOperationOutcome, TriggerOperationsBar } from './TriggerOperationsBar.js';
 import {
   TriggerProposalActions,
@@ -84,10 +85,20 @@ export function TriggerDetailPage({ http, pushes, triggerId }: TriggerDetailPage
     { triggerId, limit: RUNS_PAGE },
     { enabled: can('list_trigger_runs') === true, pushes, reloadOn: ['triggerRun'] },
   );
+  const read = detail.state.status === 'ready' ? detail.state.data : null;
+  const waiting =
+    read !== null && read.pendingRevision !== null
+      ? proposalRevision(read, read.pendingRevision)
+      : undefined;
+  const procedures = useSeenProcedures(
+    http,
+    [read, waiting].flatMap((shown) => (shown ? [shown.action] : [])),
+  );
   const reloadAll = useCallback(() => {
     void detail.reload();
     void runs.reload();
-  }, [detail.reload, runs.reload]);
+    procedures.reload();
+  }, [detail.reload, runs.reload, procedures.reload]);
 
   // What the reader's last operation did, said on the page (the operation re-reads it).
   const [done, setDone] = useState<TriggerOperationOutcome | null>(null);
@@ -205,7 +216,16 @@ export function TriggerDetailPage({ http, pushes, triggerId }: TriggerDetailPage
     {
       key: 'action',
       label: t('每次运行', 'Each run'),
-      value: <span data-testid="trigger-action">{actionText(trigger.action, t)}</span>,
+      value: (
+        <EachRun
+          http={http}
+          action={trigger.action}
+          seen={procedures.of(trigger.action)}
+          own={creator}
+          advice={creator && trigger.status === 'proposed'}
+          testId="trigger-action"
+        />
+      ),
     },
     ...(trigger.action.kind === 'prompt'
       ? [
@@ -380,13 +400,14 @@ export function TriggerDetailPage({ http, pushes, triggerId }: TriggerDetailPage
 
       <WaitingProposal
         trigger={trigger}
+        procedures={procedures}
         viewerId={reader.principalId}
         http={http}
         onDone={onDone}
       />
 
       <DashboardCard title={t('概览', 'Overview')}>
-        <KeyValue items={overview} testId="trigger-overview" />
+        <KeyValue items={overview} testId="trigger-overview" className="definition-list-stack" />
       </DashboardCard>
 
       <DashboardCard title={t('运行记录', 'Runs')} data-testid="trigger-runs">
@@ -489,11 +510,13 @@ function TriggerRuns({
  *  when it lapses — the overview below already holds what it is; for a change, what it changes. */
 function WaitingProposal({
   trigger,
+  procedures,
   viewerId,
   http,
   onDone,
 }: {
   readonly trigger: TriggerDetailWire;
+  readonly procedures: SeenProcedures;
   readonly viewerId: string | null;
   readonly http: CapabilityCaller;
   readonly onDone: (outcome: TriggerOperationOutcome) => void;
@@ -538,6 +561,8 @@ function WaitingProposal({
           http={http}
           proposal={proposal}
           inForce={isNew ? undefined : revisionInForce(trigger)}
+          procedures={procedures}
+          own={awaits === 'viewer'}
           onlyChanges
           testId="trigger-proposal-summary"
         />
@@ -545,6 +570,7 @@ function WaitingProposal({
           http={http}
           trigger={trigger}
           proposal={proposal}
+          procedures={procedures}
           viewerId={viewerId}
           onDone={onDone}
         />

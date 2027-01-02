@@ -2454,6 +2454,14 @@ describe('actions in the plan editor (GO19b)', () => {
       target: { value: '{"host":"web-1","serial":"01AB"}' },
     });
     expect(alerts(step('act'))).toContain('serial 取自前面步骤的结果，参数里又写了值');
+    // Nor is it called a param the action does not declare; one that is not declared is.
+    const jsonOnly = () =>
+      within(step('act')).queryByTestId('goal-plan-action-params-json-only') !== null;
+    expect(jsonOnly()).toBe(false);
+    const written = within(step('act')).getByTestId('goal-plan-action-params');
+    fireEvent.change(written, { target: { value: '{"host":"web-1","other":1}' } });
+    expect(jsonOnly()).toBe(true);
+    fireEvent.change(written, { target: { value: '{"host":"web-1","serial":"01AB"}' } });
     expect((screen.getByTestId('goal-plan-submit') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(within(step('act')).getByTestId('goal-plan-action-binding-drop'));
     expect(alerts(step('act'))).toBe('');

@@ -1,5 +1,6 @@
 import {
   type GoalBudget,
+  type ProcedureStep,
   type ProcedureSummaryWire,
   TRIGGER_CRON_EXPRESSION_MAX_CHARS,
   TRIGGER_NAME_MAX_CHARS,
@@ -16,9 +17,13 @@ import {
 import { holdOnlyProblemText } from './check-baselines.js';
 import type { Translate } from './i18n.js';
 import {
+  type ProcedureNoPlan,
+  noPlanProblem,
   parsedProcedureParameters,
   parsedProcedureSteps,
+  procedureActions,
   procedureNoPlanReason,
+  procedureNoPlanText,
   procedurePlanPlaces,
 } from './procedure-template.js';
 import { instantToZonedWallTime, zonedWallTimeToInstant } from './triggers.js';
@@ -164,16 +169,18 @@ export interface ProcedureChoice {
   readonly parameters: Readonly<Record<string, unknown>> | null;
   /** Why it makes no goal, so no scheduled task can run it (`procedureNoPlanReason`, the kernel's
    *  own rule in `goal/from-procedure.ts`); `null` when it makes one, or when that is not known. */
-  readonly noPlan: 'manual_step' | 'no_worker' | null;
-  /** The plan step key each `worker` step has (its own `key`, else `step-<n>`) → its 1-based place
+  readonly noPlan: ProcedureNoPlan | null;
+  /** Its steps, `null` one that does not parse; none when they are not known. */
+  readonly steps: readonly (ProcedureStep | null)[];
+  /** The plan step key each step of the plan has (its own `key`, else `step-<n>`) → its 1-based place
    *  among the Procedure's steps, so a refusal about a plan step names the step a person sees. */
   readonly stepNumbers: ReadonlyMap<string, number>;
 }
 
-/** Each `worker` step's plan key → its 1-based place among the Procedure's steps. */
-function stepNumbersOf(steps: readonly unknown[]): ReadonlyMap<string, number> {
+/** Each plan step's key → its 1-based place among the Procedure's steps. */
+function stepNumbersOf(steps: readonly (ProcedureStep | null)[]): ReadonlyMap<string, number> {
   const numbers = new Map<string, number>();
-  for (const [index, place] of procedurePlanPlaces(parsedProcedureSteps(steps))) {
+  for (const [index, place] of procedurePlanPlaces(steps)) {
     numbers.set(place.key, index + 1);
   }
   return numbers;
@@ -192,13 +199,15 @@ export function procedureChoices(items: readonly ProcedureSummaryWire[]): Proced
     if (published === null) continue;
     const known = byId.get(published.id);
     if (known !== undefined && known.version >= published.version) continue;
+    const steps = parsedProcedureSteps(published.steps);
     byId.set(published.id, {
       id: published.id,
       name: published.name,
       version: published.version,
       parameters: published.parameters,
-      noPlan: procedureNoPlanReason(parsedProcedureSteps(published.steps)),
-      stepNumbers: stepNumbersOf(published.steps),
+      noPlan: procedureNoPlanReason(steps, published.operations),
+      steps,
+      stepNumbers: stepNumbersOf(steps),
     });
   }
   return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -755,16 +764,29 @@ export function budgetProblemText(problem: string, t: Translate): string {
 }
 
 /** Why a Procedure choice cannot run on a schedule, after its name in the list (#1718 UX P2). */
-export function procedureNoPlanLabel(
-  reason: NonNullable<ProcedureChoice['noPlan']>,
-  t: Translate,
-): string {
-  return reason === 'manual_step'
-    ? t(
-        '有门动作或审批步骤，不能定时运行',
-        'has an action or approval step: cannot run on a schedule',
-      )
-    : t('没有 Worker 步骤，不能定时运行', 'no Worker step: cannot run on a schedule');
+export function procedureNoPlanLabel({ reason }: ProcedureNoPlan, t: Translate): string {
+  switch (reason) {
+    case 'not_recorded':
+      return t(
+        '要先发布新版本，才能定时运行',
+        'needs a new version before it can run on a schedule',
+      );
+    case 'unreadable':
+      return t(
+        '要先改正动作再发布新版本，才能定时运行',
+        'needs its action corrected and a new version before it can run on a schedule',
+      );
+    case 'only_looks':
+      return t(
+        '有只查看的动作步骤，不能定时运行',
+        'has an action step that only looks: cannot run on a schedule',
+      );
+    case 'no_step':
+      return t(
+        '没有运行 Worker 或执行动作的步骤，不能定时运行',
+        'runs no Worker and takes no action: cannot run on a schedule',
+      );
+  }
 }
 
 /** One of the kernel's problems no field holds, as the person reads it: `raw` is the kernel's
@@ -785,53 +807,63 @@ export interface TriggerFormProblem {
 export function triggerFormProblem(
   problem: string,
   t: Translate,
-  procedure: Pick<ProcedureChoice, 'stepNumbers'> | null = null,
+  procedure: Pick<ProcedureChoice, 'stepNumbers' | 'steps'> | null = null,
 ): TriggerFormProblem {
-  const manual = /^Procedure step (\d+) is an? (operation|approval) step — /.exec(problem);
-  if (manual) {
-    const [, n, kind] = manual;
+  /** 「这个流程的第 2 步」, or the step's key when the Procedure is not known. */
+  const stepNamed = (key: string): string => {
+    const n = procedure?.stepNumbers.get(key);
+    return n !== undefined
+      ? t(`这个流程的第 ${n} 步`, `Step ${n} of this Procedure`)
+      : t(`流程的步骤 ${key} `, `The Procedure’s step ${key}`);
+  };
+  const noPlan = noPlanProblem(problem);
+  if (noPlan !== null) return { text: procedureNoPlanText(noPlan, t), raw: null };
+  // GO19b: an action of a read-only run, which the form says before it is sent.
+  const readOnly = /^step "([^"]+)": a read-only run takes no action — /.exec(problem);
+  if (readOnly) {
     return {
-      text:
-        kind === 'operation'
-          ? t(
-              `这个流程的第 ${n} 步是门动作步骤：这种流程只能由人照着做，建不成目标，不能定时运行`,
-              `Step ${n} of this Procedure is an action step: such a Procedure is followed by hand and makes no goal, so it cannot run on a schedule`,
-            )
-          : t(
-              `这个流程的第 ${n} 步是审批步骤：这种流程只能由人照着做，建不成目标，不能定时运行`,
-              `Step ${n} of this Procedure is an approval step: such a Procedure is followed by hand and makes no goal, so it cannot run on a schedule`,
-            ),
+      text: t(
+        `${stepNamed(readOnly[1] as string)}会执行动作，「每次运行只读」的定时任务不能用它：取消勾选，或者换一个流程`,
+        `${stepNamed(readOnly[1] as string)} takes an action, so a scheduled task whose runs only read cannot use it: untick “Each run only reads”, or choose another Procedure`,
+      ),
       raw: null,
     };
   }
-  if (problem === "the Procedure has no worker step — a goal's plan runs at least one Worker") {
+  // GO19b (I-G13): the action was published in another definition after the Procedure was.
+  const replaced =
+    /^step "([^"]+)": operation: .* is no longer published in the definition this version of the Procedure was published with — /s.exec(
+      problem,
+    );
+  if (replaced) {
     return {
       text: t(
-        '这个流程没有 Worker 步骤：目标的计划至少要运行一个 Worker，所以它不能定时运行',
-        'This Procedure has no Worker step: a goal’s plan runs at least one Worker, so it cannot run on a schedule',
+        `${stepNamed(replaced[1] as string)}的动作在这个流程发布之后换过定义：先发布这个流程的新版本，再选它`,
+        `The definition of the action of ${inSentence(stepNamed(replaced[1] as string))} was replaced after this Procedure was published: publish a new version of the Procedure first, then choose it`,
       ),
-      raw: null,
+      raw: problem,
     };
   }
   // RS2 (I-BL3): a plan that acts, all of whose checks say they hold already.
   const holdOnly = holdOnlyProblemText(problem, t, procedure?.stepNumbers);
   if (holdOnly !== null) {
+    // A read-only run takes no action, so ticking it does not help a Procedure that has one.
+    const acts = procedure !== null && procedureActions(procedure.steps).length > 0;
     return {
-      text: t(
-        `这个流程现在不能这样定时运行：${holdOnly}先改流程再选它，或者勾选「每次运行只读」。`,
-        `This Procedure cannot run on a schedule like this: ${holdOnly} Change the Procedure first, or tick “Each run only reads”.`,
-      ),
+      text: acts
+        ? t(
+            `这个流程现在不能这样定时运行：${holdOnly}先改流程再选它。`,
+            `This Procedure cannot run on a schedule like this: ${holdOnly} Change the Procedure first.`,
+          )
+        : t(
+            `这个流程现在不能这样定时运行：${holdOnly}先改流程再选它，或者勾选「每次运行只读」。`,
+            `This Procedure cannot run on a schedule like this: ${holdOnly} Change the Procedure first, or tick “Each run only reads”.`,
+          ),
       raw: null,
     };
   }
   const missing = /^step "([^"]+)": WorkerDefinition \S+ does not exist$/.exec(problem);
   if (missing) {
-    const key = missing[1] as string;
-    const n = procedure?.stepNumbers.get(key);
-    const step =
-      n !== undefined
-        ? t(`这个流程的第 ${n} 步`, `Step ${n} of this Procedure`)
-        : t(`流程的步骤 ${key} `, `The Procedure’s step ${key}`);
+    const step = stepNamed(missing[1] as string);
     return {
       text: t(
         `${step}要运行的 Worker 版本在这个工作区里没有：换一个流程，或先在「能力目录」里把那个 Worker 发布出来`,
@@ -845,3 +877,6 @@ export function triggerFormProblem(
     raw: problem,
   };
 }
+
+/** 「Step 2 of …」 within a sentence. */
+const inSentence = (words: string): string => words.charAt(0).toLowerCase() + words.slice(1);

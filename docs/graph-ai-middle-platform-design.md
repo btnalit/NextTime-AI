@@ -33,7 +33,7 @@
 
 - **平台持有目标与推进：已实现。** GoalRun、PlanRevision、StepRun 与推进器（`application/goal`），平台执行的验收，步骤按 WorkerSpec 组合且不增权，规划 Worker 提修订，独立评审，先例，从已发布的 Procedure 生成计划，定时任务到点建目标（`application/trigger`）。概念、不变量、状态机见 §5.10。
 - **平台管理员有自己的 Agent：配置层已实现。** 它在试验工作区探索、起草、试验，提交管理员提案（AdminProposal）；提案按授权分段，工作区段由该工作区 owner、平台段由平台管理员干跑、审阅、应用、回滚，授权扩大项逐项确认。它永远只是提议者，不能扩大自己的权限。
-- **还没有的（目标，不是现状）**：Procedure 的操作步与审批步进目标（GO19，方案先行）；事件触发的 Trigger 与入站事件；管理员 Agent 的代码层（W5 的决策门没过，I-N1 继续有效，它没有写平台代码的能力）；平台段目前只能新建门实例；模型路由。部署始终由维护者执行。各项排在哪见 `global-roadmap-2026-10-16.md` §7 与 `STATUS.md` §3。
+- **还没有的（目标，不是现状）**：事件触发的 Trigger 与入站事件；管理员 Agent 的代码层（W5 的决策门没过，I-N1 继续有效，它没有写平台代码的能力）；平台段目前只能新建门实例；模型路由。部署始终由维护者执行。各项排在哪见 `global-roadmap-2026-10-16.md` §7 与 `STATUS.md` §3。
 
 方案与分阶段验收的出处：`goal-orchestration-and-admin-agent-plan-2026-10-16.md`（那份是方案与待决记录，里面写「提议」的组件以本节和 §5.10 的现状为准）。
 
@@ -159,7 +159,7 @@ Governance Model = Capability / Policy / Approval / Task / Audit
 | **Connection（连接）** | 两个不同的动作。**建立**：某个门实例与某个系统之间的一次受治理的建立，由 agent `request_connection(kind, target)` 或人在「连接系统」页发起，人填地址与凭证，凭证只进门；产生 `Gatekeeper` 实例对象、系统对象与 `connects_to` 边；永久复用。**授权**：让某个用户的入口 agent 能用一个已存在的门是 `connect_gatekeeper`，本质是一条 CapabilityGrant，由 owner 执行。分权落在第二个动作上 |
 | **InterfaceManifest / Operation（接口清单）** | 一个门实例暴露的操作集合。每个 Operation：`name`、`binding`（`http`: 方法 + 路径；`cli`: 命令模板；`mcp`: 工具名；`ssh`: 命令模板或命令模式）、`params_schema`、`mode`（observe / execute）、`blast_radius`、`reversibility`、`auto_approvable`、`await_decision`、`reads/writes` 的 ObjectType、可选的结果映射（JMESPath → 对象身份键与属性）。来源：从 OpenAPI 或 MCP `tools/list` 导入；agent 探索后 `propose_operation`；手写 YAML。**未分类的操作默认 `require_approval`** |
 | **Skill（做法）** | 一份步骤文档（pi skill 格式），写明用哪些 Operation、怎么解析、有什么坑；`draft → published → deprecated`；Worker 结束时可 `propose_skill`，人发布；WorkerDefinition `uses` Skill，容器启动时装载，正文放进 Worker 的系统提示；一次运行的 Skill 合起来太长时，放不下的只列名字、由 Worker 自己打开，并记在运行记录里 |
-| **Procedure（沉淀的流程）** | 跨系统、重复出现的业务流程：有序步骤引用 Operation 与 WorkerDefinition，含审批步与验证步；由成功的 Task 沉淀（`propose_procedure`），人发布。**现状**：Procedure 是计划的模板，没有单独的 Workflow 引擎；步骤有四种（`worker`、`operation`、`approval`、`verify`），只由 `worker` 步与 `verify` 步组成的已发布版本可以生成目标的计划（`fromProcedure`），带 `operation` 步或 `approval` 步的生成不了，入口只能在对话里照着一步步做（GO19 补这个缺口，未实现） |
+| **Procedure（沉淀的流程）** | 跨系统、重复出现的业务流程：有序步骤引用 Operation 与 WorkerDefinition，含审批步与验证步；由成功的 Task 沉淀（`propose_procedure`），人发布。**现状**：Procedure 是计划的模板，没有单独的 Workflow 引擎；步骤有四种（`worker`、`operation`、`approval`、`verify`），四种都能进目标的计划（`fromProcedure`，GO19）：`operation` 步由平台执行，`approval` 步是等人决定的检查点，`verify` 步变成验收检查。仍然只能由入口在对话里照着一步步做的已发布版本有三种：没有 `worker` 步、也没有会执行的 `operation` 步；含只查看的 `operation` 步；含 `operation` 步、发布时没有记下它的定义（再发布一次就行） |
 | **invoke_worker** | `invoke_worker(definition@version, input, wait, timeout) → result | task_id`；入口 agent 调用时子 Handle 是自身 Handle 的衰减且继承 `on_behalf_of` |
 | **Gatekeeper** | 通用传输种类的一个实例：`http` / `mcp` / `cli` / `ssh`（后续 `db` / `browser`），加一份接口清单与一份凭证。协议 `describe_operations / observe / simulate / apply / revert / health`；`ssh` 与 `cli` 类另带命令策略表（模式 → 只读 / 执行 / 影响半径）；凭证两种：共享 / ConnectedAccount，按 `on_behalf_of` 取用。**门不是逐系统写的代码** |
 | **ConnectedAccount** | 某 Principal 在某 Gatekeeper 的个人凭证引用，只存在 Gatekeeper 内；Gatekeeper 按 `on_behalf_of` 取用 |
@@ -332,7 +332,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 | I-P1–I-P4 | 能力包 | `s10-evolution-plan-2026-10-04.md` §3.3 |
 | I-E1–I-E4、I-N1 | 评测、非进化（I-N1 只有这一条） | `s10-evolution-plan-2026-10-04.md` §3.3 |
 | I-G1–I-G9、I-AB1 | 目标级执行 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3、§4.6；本文 §5.10.4 有摘要 |
-| I-G10–I-G16 | 目标里的操作步与审批步。审批步已由内核执行，入口已开（GO19a）；操作步的请求由数据库把关、定义钉在计划里，推进器执行它（GO19b-2），写出来的计划和规划器的修订都收（GO19b-4 第三片），从流程生成的计划还不收 | `procedure-steps-in-goals-design-2026-12-22.md` §6；本文 §5.10.4 有摘要 |
+| I-G10–I-G16 | 目标里的操作步与审批步。审批步已由内核执行，入口已开（GO19a）；操作步的请求由数据库把关、定义钉在计划里，推进器执行它（GO19b-2），写出来的计划、规划器的修订和从流程生成的计划都收（GO19b-4） | `procedure-steps-in-goals-design-2026-12-22.md` §6；本文 §5.10.4 有摘要 |
 | I-G17–I-G20 | 事后反证 | `goal-refutation-design-2026-12-23.md` §3.2；本文 §5.10.4 有摘要 |
 | I-A1–I-A8 | 管理员 Agent 与变更计划 | `goal-orchestration-and-admin-agent-plan-2026-10-16.md` §3.3 |
 | I-PI1–I-PI8 | 管理员 Agent 建议装能力包 | `admin-agent-packs-design-2026-11-06.md` §3 |
@@ -442,7 +442,7 @@ GoalRun、PlanRevision、StepRun、规划轮、验收检查、ChangeSegment、Ad
 
 审批步（出处：`procedure-steps-in-goals-design-2026-12-22.md` §6）：只有 Worker 步有 Task，`step_runs.kind` 由触发器按计划条目写、之后不可变，给别的步骤建 Task 由数据库拒绝（I-G10）；审批步只随它这次尝试的 StepApproval 动：批准才成功，被拒或到期才失败，决定的必须是当时有权的在用成员，凭本人写明这个目标的 Decision，到期时间过了不再收（I-G15）——由 `step_approvals_guard`、`step_runs_approval_guard`、`step_runs_withdraw_approval` 三个触发器守，巡检各有计数。谁持有那个门的范围由决定那一刻的能力判断（I14），数据库不重算。
 
-操作步（出处同上，§12「GO19b-2」两片）：由推进器以平台的来源、在请求人的授权锁下调和 `request_action` 同一个函数建请求，没有 Worker。写出来的计划（`propose_goal`、`revise_goal`）和规划器的修订收它，从流程生成的计划还不收；规划器新增、改动或去掉一个操作步一律是大修订，等请求人决定。平台发起的 ActionRequest 只能是某个目标的请求人名下、正在跑且不是只读的目标里、正要开始的那个操作步的那一次尝试，且门、Operation 与定义摘要就是计划条目写的（I-G11、I-G13，`action_requests_platform_guard` 触发器加来源的 CHECK）；每次尝试至多一条（I-G12，部分唯一索引）；操作步开始时记下它用的请求，那条请求没跑成就不能成功（`step_runs_operation_guard`）。计划条目里的摘要由内核写（`validatePlan`），修订里原样保留的条目不重钉。从流程生成的计划带的是那个流程版本发布时的定义（`procedures.pinned_operations`，只在发布时写、之后不可变）；现在发布的已经不是它，计划就被拒，到点的定时任务记 `operation_changed`，直到流程发布新版本。
+操作步（出处同上，§12「GO19b-2」两片）：由推进器以平台的来源、在请求人的授权锁下调和 `request_action` 同一个函数建请求，没有 Worker。写出来的计划（`propose_goal`、`revise_goal`）、规划器的修订和从流程生成的计划都收它；规划器新增、改动或去掉一个操作步一律是大修订，等请求人决定。平台发起的 ActionRequest 只能是某个目标的请求人名下、正在跑且不是只读的目标里、正要开始的那个操作步的那一次尝试，且门、Operation 与定义摘要就是计划条目写的（I-G11、I-G13，`action_requests_platform_guard` 触发器加来源的 CHECK）；每次尝试至多一条（I-G12，部分唯一索引）；操作步开始时记下它用的请求，那条请求没跑成就不能成功（`step_runs_operation_guard`）。计划条目里的摘要由内核写（`validatePlan`），修订里原样保留的条目不重钉。从流程生成的计划带的是那个流程版本发布时的定义（`procedures.pinned_operations`，只在发布时写、之后不可变）；现在发布的已经不是它，计划就被拒，到点的定时任务记 `operation_changed`，直到流程发布新版本。
 
 事后反证（出处：`goal-refutation-design-2026-12-23.md` §3.2）：反证不改结论，只能指向记成达成的目标（I-G17）；只由请求人本人经人工通道给出和撤回（I-G18）；只增，给出后不可改不可删，只能撤回一次，同一目标同时至多一条未撤回的（I-G19）——这三条由 `goal_refutations_guard` 触发器与部分唯一索引守，巡检各有一条计数；凡是把目标结果当「做成了」来用的读取都穿过未撤回的反证（I-G20）：先例读成负面，达成率、`find_workers` 与 `find_procedures` 的提示、组合候选按请求人的「没达成」计，用量统计另给 `refuted` 个数；读目标结果的内核文件都登记在 `scripts/guards/goal-outcome-readers-baseline.json`，由守卫核对。
 
@@ -511,7 +511,6 @@ running | paused | verifying ──cancel──▶ cancelling ──▶ cancelle
 
 | 项 | 现状 | 出处 |
 |----|------|------|
-| Procedure 的 `operation` 步与 `approval` 步进目标（GO19） | 带这两种步骤的 Procedure 生成不了计划 | 路线图 §7；方案 `procedure-steps-in-goals-design-2026-12-22.md`（分叉已定，2026-12-23 起分批实现；写出来的计划两种步骤都收、都执行；从流程生成的计划还不收，等 GO19b-4 最后一片） |
 | 事件触发的 Trigger、入站事件 | 只有到点触发 | 同上 |
 | 系统强制「多步必须走目标」 | 只是入口提示词里的规则；先出读数（AN5） | 同上 |
 | GoalRun、Trigger 投影进图 | 没有；它们在 `goal` 模块的表里（§4） | 同上 |
@@ -972,7 +971,7 @@ sequenceDiagram
 - 接续不算多步：一个 Task 接近 token 预算而交接里还有没做完的事，由平台换一个 Task 接着做，仍是同一件事（接续链）。没有进展，或没做完的清单和上一段一样，接续链就结束，不再续。
 - **现状**：「多步必须走目标」是入口提示词里的规则（`ontology/entry-agent.yaml`），内核不拒绝连续的 `invoke_worker`。要不要升成系统约束，等直接委派占比的读数（路线图 §7 的 AN5）。
 
-**沉淀成流程**：一件事第一次作为直接委派或目标跑通后，`propose_procedure` 提议，人发布。**现状的缺口**：只有全由 `worker` 步与 `verify` 步组成的 Procedure 能生成目标的计划；带 `operation` 步或 `approval` 步的生成不了，入口只能在对话里照着它一步步做（GO19，未实现）。代码里没有单独的 Workflow 引擎。
+**沉淀成流程**：一件事第一次作为直接委派或目标跑通后，`propose_procedure` 提议，人发布。**现状**：四种步骤的 Procedure 都能生成目标的计划，也能定时运行（GO19）；没有步骤可以执行的、含只查看的 `operation` 步的、发布时没有记下操作定义的，入口只能在对话里照着它一步步做（见 §5.1 的 Procedure 一行）。代码里没有单独的 Workflow 引擎。
 
 **定时**：定时任务到点按一个 Procedure 版本或一段话建目标，不经入口 agent，不起 Turn（§5.1.4、§5.10）。
 
@@ -990,7 +989,7 @@ sequenceDiagram
 
 **报销：提交并推进一张报销单。** OA 系统用 `http` 或 `mcp` 门接入，凭证种类是 ConnectedAccount，每个用户绑定自己的 OA 账号，门按 `on_behalf_of` 取用，所以报销单以本人身份提交。申请人上传发票作为对话附件（artifact），入口 agent 委派 Worker 填单并 `request_action(oa.expense.submit)`；审批卡片按范围路由到财务 operator 的对话；执行后回写 `ExpenseClaim` 对象与状态 Fact。跑通两次后沉淀为 Procedure：校验发票 → 填单 → 提交 → 等财务批 → 回写通知。
 
-**排班：每周生成排班表。** HR 系统（`http`）提供人员与可用时间，规则在知识库（`ragflow` 门），排班结果写回 HR 并经消息门通知。第一次是委派任务；成功后 `propose_procedure` 固化为五步（拉人员、拉规则、生成、写回需 HR owner 批、通知）；再配一个定时任务，每周一按这个 Procedure 的版本建一个目标，写回那一步的 ActionRequest 照样等 HR owner 批。**现状**：这要求五步都写成 `worker` 步或 `verify` 步；把「HR owner 批」写成单独的 `approval` 步的 Procedure 今天生成不了目标（GO19）。图里留下 `Staff / Shift / Rule` 对象与每周的 Decision，下次任何人问「为什么小王排了周三夜班」，`explain` 给出规则与证据。
+**排班：每周生成排班表。** HR 系统（`http`）提供人员与可用时间，规则在知识库（`ragflow` 门），排班结果写回 HR 并经消息门通知。第一次是委派任务；成功后 `propose_procedure` 固化为五步（拉人员、拉规则、生成、写回需 HR owner 批、通知）；再配一个定时任务，每周一按这个 Procedure 的版本建一个目标，写回那一步的 ActionRequest 照样等 HR owner 批。**现状**：写回可以是 `worker` 步，也可以是由平台执行的 `operation` 步（GO19）。「HR owner 批」也可以另写成一个 `approval` 步，即检查点：它只决定目标往不往下走，不批准动作；写回那一步要不要审批，仍看那道门上的审批规则。图里留下 `Staff / Shift / Rule` 对象与每周的 Decision，下次任何人问「为什么小王排了周三夜班」，`explain` 给出规则与证据。
 
 三个场景用的是同一套机制：通用门 + 接口清单 + §8.5 的编排 + 按范围路由的审批 + 结果契约写回图。不同的只是本体模块（运维资产、库存、报销、排班各一份）与清单。
 

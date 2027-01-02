@@ -18,6 +18,8 @@ import { useRoleCan } from '../../hooks/useRoleCan.js';
 import { unexpectedBaselines } from '../../lib/check-baselines.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import type { ErrorOverrides } from '../../lib/errors.js';
+import { actionKindTagText } from '../../lib/format.js';
+import { actionRan } from '../../lib/goal-action-draft.js';
 import {
   type GoalViewer,
   type OverriddenCheck,
@@ -29,6 +31,7 @@ import {
   verificationRoundOnResume,
 } from '../../lib/goal-actions.js';
 import { deliverableName } from '../../lib/goal-deliverable.js';
+import { liveRuns } from '../../lib/goal-plan-draft.js';
 import {
   mayDecidePlannerProposal,
   pendingPlannerProposal,
@@ -88,6 +91,9 @@ export interface GoalOperationsBarProps {
   /** A dialog closed whose button is no longer offered, so there is nothing to give focus back to. */
   readonly onButtonGone?: () => void;
 }
+
+/** How long a refusal waits for the page to be read again: after that it is said all the same. */
+const REREAD_WAIT_MS = 5_000;
 
 type OpenOp =
   | 'confirm'
@@ -227,7 +233,10 @@ export function GoalOperationsBar({
     try {
       return await http.call<GoalOperationResultWire>('confirm_goal', params);
     } catch (error) {
-      if (error instanceof HttpError && error.code === 'invalid_params') await onReread();
+      if (error instanceof HttpError && error.code === 'invalid_params') {
+        const waited = new Promise<void>((done) => setTimeout(done, REREAD_WAIT_MS));
+        await Promise.race([onReread(), waited]);
+      }
       throw error;
     }
   };
@@ -269,7 +278,7 @@ export function GoalOperationsBar({
       step.kind === 'approval' ? [step] : [],
     );
     const actions = planActionsSentence(goal.planRevision.plan, goal.planRevision.hints, t);
-    const hintLines = planHintLines(goal.planRevision.hints, t, gateNames, 'proposed');
+    const hintLines = planHintLines(goal.planRevision.hints, t, gateNames, 'proposed', true);
     const note = (text: string) => `${t('注意：', 'Note: ')}${text}`;
     // Legacy 454: a plan made from a Procedure — what it was started with, and which acceptance
     // check will come back to the requester and why.
@@ -355,9 +364,13 @@ export function GoalOperationsBar({
             ...(source && parameters.length > 0
               ? [
                   t(
-                    `用这些启动参数从流程 ${source.name} v${source.version} 生成：${parameters.map((row) => planSourceParameterText(row, t)).join('，')}`,
-                    `Made from the Procedure ${source.name} v${source.version} with: ${parameters.map((row) => planSourceParameterText(row, t)).join(', ')}`,
+                    `从流程 ${source.name} v${source.version} 生成，启动参数如下`,
+                    `Made from the Procedure ${source.name} v${source.version}, with these start parameters`,
                   ),
+                  ...parameters.map((row) => {
+                    const text = planSourceParameterText(row, t);
+                    return t(`启动参数：${text}`, `Start parameter: ${text}`);
+                  }),
                 ]
               : []),
             ...(source?.confirmCheck && confirmOrigin
@@ -1108,9 +1121,25 @@ function ResumeConfirm({
   const verification = verificationRoundOnResume(goal);
   const filesStep = stepFilesPauseStep(goal);
   const bindingStep = bindingPauseStep(goal);
+  const starts = revisionActionLines(goal.planRevision, gateNames, t);
+  const runs = liveRuns(goal);
+  const asked = [...runs.values()].filter(
+    (step) =>
+      step.kind === 'operation' &&
+      step.actions.some((action) => action.status === 'pending_approval'),
+  ).length;
   const impact: ImpactLine[] = [
     // GO19b: pressing this is what sets the plan's actions going.
-    ...revisionActionLines(goal.planRevision, gateNames, t),
+    ...starts,
+    // One asked for before the pause is not among those: resuming changes nothing of it.
+    ...(asked > 0
+      ? [
+          t(
+            `${starts.length > 0 ? '另有' : '有'} ${asked} 个动作已经发起，还在等审批`,
+            `${asked} ${starts.length > 0 ? 'more ' : ''}${asked === 1 ? 'action has' : 'actions have'} been asked for and still ${asked === 1 ? 'waits' : 'wait'} for approval`,
+          ),
+        ]
+      : []),
     ...(verification !== null
       ? [
           t(
@@ -1161,6 +1190,22 @@ function ResumeConfirm({
         ]
       : []),
   ];
+  // GO19b: what trying a step again comes to when it is an action. One that ran is only looked at
+  // again (the kernel's `startOperation`).
+  const retriedAction = (key: string): string | null => {
+    const step = goal.planRevision.plan.steps.find((entry) => entry.key === key);
+    if (step?.kind !== 'operation') return null;
+    const name = actionKindTagText(step.operation.name);
+    return actionRan(runs.get(key)) === 'ran'
+      ? t(
+          `动作 ${name} 已经执行过：只重新核对，不再执行`,
+          `its action ${name} ran already: only checked again, not run again`,
+        )
+      : t(
+          `会再次提出动作 ${name}，要不要人审批按门上的规则`,
+          `asks for its action ${name} again; the gate’s rules decide whether somebody has to approve it`,
+        );
+  };
   // What the person ticked or unticked. Where only checkpoints did not pass, resuming without asking
   // again stops at them at once, so they start ticked (UX seat on #1970).
   const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(new Map());
@@ -1201,6 +1246,9 @@ function ResumeConfirm({
               <span className="mono">{key}</span>
               {checkpoints.has(key) ? (
                 <span className="text-3">{t('检查点，再问一次', 'checkpoint: ask again')}</span>
+              ) : null}
+              {retriedAction(key) !== null ? (
+                <span className="text-3">{retriedAction(key)}</span>
               ) : null}
             </label>
           ))}

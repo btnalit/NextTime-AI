@@ -59,21 +59,10 @@ import type { ResolvedCaller } from './resolve-caller.js';
  *     is refused — when proposed, when confirmed, when a scheduled task is made or resumed, and when
  *     one comes due, whose creator is told — until the Procedure has a new version.
  *   - No scheduled task that only reads runs one.
- *   - Until GO19b-4 opens it (`goal/open-procedure-steps.ts`), none of this can be reached: `door`
- *     opens it for the cases of what it will do.
  *
  * What a Procedure expands to step by step is `goal/from-procedure-steps.test.ts`'s; how the goal runs
  * its operation steps, `goal-step-operation-runs.integration.test.ts`'s.
  */
-const door = vi.hoisted(() => ({ open: false }));
-vi.mock('../goal/open-procedure-steps.js', async (original) => {
-  const kept = await original<typeof import('../goal/open-procedure-steps.js')>();
-  return {
-    procedureStepIsOpen: (step: Pick<ProcedureStep, 'kind'>) =>
-      door.open || kept.procedureStepIsOpen(step),
-  };
-});
-
 const DATABASE_URL = process.env.DATABASE_URL;
 const KERNEL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const MIGRATIONS_DIR = path.join(KERNEL_ROOT, 'migrations');
@@ -261,6 +250,15 @@ describe.runIf(DATABASE_URL !== undefined)(
           where workspace_id = $1 and id = $2 and version = $3`,
         [workspaceId, procedureId, version],
       );
+    /** Its row as `list_procedures` answers it. */
+    const listed = async (of: Pick<Version, 'procedureId' | 'version'>) => {
+      const { items } = await call<{
+        items: readonly { id: string; version: number; operations?: unknown }[];
+      }>('list_procedures', { limit: 200 });
+      const item = items.find(({ id, version }) => id === of.procedureId && version === of.version);
+      if (!item) throw new Error('list_procedures does not list it');
+      return item;
+    };
     const makesGoal = async (of: Version) => {
       const { name } = await stored(of);
       const { items } = await call<{
@@ -326,6 +324,14 @@ describe.runIf(DATABASE_URL !== undefined)(
           where a.workspace_id = $1 and s.goal_run_id = $2`,
         [workspaceId, goalRunId],
       );
+
+    /** What a request's reader is told of the plan its step is in. */
+    const plannedOf = async (actionRequestId: string | undefined) => {
+      const action = await call<{ fromGoalStep?: { planned?: unknown } }>('get_action', {
+        actionRequestId,
+      });
+      return action.fromGoalStep?.planned;
+    };
 
     const scheduled = (of: Version, fields: Record<string, unknown> = {}) => ({
       name: 'Nightly renewal',
@@ -397,7 +403,6 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     beforeEach(async () => {
-      door.open = true;
       replace = `cert.replace-${randomUUID().slice(0, 8)}`;
       await publish(operation(replace));
     });
@@ -453,6 +458,11 @@ describe.runIf(DATABASE_URL !== undefined)(
           { stepIndex: 3, mode: 'execute', ...second },
         ];
         expect(row.pinnedOperations).toEqual(pins);
+        // What it is read with: the versions, and whether each acts — never the digest.
+        expect((await listed(made)).operations).toEqual([
+          { stepIndex: 1, operationVersion: 1, acts: true },
+          { stepIndex: 3, operationVersion: 2, acts: true },
+        ]);
         expect(procedureDraftDigest(row)).toBe(made.draftDigest);
 
         // Another definition since changes nothing of it; the next version has it.
@@ -495,6 +505,9 @@ describe.runIf(DATABASE_URL !== undefined)(
             steps: [act()],
           }),
         );
+        expect(await listed({ procedureId: draft.id, version: draft.version })).not.toHaveProperty(
+          'operations',
+        );
         await expect(pin({ procedureId: draft.id }, '[]')).rejects.toThrow(
           /procedures_pinned_operations_published/,
         );
@@ -513,6 +526,7 @@ describe.runIf(DATABASE_URL !== undefined)(
               bindings: [
                 { to: 'site', from: '$params', path: 'site' },
                 { to: 'host', from: 'scan', path: 'host' },
+                { to: 'reload.after', from: 'scan', path: 'host' },
               ],
             }),
             { kind: 'verify', description: 'The site answers with the new certificate.' },
@@ -571,8 +585,17 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(request).toMatchObject({
           actor_runtime: 'platform',
           operation_digest: digest,
-          params: { site: 'main', host: 'web-7' },
+          params: { site: 'main', host: 'web-7', reload: { after: 'web-7' } },
         });
+        // Whoever decides the action reads when its plan was confirmed, and what that could not show:
+        // the host the Worker found, not the site it was proposed with (§14).
+        const { confirmedAt } = await call<{ confirmedAt: string | null }>('get_goal', {
+          goalRunId,
+        });
+        expect(confirmedAt).not.toBeNull();
+        // A value put inside a param is told as that param, which is what the card lists.
+        const settledSince = ['host', 'reload'];
+        expect(await plannedOf(request?.id)).toEqual({ confirmedAt, settledSince });
         await as(ownerId, (client) =>
           startActionRequestExecution(client, workspaceId, request?.id as string),
         );
@@ -586,6 +609,18 @@ describe.runIf(DATABASE_URL !== undefined)(
           status: 'completed',
           outcome: 'achieved',
         });
+
+        // Had the platform adopted that version on its own, nobody would have confirmed it.
+        await raw(
+          `insert into goal_planning_rounds
+             (workspace_id, goal_run_id, based_on_revision, step_run_id, step_attempt,
+              failure_category, kind, status, revision, revision_class, settled_at)
+           select s.workspace_id, s.goal_run_id, 1, s.id, 1, 'transient', 'autonomous', 'applied', 1,
+                  'minor', now()
+             from step_runs s where s.workspace_id = $1 and s.goal_run_id = $2 and s.step_key = 'scan'`,
+          [workspaceId, goalRunId],
+        );
+        expect(await plannedOf(request?.id)).toEqual({ confirmedAt: null, settledSince });
       });
 
       it('says which steps written after a checkpoint do not wait for it, another that does notwithstanding (GO19b-4)', async () => {
@@ -681,6 +716,9 @@ describe.runIf(DATABASE_URL !== undefined)(
           procedureId: made.procedureId,
         });
         expect(await makesGoal(next)).toBe(false);
+        expect((await listed(next)).operations).toEqual([
+          { stepIndex: 1, operationVersion: 2, acts: false },
+        ]);
         expect(await problemsOf('propose_goal', proposal(next))).toEqual([
           expect.stringMatching(/^Procedure step 2 calls ".+", which is observe-class — /),
         ]);
@@ -690,6 +728,8 @@ describe.runIf(DATABASE_URL !== undefined)(
         const made = await procedure([act()]);
         await forgetPins(made);
         expect(await makesGoal(made)).toBe(false);
+        // Not recorded, which is not the same as: nothing could be read (below).
+        expect((await listed(made)).operations).toBeNull();
         expect(await problemsOf('propose_goal', proposal(made))).toEqual([
           expect.stringMatching(/does not record which definition .* publish a new version/),
         ]);
@@ -706,6 +746,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         // Apart from a version published before this was recorded, which has nothing at all.
         expect((await stored(made)).pinnedOperations).toEqual([]);
         expect(made.published).toMatchObject({ operations: [] });
+        expect((await listed(made)).operations).toEqual([]);
         expect(await makesGoal(made)).toBe(false);
         const unread = [
           expect.stringMatching(
@@ -813,7 +854,103 @@ describe.runIf(DATABASE_URL !== undefined)(
           { triggerId: trigger.id },
         );
         expect(run).toMatchObject({ outcome: 'started', failure: null });
+        // Nobody confirmed this run's plan, and the action's approval does not say that somebody did.
+        await advance(run.goalRunId);
+        const [request] = await requestsOf(run.goalRunId);
+        expect(await plannedOf(request?.id)).toEqual({ confirmedAt: null, settledSince: [] });
         await park(run.goalRunId);
+      });
+
+      it('says when its requester first accepted a version of the plan with the action in it, and never that a version nobody read was (GO19b-4)', async () => {
+        const made = await procedure([
+          act({ key: 'kept', dependsOn: [] }),
+          act({ key: 'changed', dependsOn: [], params: { host: 'web-2' } }),
+        ]);
+        const plannedFor = async (goalRunId: string, host: string) => {
+          const found = (await requestsOf(goalRunId)).filter(
+            ({ params }) => (params as { host: string }).host === host,
+          );
+          expect(found).toHaveLength(1);
+          const planned = (await plannedOf(found[0]?.id)) as { confirmedAt: string | null };
+          return planned.confirmedAt;
+        };
+        const decidedAt = async (goalRunId: string, revision: number) => {
+          const [row] = await raw<{ decided_at: Date }>(
+            `select decided_at from plan_revisions
+              where workspace_id = $1 and goal_run_id = $2 and revision = $3`,
+            [workspaceId, goalRunId, revision],
+          );
+          return row?.decided_at.toISOString();
+        };
+        /** The requester's own revision: only `changed` is called with another host. */
+        const revise = async (goalRunId: string, basedOnRevision: number, host: string) => {
+          const plan = await planOf(goalRunId);
+          await call('revise_goal', {
+            goalRunId,
+            basedOnRevision,
+            plan: {
+              ...plan,
+              steps: plan.steps.map((step) =>
+                step.key === 'changed' ? { ...step, params: { host } } : step,
+              ),
+            },
+          });
+        };
+
+        const trigger = await call<{ id: string }>('create_trigger', scheduled(made));
+        const { goalRunId } = await call<{ goalRunId: string }>('run_trigger_now', {
+          triggerId: trigger.id,
+        });
+        await call('pause_trigger', { triggerId: trigger.id });
+        await advance(goalRunId);
+        expect(await plannedFor(goalRunId, 'web-1')).toBeNull();
+        await call('pause_goal', { goalRunId });
+        await revise(goalRunId, 1, 'web-3');
+        await revise(goalRunId, 2, 'web-4');
+        await call('resume_goal', { goalRunId });
+        await advance(goalRunId);
+        const [second, third] = [await decidedAt(goalRunId, 2), await decidedAt(goalRunId, 3)];
+        // One step of it kept through both, one written anew by each, one the first of them took out.
+        expect(await plannedFor(goalRunId, 'web-1')).toBe(second);
+        expect(await plannedFor(goalRunId, 'web-4')).toBe(third);
+        expect(await plannedFor(goalRunId, 'web-2')).toBeNull();
+
+        // Who wrote a version does not matter, only who accepted it: the goal planner's that the
+        // requester took is theirs, one the platform took on its own is nobody's.
+        const plannersRound = (status: 'proposed' | 'applied', attempt: number) =>
+          raw(
+            `insert into goal_planning_rounds
+               (workspace_id, goal_run_id, based_on_revision, step_run_id, step_attempt,
+                failure_category, kind, status, revision, revision_class, settled_at)
+             select s.workspace_id, s.goal_run_id, 2, s.id, $4, 'transient', 'autonomous', $3, 3,
+                    'minor', now()
+               from step_runs s
+              where s.workspace_id = $1 and s.goal_run_id = $2 and s.step_key = 'kept'`,
+            [workspaceId, goalRunId, status, attempt],
+          );
+        await plannersRound('proposed', 1);
+        expect(await plannedFor(goalRunId, 'web-4')).toBe(third);
+        await plannersRound('applied', 2);
+        expect(await plannedFor(goalRunId, 'web-4')).toBeNull();
+        expect(await plannedFor(goalRunId, 'web-1')).toBe(second);
+        await park(goalRunId);
+
+        // A goal somebody confirmed: as of then, whatever was revised since.
+        const own = await propose(made);
+        await call('confirm_goal', { goalRunId: own, revision: 1 });
+        await advance(own);
+        await call('pause_goal', { goalRunId: own });
+        await revise(own, 1, 'web-5');
+        await call('resume_goal', { goalRunId: own });
+        await advance(own);
+        const { confirmedAt } = await call<{ confirmedAt: string | null }>('get_goal', {
+          goalRunId: own,
+        });
+        expect(confirmedAt).not.toBeNull();
+        expect(await plannedFor(own, 'web-1')).toBe(confirmedAt);
+        expect(await plannedFor(own, 'web-2')).toBe(confirmedAt);
+        expect(await plannedFor(own, 'web-5')).toBe(await decidedAt(own, 2));
+        await park(own);
       });
 
       it('still fails `plan_refused` for anything else the plan is refused for', async () => {
@@ -879,24 +1016,6 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(JSON.stringify(refused)).not.toContain(FAKE);
         expect(await count()).toEqual(before);
       });
-    });
-
-    describe('until GO19b-4 opens it', () => {
-      it.each([
-        ['operation', () => act({ params: undefined })],
-        ['approval', () => approval],
-      ] as const)(
-        'a Procedure with an %s step is published, its definitions recorded, and makes no goal by any way',
-        async (kind, step) => {
-          door.open = false;
-          const made = await procedure([work(), step()]);
-          expect((await stored(made)).pinnedOperations === null).toBe(kind === 'approval');
-          expect(await makesGoal(made)).toBe(false);
-          const closed = [expect.stringMatching(`^Procedure step 2 is an ${kind} step — `)];
-          expect(await problemsOf('propose_goal', proposal(made))).toEqual(closed);
-          expect(await problemsOf('create_trigger', scheduled(made))).toEqual(closed);
-        },
-      );
     });
   },
 );

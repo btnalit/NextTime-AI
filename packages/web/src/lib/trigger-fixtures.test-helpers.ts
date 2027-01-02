@@ -116,6 +116,38 @@ export function procedureRow(overrides: Partial<ProcedureSummaryWire> = {}): Pro
   };
 }
 
+export const GATE_ID = '00000000-0000-4000-8000-0000000000aa';
+
+/** GO19b: a Trigger's action that runs `procedureRow`'s Procedure at `version`. */
+export function procedureAction(
+  version = 2,
+  parameters: Record<string, unknown> | null = null,
+): Extract<TriggerWire['action'], { kind: 'procedure' }> {
+  return {
+    kind: 'procedure',
+    procedureId: PROCEDURE_ID,
+    procedureName: '巡检',
+    version,
+    parameters,
+  };
+}
+
+/** GO19b: that Procedure at `version`, looking first and then restarting a service on gate
+ *  `web-gate` ({@link GATE_NAMES}). */
+export function actingProcedureRow(version = 2): ProcedureSummaryWire {
+  return procedureRow({
+    version,
+    steps: [
+      { kind: 'worker', definitionId: WORKER_ID, version: 1, key: 'scan' },
+      { kind: 'operation', gatekeeperId: GATE_ID, operationName: 'svc.restart', key: 'act' },
+    ],
+    operations: [{ stepIndex: 1, operationVersion: 1, acts: true }],
+  });
+}
+
+/** What `list_gatekeepers` answers for {@link GATE_ID}. */
+export const GATE_NAMES = { items: [{ id: GATE_ID, name: 'web-gate' }] };
+
 export const WORKER_ID = '00000000-0000-4000-8000-0000000000b1';
 
 /** C-006 TR3c: a new Trigger an entry agent proposed for `CREATOR` — `proposed`, no revision in

@@ -2,6 +2,7 @@ import { visibleLines, visibleText } from '@nexttime/shared';
 import type { ReactNode } from 'react';
 import { prettyJsonVisible, redactSensitive } from '../../lib/format.js';
 import { useT } from '../../lib/i18n.js';
+import { type PlannedAction, settledSinceText } from '../../lib/planned-action.js';
 
 /** A string reads as itself, unless that would hide what it is: `"30"` beside the number 30, an
  *  empty one, or one with spaces at an end keeps its JSON quotes. */
@@ -50,9 +51,16 @@ function ShownText({ text }: { readonly text: string }) {
  * components/approvals/ApprovalParams (docs/console/modules-design-2026-12-24.md 11.6): the
  * request's parameters as a table, one row for each — what the gate will be called with, for the
  * person deciding. The same masking and the same visible escapes as the JSON block it replaces; a
- * nested value stays JSON.
+ * nested value stays JSON. GO19b: of a goal's operation step, `planned` marks each value the plan
+ * could not show.
  */
-export function ApprovalParams({ params }: { readonly params: Readonly<Record<string, unknown>> }) {
+export function ApprovalParams({
+  params,
+  planned,
+}: {
+  readonly params: Readonly<Record<string, unknown>>;
+  readonly planned?: PlannedAction | undefined;
+}) {
   const t = useT();
   const shown = redactSensitive(params) as Readonly<Record<string, unknown>>;
   return (
@@ -78,6 +86,11 @@ export function ApprovalParams({ params }: { readonly params: Readonly<Record<st
                     }
                   />
                 </div>
+                {planned?.settledSince.includes(name) ? (
+                  <div className="text-small text-2" data-testid="approval-param-settled-since">
+                    {settledSinceText(t)}
+                  </div>
+                ) : null}
               </td>
             </tr>
           ))}

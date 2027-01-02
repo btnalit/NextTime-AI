@@ -592,13 +592,13 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await goalCount()).toBe(before);
       });
 
-      it('an approval or operation step, which it keeps for following by hand', async () => {
+      it('only checkpoints and checks, which it keeps for following by hand', async () => {
         const procedure = await publishedProcedure([
-          workerStep({ key: 'prepare' }),
           { kind: 'approval', description: 'The site owner agrees.' },
+          { kind: 'verify', description: 'The notice is up.' },
         ]);
         expect(await problemsOf(proposalFrom({ procedureId: procedure.procedureId }))).toEqual([
-          expect.stringMatching(/^Procedure step 2 is an approval step — /),
+          "the Procedure has no step that runs a Worker or takes an action — a goal's plan has at least one",
         ]);
       });
 

@@ -110,9 +110,9 @@
         { "id": "GO19b-1", "plan": "A8", "what": "操作步：共用的受治理请求函数（R3）；验收带一条测试：参数里有遮蔽标记时停下等人", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19a-2"], "mergedIn": 2047 },
         { "id": "GO19b-2", "plan": "A8", "what": "操作步第二片：数据库把关（#2052）与推进器执行（#2058），同一版发出", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19b-1"], "mergedIn": 2058 },
         { "id": "GO19b-3", "plan": "A8", "what": "操作步第三片：从流程生成的目标可以有操作步和检查点，入口还关着", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19b-2"], "mergedIn": 2061 },
-        { "id": "GO19b-4", "plan": "A8", "what": "操作步第四片，分三个 PR：#2061 评审留下的几条（#2064 已合入）；审批提示、检查点卡片、平台动作的卡片回到原对话；打开入口，控制台跟上", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19b-3"] },
-        { "id": "GO19-p", "plan": "A8", "what": "GO19 的流程一侧", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19b-4"] },
-        { "id": "GO19-v", "plan": "A8", "what": "GO19 的目标场景（S17 起）", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19-p"] },
+        { "id": "GO19b-4", "plan": "A8", "what": "操作步第四片，分四个 PR：#2061 评审留下的几条（#2064）；确认前说清动作要不要人批、检查点卡片（#2066）；手写计划和规划器（#2067）；流程和定时任务，入口全部打开，控制台跟上", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19b-3"] },
+        { "id": "GO19-p", "plan": "A8", "what": "GO19 的提示词：入口与规划器的规则已随 GO19b-4 改好，只剩一轮真实模型，和发版回归同一轮", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19b-4"] },
+        { "id": "GO19-v", "plan": "A8", "what": "GO19 的目标场景（S19 起）", "design": "docs/procedure-steps-in-goals-design-2026-12-22.md", "needs": ["GO19-p"] },
         { "id": "RS4", "plan": "A9", "what": "RS4 与 AN5：三个读模型", "needs": ["RS2", "RS3"], "mergedIn": 2055, "design": "docs/goal-stats-read-models-design-2027-01-01.md" }
       ]
     },

@@ -242,7 +242,7 @@ describe('Procedure as a plan template (S11 GO5d-2)', () => {
     ).toBe(false);
   });
 
-  it('GO19: an operation or approval step may say what plan step it becomes, read but not proposed', () => {
+  it('GO19: an operation or approval step may say what plan step it becomes, and is proposed so', () => {
     const steps = [
       {
         kind: 'operation',
@@ -273,7 +273,10 @@ describe('Procedure as a plan template (S11 GO5d-2)', () => {
         { kind: 'approval', description: 'Go on?' },
       ),
     ).toBe(true);
-    for (const step of steps) expect(proposes(step)).toBe(false);
+    for (const step of steps) {
+      expect(proposes(step)).toBe(true);
+      expect(proposes({ ...step, digest: 'sha256:00' })).toBe(false);
+    }
   });
 
   it('OC-0: a worker step may hold the checks of its plan step, read but not proposed', () => {

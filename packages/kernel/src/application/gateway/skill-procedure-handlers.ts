@@ -350,8 +350,23 @@ function toWireProcedureSummary(row: ProcedureRow) {
     parameters: row.parameters as Record<string, unknown> | null,
     proposedBy: row.proposedBy,
     ...(row.origin !== null ? { origin: row.origin } : {}),
-    ...(row.status === 'draft' ? { draftDigest: procedureDraftDigest(row) } : {}),
+    ...(row.status === 'draft'
+      ? { draftDigest: procedureDraftDigest(row) }
+      : row.steps.some((step) => step.kind === 'operation')
+        ? { operations: pinsToWire(row.pinnedOperations) }
+        : {}),
   };
+}
+
+/** GO19b: what the operation steps were published with — the definition's digest stays here. */
+function pinsToWire(pins: ProcedureRow['pinnedOperations']) {
+  return (
+    pins?.map(({ stepIndex, version, mode }) => ({
+      stepIndex,
+      operationVersion: version,
+      acts: mode === 'execute',
+    })) ?? null
+  );
 }
 
 // S8 W1-C (leftover 48 pagination list): same shape as `listSkillsHandler` above.

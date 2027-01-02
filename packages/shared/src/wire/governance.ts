@@ -83,13 +83,29 @@ export const ActionRequestReconciliationWireSchema = z
   .strict();
 export type ActionRequestReconciliationWire = z.infer<typeof ActionRequestReconciliationWireSchema>;
 
-/** The goal step an ActionRequest was made in (legacy 1052, `ActionRequestWire.fromGoalStep`). */
+/** GO19b: what the plan said of an action the platform took for an operation step. `confirmedAt`:
+ *  when the requester first confirmed a version of the plan with this step in it — `null` when nobody
+ *  did: a scheduled task's run its requester did not revise, or a revision the platform accepted
+ *  under the requester's leave.
+ *  `settledSince`: the params it did not tell the value of, since they come from what an earlier
+ *  step reported. */
+export const PlannedActionWireSchema = z
+  .object({
+    confirmedAt: z.string().nullable(),
+    settledSince: z.array(z.string()),
+  })
+  .strict();
+export type PlannedActionWire = z.infer<typeof PlannedActionWireSchema>;
+
+/** The goal step an ActionRequest was made in (legacy 1052, `ActionRequestWire.fromGoalStep`).
+ *  `planned`: on the request an operation step is, never on one its step's Worker made. */
 export const FromGoalStepWireSchema = z
   .object({
     goalRunId: z.string(),
     statement: z.string(),
     statementTruncated: z.boolean(),
     stepKey: z.string(),
+    planned: PlannedActionWireSchema.optional(),
   })
   .strict();
 export type FromGoalStepWire = z.infer<typeof FromGoalStepWireSchema>;

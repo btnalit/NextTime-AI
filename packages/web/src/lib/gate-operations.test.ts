@@ -25,10 +25,11 @@ describe('operationChoices', () => {
         op({ name: 'inspect', mode: 'observe' }),
       ]),
     ).toEqual([
-      { name: 'inspect', blastRadius: 'low', gateCount: 1, version: 1 },
+      { name: 'inspect', blastRadius: 'low', looks: true, gateCount: 1, version: 1 },
       {
         name: 'restart',
         blastRadius: 'medium',
+        looks: false,
         description: 'Restart a container',
         gateCount: 1,
         version: 1,
@@ -46,8 +47,8 @@ describe('operationChoices', () => {
       ]),
     ).toEqual([
       // Legacy 218: a version names one gate's Operation, so folded names carry none.
-      { name: 'inspect', blastRadius: 'low', gateCount: 2, version: null },
-      { name: 'restart', blastRadius: null, gateCount: 2, version: null },
+      { name: 'inspect', blastRadius: 'low', looks: false, gateCount: 2, version: null },
+      { name: 'restart', blastRadius: null, looks: false, gateCount: 2, version: null },
     ]);
   });
 
@@ -60,6 +61,24 @@ describe('operationChoices', () => {
     ]);
     expect(choices.find((choice) => choice.name === 'inspect')?.params).toEqual(params);
     expect(choices.find((choice) => choice.name === 'restart')?.params).toBeUndefined();
+  });
+});
+
+describe('OperationChoice.looks (GO19b)', () => {
+  it('only when it says on every gate that it observes: one that acts on one of them acts', () => {
+    const looks = (rows: readonly OperationSummaryWire[]) =>
+      operationChoices(rows).map((choice) => [choice.name, choice.looks]);
+    expect(
+      looks([
+        op({ name: 'status', mode: 'observe' }),
+        op({ gatekeeperId: 'gk-2', name: 'status', mode: 'observe' }),
+        op({ name: 'run', mode: 'observe' }),
+        op({ gatekeeperId: 'gk-2', name: 'run', mode: 'execute' }),
+      ]),
+    ).toEqual([
+      ['run', false],
+      ['status', true],
+    ]);
   });
 });
 

@@ -2,12 +2,21 @@ import type { OutputSchema, ProcedureBinding } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import type { Translate } from './i18n.js';
 import {
+  type ProcedureOperations,
+  noPlanProblem,
   parsedProcedureSteps,
+  procedureActionSentence,
+  procedureActions,
   procedureBindingIssue,
+  procedureCheckpointWait,
   procedureDependencySentence,
+  procedureNoPlanReason,
+  procedureNoPlanText,
   procedurePlanPlaces,
   procedureTemplateProblemText,
+  procedureUnheldSteps,
   procedureWorkersByKey,
+  unheldStepsText,
 } from './procedure-template.js';
 
 const zh: Translate = (z) => z;
@@ -79,8 +88,25 @@ describe('procedureTemplateProblemText (UX acceptance of #722, P2-1)', () => {
       /^步骤 step-2：要等的步骤 missing 不在计划里$/,
     ],
     [
-      "the Procedure has no worker step — a goal's plan runs at least one Worker",
-      /^这个流程没有 Worker 步骤：目标的计划至少要运行一个 Worker$/,
+      "the Procedure has no step that runs a Worker or takes an action — a goal's plan has at least one",
+      /^不能用这个流程生成目标：它没有运行 Worker 或执行动作的步骤。$/,
+    ],
+    // GO19b: an action the plan cannot have, and a param that is fixed and bound at once.
+    [
+      'Procedure step 2 calls "svc.restart", and this version of the Procedure does not record which definition of it — publish a new version of the Procedure',
+      /^不能用这个版本生成目标：.*第 2 步（svc\.restart）.*发布一个新版本就会记下来。$/,
+    ],
+    [
+      'Procedure step 2 calls "svc.restart", and this version of the Procedure records no definition of it, since the published one could not be read — publish a corrected definition of the Operation, then a new version of the Procedure',
+      /^不能用这个版本生成目标：.*第 2 步（svc\.restart）的动作定义读不出来。/,
+    ],
+    [
+      'Procedure step 1 calls "svc.status", which is observe-class — an operation step acts; what only looks is the check of a verify step, or a worker step\'s',
+      /^不能用这个版本生成目标：第 1 步（svc\.status）只查看/,
+    ],
+    [
+      'step "act": bindings[0]: the params already have a value at "site" — take it out of the params, or bind another field',
+      /^步骤 act 的第 1 个绑定：写定的参数在 site 已经有值：把它从参数里去掉，或者绑到别的参数$/,
     ],
     // A3: the deliverable (UX acceptance of #1915).
     [
@@ -229,5 +255,190 @@ describe('procedureBindingIssue (UX acceptance of #722, P3-1)', () => {
     expect(
       issue({ to: 'zone', from: '$params', path: 'zone' }, { type: 'object', properties: {} }),
     ).toBeNull();
+  });
+});
+
+const GATE = '5f0c1a52-8a2e-4f3b-9c61-0d2b7e4a9f10';
+const worker = (key: string, rest: Record<string, unknown> = {}) => ({
+  kind: 'worker',
+  definitionId: 'wd',
+  version: 1,
+  key,
+  ...rest,
+});
+const action = (key: string, rest: Record<string, unknown> = {}) => ({
+  kind: 'operation',
+  gatekeeperId: GATE,
+  operationName: 'svc.restart',
+  key,
+  ...rest,
+});
+const checkpoint = (key: string, rest: Record<string, unknown> = {}) => ({
+  kind: 'approval',
+  description: 'go on?',
+  key,
+  ...rest,
+});
+
+describe('why a Procedure makes no goal (GO19b, goal/from-procedure.ts)', () => {
+  const reason = (raw: readonly unknown[], operations?: ProcedureOperations) =>
+    procedureNoPlanReason(parsedProcedureSteps(raw), operations);
+  const pin = (stepIndex: number, acts = true) => ({ stepIndex, operationVersion: 3, acts });
+
+  it('by what its actions were published with; a checkpoint alone is no plan', () => {
+    const steps = [worker('scan'), action('act'), action('again')];
+    expect(reason(steps, [pin(1), pin(2)])).toBeNull();
+    expect(reason(steps, null)).toEqual({
+      reason: 'not_recorded',
+      steps: [
+        { n: 2, action: 'svc.restart' },
+        { n: 3, action: 'svc.restart' },
+      ],
+    });
+    expect(reason(steps, [pin(2)])).toEqual({
+      reason: 'unreadable',
+      steps: [{ n: 2, action: 'svc.restart' }],
+    });
+    expect(reason(steps, [pin(1, false), pin(2)])).toEqual({
+      reason: 'only_looks',
+      steps: [{ n: 2, action: 'svc.restart' }],
+    });
+    expect(reason([checkpoint('ask'), { kind: 'verify', description: 'looks fine' }])).toEqual({
+      reason: 'no_step',
+      steps: [],
+    });
+    // A draft has nothing recorded yet, and a version without actions never has.
+    expect(reason(steps)).toBeNull();
+    expect(reason([worker('scan'), checkpoint('ask')], null)).toBeNull();
+  });
+
+  it('says it for one step and for several', () => {
+    const two = reason([action('act'), worker('scan'), action('again')], null);
+    if (two === null) throw new Error('it makes a plan');
+    expect(procedureNoPlanText(two, zh)).toContain(
+      '第 1 步（svc.restart）、第 3 步（svc.restart）',
+    );
+    expect(procedureNoPlanText(two, en)).toContain(
+      'which definition of the action steps 1 (svc.restart), 3 (svc.restart) use was not recorded yet',
+    );
+    expect(
+      procedureNoPlanText({ reason: 'only_looks', steps: [{ n: 2, action: 'svc.status' }] }, en),
+    ).toContain('step 2 (svc.status) only looks and changes nothing');
+  });
+
+  it('reads the kernel’s refusals back, and leaves other problems alone', () => {
+    expect(
+      noPlanProblem(
+        'Procedure step 2 calls "svc.restart", and this version of the Procedure does not record which definition of it — publish a new version of the Procedure',
+      ),
+    ).toEqual({ reason: 'not_recorded', steps: [{ n: 2, action: 'svc.restart' }] });
+    expect(noPlanProblem('Procedure step 2 calls "svc.restart", and something new')).toBeNull();
+    expect(noPlanProblem('step "act": kind: unknown')).toBeNull();
+  });
+});
+
+describe('what a Procedure does by itself (GO19b)', () => {
+  it('names each action by its place, its gate and what it is called with', () => {
+    const steps = parsedProcedureSteps([
+      worker('scan'),
+      action('act', {
+        params: { site: 'east' },
+        bindings: [
+          { to: 'host', from: 'scan', path: 'host' },
+          { to: 'count', from: '$params', path: 'n' },
+        ],
+      }),
+      action('bare'),
+      action('bound', { bindings: [{ to: 'count', from: '$params', path: 'n' }] }),
+    ]);
+    const names = new Map([[GATE, 'web-gate']]);
+    const places = procedurePlanPlaces(steps);
+    const lines = procedureActions(steps).map(({ index, step }) =>
+      procedureActionSentence(places.get(index)?.key ?? '', step, names, zh),
+    );
+    expect(lines[0]).toMatch(
+      /^步骤 act：在门「web-gate」上执行 svc\.restart，参数 .*east.*；参数 host .*scan.*；参数 count 来自启动参数的 n$/,
+    );
+    expect(lines[1]).toBe('步骤 bare：在门「web-gate」上执行 svc.restart，不带参数');
+    // All of them bound: it is not called "without params".
+    expect(lines[2]).toMatch(
+      /^步骤 bound：在门「web-gate」上执行 svc\.restart，参数 count 来自启动参数的 n$/,
+    );
+  });
+
+  it('adds up what its checkpoints may wait, one after the other, and not its actions’ approvals', () => {
+    const wait = (raw: readonly unknown[]) => {
+      const steps = parsedProcedureSteps(raw);
+      return procedureCheckpointWait(steps, procedurePlanPlaces(steps));
+    };
+    expect(wait([worker('scan'), action('act')])).toBe(0);
+    expect(
+      wait([
+        checkpoint('a', { timeoutSeconds: 600 }),
+        action('act'),
+        checkpoint('b', { timeoutSeconds: 1200 }),
+      ]),
+    ).toBe(1800);
+    // Side by side, the longer one counts.
+    expect(
+      wait([
+        checkpoint('a', { timeoutSeconds: 600 }),
+        checkpoint('b', { timeoutSeconds: 1200, dependsOn: [] }),
+      ]),
+    ).toBe(1200);
+  });
+});
+
+describe('steps a checkpoint does not hold back (GO19b, the kernel’s approval_not_waited_for)', () => {
+  const unheld = (raw: readonly unknown[]) => {
+    const steps = parsedProcedureSteps(raw);
+    return procedureUnheldSteps(steps, procedurePlanPlaces(steps));
+  };
+
+  it('a step after it that waits for something else, though another step does wait', () => {
+    expect(unheld([worker('scan'), checkpoint('ask'), action('act')])).toEqual([]);
+    // Written while a step could not name the checkpoint: `apply` names only what it takes from.
+    expect(
+      unheld([
+        worker('scan'),
+        checkpoint('ask'),
+        worker('tell'),
+        worker('apply', { dependsOn: ['scan'] }),
+      ]),
+    ).toEqual([{ checkpoint: 'ask', steps: ['apply'] }]);
+    // Through another step it does wait.
+    expect(
+      unheld([checkpoint('ask'), worker('tell'), worker('apply', { dependsOn: ['tell'] })]),
+    ).toEqual([]);
+  });
+
+  it('when nothing waits for it, also a step before it that it does not wait for itself', () => {
+    expect(
+      unheld([
+        worker('scan'),
+        action('act', { dependsOn: [] }),
+        checkpoint('ask', { dependsOn: ['scan'] }),
+      ]),
+    ).toEqual([{ checkpoint: 'ask', steps: ['act'] }]);
+    // Something does wait for it: then one written before it was never meant to.
+    expect(
+      unheld([
+        worker('scan'),
+        action('act', { dependsOn: [] }),
+        checkpoint('ask', { dependsOn: ['scan'] }),
+        worker('tell'),
+      ]),
+    ).toEqual([]);
+    // Last, and waiting for everything before it: it is there to be read at the end.
+    expect(unheld([worker('scan'), action('act'), checkpoint('ask')])).toEqual([]);
+  });
+
+  it('says so for one and for several', () => {
+    expect(unheldStepsText({ checkpoint: 'ask', steps: ['apply'] }, zh)).toBe(
+      '步骤 apply 不等检查点 ask：不管它怎么回答，这一步都会照常开始。',
+    );
+    expect(unheldStepsText({ checkpoint: 'ask', steps: ['a', 'b'] }, en)).toBe(
+      'Steps a, b do not wait for checkpoint ask and start whatever it is answered.',
+    );
   });
 });

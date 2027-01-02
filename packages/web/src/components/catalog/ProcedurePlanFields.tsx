@@ -4,6 +4,7 @@ import {
   GoalPlatformCheckSchema,
   MAX_STEP_ATTEMPTS,
   MAX_STEP_BINDINGS,
+  type OperationParamSummaryWire,
   type OutputSchema,
   PROCEDURE_PARAMS_SOURCE,
   type ProcedureStep,
@@ -13,6 +14,7 @@ import { useRef, useState } from 'react';
 import { byData, useFocusAfterRender } from '../../hooks/useFocusAfterRender.js';
 import {
   type FieldErrors,
+  type PlanStepKind,
   type ProcedureBindingForm,
   type ProcedureCheckKind,
   type ProcedureStepForm,
@@ -20,8 +22,8 @@ import {
   newProcedureBinding,
   procedureDefaultWaits,
   procedurePlanKey,
+  procedurePlanKeys,
   procedureWaiters,
-  procedureWorkerKeys,
   stepDeliverableFields,
   stepDeliverableProblem,
 } from '../../lib/catalog.js';
@@ -63,10 +65,12 @@ import { SchemaFieldsEditor } from './SchemaFieldsEditor.js';
 /**
  * components/catalog/ProcedurePlanFields (legacy 453): what a Procedure step says of the goal plan
  * made from it (`@nexttime/shared` `procedure.ts`, S11 GO5d-2) as form fields, where the editor
- * used to keep them as they came and point to the JSON view. A `worker` step: its key in the plan,
- * the steps it waits for (chosen from the Procedure's own `worker` steps), its attempts, input,
- * input bindings (the source chosen from the parameters or the steps; the path offered from the
- * fields they declare) and output contract. A `verify` step: who checks it — the requester on its
+ * used to keep them as they came and point to the JSON view. Every step that becomes one of the plan
+ * — a `worker`'s, and with GO19b an `operation` or an `approval` — its key there and the steps it
+ * waits for, chosen from the Procedure's own. A `worker` or `operation` step: its attempts, and what
+ * fills its input or params when the plan gets there (the source chosen from the parameters or the
+ * `worker` steps; the path offered from the fields they declare). A `worker` step: its input and
+ * output contract. A `verify` step: who checks it — the requester on its
  * description, or the platform (the gate and Operation it observes chosen, the expectation as JSON;
  * for a check that something is not there, only an Operation that can confirm it is offered, with what
  * its "not there" rests on).
@@ -83,17 +87,14 @@ export interface ProcedurePlanContext {
   readonly parameters: OutputSchema | null;
 }
 
-const WORKER_FIELDS = [
-  'key',
-  'dependsOn',
-  'maxAttempts',
-  'input',
-  'bindings',
-  'outputSchema',
-  'deliverable',
-] as const;
+/** What {@link PlanStepFields} shows a field for, by the step's kind. */
+export const PLAN_STEP_FIELDS: Readonly<Record<PlanStepKind, readonly string[]>> = {
+  worker: ['key', 'dependsOn', 'maxAttempts', 'input', 'bindings', 'outputSchema', 'deliverable'],
+  operation: ['key', 'dependsOn', 'maxAttempts', 'bindings'],
+  approval: ['key', 'dependsOn'],
+};
 
-/** Whether the step says anything of the plan beyond its Worker — its section opens on it. */
+/** Whether the step says anything of its place in the plan — its section opens on it. */
 function saysAnything(step: ProcedureStepForm): boolean {
   return (
     step.stepKey !== '' ||
@@ -101,7 +102,8 @@ function saysAnything(step: ProcedureStepForm): boolean {
     step.maxAttempts !== '' ||
     step.inputText !== '' ||
     step.bindings.length > 0 ||
-    step.outputSchema !== null
+    step.outputSchema !== null ||
+    Object.keys(step.kept).length > 0
   );
 }
 
@@ -110,26 +112,31 @@ function messages(errors: FieldErrors, prefix: string, t: Translate): string | n
   return list.length === 0 ? null : list.map((error) => error.message).join(t('；', '; '));
 }
 
-export function WorkerPlanFields({
+export function PlanStepFields({
   index,
+  kind,
   step,
   steps,
   parameters,
   context,
   workerOutputSchema,
+  operationParams,
   errors,
   busy,
   onChange,
   onKeyRenamed,
 }: {
   readonly index: number;
+  readonly kind: PlanStepKind;
   readonly step: ProcedureStepForm;
   readonly steps: readonly ProcedureStepForm[];
   readonly parameters: SchemaDraft | null;
   readonly context: ProcedurePlanContext;
   /** S11 GO13: the output contract the step's Worker version declares, when it declares one —
    *  what 「沿用 Worker 的输出约定」 takes onto a step without one. */
-  readonly workerOutputSchema?: OutputSchema;
+  readonly workerOutputSchema?: OutputSchema | undefined;
+  /** GO19b: the params the step's Operation declares, when they are known — what a binding may fill. */
+  readonly operationParams?: readonly OperationParamSummaryWire[] | undefined;
   readonly errors: FieldErrors;
   readonly busy: boolean;
   readonly onChange: (patch: Partial<ProcedureStepForm>) => void;
@@ -139,13 +146,17 @@ export function WorkerPlanFields({
   const t = useT();
   const prefix = `steps.${index}`;
   const id = `procedure-step-${step.key}`;
-  const hasErrors = WORKER_FIELDS.some((field) => errorsUnder(errors, `${prefix}.${field}`).length);
+  const hasErrors = PLAN_STEP_FIELDS[kind].some(
+    (field) => errorsUnder(errors, `${prefix}.${field}`).length,
+  );
   const [open, setOpen] = useState(() => saysAnything(step));
   const [keyAtFocus, setKeyAtFocus] = useState<string | null>(null);
   const ownKey = procedurePlanKey(step, index);
   const defaultDeps = procedureDefaultWaits(steps, index);
-  const others = procedureWorkerKeys(steps).filter((worker) => worker.index !== index);
-  const otherKeys = others.map((worker) => worker.key);
+  const others = procedurePlanKeys(steps).filter((other) => other.index !== index);
+  const otherKeys = others.map((other) => other.key);
+  // Only a Worker step gives something back to take from.
+  const sources = others.filter((other) => other.kind === 'worker').map((other) => other.key);
   // A dependency or a binding source no step has (any more) stays listed, so it can be taken out.
   const staleDeps = (step.dependsOn ?? []).filter((key) => !otherKeys.includes(key));
   const keyError = messages(errors, `${prefix}.key`, t);
@@ -178,9 +189,15 @@ export function WorkerPlanFields({
   /** The field names `path` may start from: the parameters', or the source step's output's. */
   function pathChoices(from: string): readonly string[] {
     if (from === PROCEDURE_PARAMS_SOURCE) return schemaFieldNames(parameters);
-    const source = others.find((worker) => worker.key === from);
+    const source = others.find((other) => other.key === from);
     return source ? schemaFieldNames(steps[source.index]?.outputSchema ?? null) : [];
   }
+
+  const words = bindingWords(kind, t);
+  /** What the binding fills: the Operation's own params, when they are known. */
+  const targets = (operationParams ?? [])
+    .filter((param) => param.gateOwned !== true)
+    .map((param) => ({ value: param.name, label: param.name }));
 
   return (
     <details
@@ -202,8 +219,8 @@ export function WorkerPlanFields({
             id={`${id}-plan-key`}
             label={t('步骤名', 'Step key')}
             hint={t(
-              `留空就是 ${`step-${index + 1}`}（按它在流程里的位置）。别的步骤按这个名字等它、取它的输出，改名时它们跟着改。`,
-              `Empty: ${`step-${index + 1}`} (its place in the Procedure). Other steps wait for it and take its output by this key, and follow a rename.`,
+              `留空就是 ${`step-${index + 1}`}（按它在流程里的位置）。别的步骤按这个名字等它${kind === 'worker' ? '、取它的输出' : ''}，改名时它们跟着改。`,
+              `Empty: ${`step-${index + 1}`} (its place in the Procedure). Other steps wait for it${kind === 'worker' ? ' and take its output' : ''} by this key, and follow a rename.`,
             )}
             error={keyError}
           >
@@ -232,36 +249,38 @@ export function WorkerPlanFields({
               data-testid="procedure-step-plan-key"
             />
           </Field>
-          <Field
-            id={`${id}-attempts`}
-            label={t('最多尝试次数', 'Attempts at most')}
-            error={attemptsError}
-          >
-            <Select
+          {kind === 'approval' ? null : (
+            <Field
               id={`${id}-attempts`}
-              aria-label={t('最多尝试次数', 'Attempts at most')}
-              className="select-fit"
-              value={step.maxAttempts}
-              onChange={(event) => onChange({ maxAttempts: event.target.value })}
-              disabled={busy}
-              invalid={attemptsError !== null}
-              data-testid="procedure-step-attempts"
+              label={t('最多尝试次数', 'Attempts at most')}
+              error={attemptsError}
             >
-              <option value="">
-                {t(`默认（${DEFAULT_ATTEMPTS} 次）`, `Default (${DEFAULT_ATTEMPTS})`)}
-              </option>
-              {step.maxAttempts !== '' && !attemptOptions.includes(step.maxAttempts) ? (
-                <option value={step.maxAttempts}>
-                  {t(`${step.maxAttempts}（不允许）`, `${step.maxAttempts} (not allowed)`)}
+              <Select
+                id={`${id}-attempts`}
+                aria-label={t('最多尝试次数', 'Attempts at most')}
+                className="select-fit"
+                value={step.maxAttempts}
+                onChange={(event) => onChange({ maxAttempts: event.target.value })}
+                disabled={busy}
+                invalid={attemptsError !== null}
+                data-testid="procedure-step-attempts"
+              >
+                <option value="">
+                  {t(`默认（${DEFAULT_ATTEMPTS} 次）`, `Default (${DEFAULT_ATTEMPTS})`)}
                 </option>
-              ) : null}
-              {attemptOptions.map((n) => (
-                <option key={n} value={n}>
-                  {t(`${n} 次`, n)}
-                </option>
-              ))}
-            </Select>
-          </Field>
+                {step.maxAttempts !== '' && !attemptOptions.includes(step.maxAttempts) ? (
+                  <option value={step.maxAttempts}>
+                    {t(`${step.maxAttempts}（不允许）`, `${step.maxAttempts} (not allowed)`)}
+                  </option>
+                ) : null}
+                {attemptOptions.map((n) => (
+                  <option key={n} value={n}>
+                    {t(`${n} 次`, n)}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
         </div>
 
         <fieldset className="stack-s fieldset-box" data-testid="procedure-step-depends">
@@ -278,8 +297,8 @@ export function WorkerPlanFields({
             <span>
               {defaultDeps.length === 0
                 ? t(
-                    '按顺序：它是第一个 Worker 步骤，最先开始',
-                    'In order: the first Worker step, starting first',
+                    '按顺序：它前面没有步骤，最先开始',
+                    'In order: no step before it, so it starts first',
                   )
                 : t(
                     `按顺序：等${defaultWaitText(defaultDeps, t)}完成`,
@@ -299,7 +318,7 @@ export function WorkerPlanFields({
             <span>
               {t(
                 '自己选要等的步骤：只等选中的，不再自动等上一步',
-                'Choose the steps it waits for: those alone, no longer the step before it by itself',
+                'Choose the steps it waits for: only those, and the step before it is not added',
               )}
             </span>
           </label>
@@ -308,8 +327,8 @@ export function WorkerPlanFields({
               {otherKeys.length === 0 && staleDeps.length === 0 ? (
                 <span className="text-3 text-small">
                   {t(
-                    '没有别的 Worker 步骤可等：它一开始就运行。',
-                    'No other Worker step to wait for: it runs from the start.',
+                    '没有别的步骤可等：目标一开始就轮到它。',
+                    'No other step to wait for: its turn comes as the goal starts.',
                   )}
                 </span>
               ) : (
@@ -342,7 +361,10 @@ export function WorkerPlanFields({
                             <span className="text-3">
                               {t('（这个流程里没有这一步）', ' (no such step in this Procedure)')}
                             </span>
-                          ) : loops ? (
+                          ) : (
+                            <span className="text-3">{kindNote(others, key, t)}</span>
+                          )}
+                          {loops && !staleDeps.includes(key) ? (
                             <span className="text-3" data-testid="procedure-step-depends-loops">
                               {t(
                                 '（它在等这一步，不能反过来等它）',
@@ -358,7 +380,10 @@ export function WorkerPlanFields({
               )}
               {step.dependsOn.length === 0 && otherKeys.length > 0 ? (
                 <span className="text-3 text-small">
-                  {t('一个都不选：它一开始就运行。', 'None chosen: it runs from the start.')}
+                  {t(
+                    '一个都不选：目标一开始就轮到它。',
+                    'None chosen: its turn comes as the goal starts.',
+                  )}
                 </span>
               ) : null}
             </div>
@@ -378,239 +403,279 @@ export function WorkerPlanFields({
           ) : null}
         </fieldset>
 
-        <Field
-          id={`${id}-input`}
-          label={t('输入（JSON，可空）', 'Input (JSON, optional)')}
-          hint={t(
-            '交给 Worker 的参数里写定的部分；有输入绑定时必须是对象，绑定往它的字段里填值。不要写凭据的值：Worker 用的凭证由平台配置。',
-            'The fixed part of what the Worker is given; with bindings it must be an object, whose fields they fill. Never a credential’s value: the credentials Workers use are configured on the platform.',
-          )}
-          error={inputError}
-        >
-          <Textarea
-            className="input-mono"
+        {kind === 'worker' ? (
+          <Field
             id={`${id}-input`}
-            aria-label={t('输入', 'Input')}
-            value={step.inputText}
-            onChange={(event) => onChange({ inputText: event.target.value })}
-            minRows={3}
-            spellCheck={false}
-            disabled={busy}
-            invalid={inputError !== null}
-            aria-describedby={describedBy(`${id}-input`, true, inputError !== null)}
-            data-testid="procedure-step-input"
-          />
-        </Field>
-
-        <fieldset className="stack-s fieldset-box" data-testid="procedure-step-bindings">
-          <legend className="text-small">{t('输入绑定', 'Input bindings')}</legend>
-          <span className="text-small text-3">
-            {t(
-              '运行时往输入的某个字段填值：取自启动参数，或取自一个要等的步骤交回的输出。',
-              'Fill a field of the input when it runs: from the parameters, or from the output of a step it waits for.',
+            label={t('输入（JSON，可空）', 'Input (JSON, optional)')}
+            hint={t(
+              '交给 Worker 的参数里写定的部分；有输入绑定时必须是对象，绑定往它的字段里填值。不要写凭据的值：Worker 用的凭证由平台配置。',
+              'The fixed part of what the Worker is given; with bindings it must be an object, whose fields they fill. Never a credential’s value: the credentials Workers use are configured on the platform.',
             )}
-          </span>
-          {step.bindings.map((binding, at) => {
-            const n = at + 1;
-            const rowError = messages(errors, `${prefix}.bindings.${at}`, t);
-            const source = binding.from;
-            const fromStep = source !== '' && source !== PROCEDURE_PARAMS_SOURCE;
-            const staleSource = fromStep && !otherKeys.includes(source);
-            // UX P2-2 on #738: a source this step does not wait for is said in the form's own
-            // words, with the wait one click away — unless waiting for it would be a cycle.
-            const unwaited = fromStep && !staleSource && !ownDeps.includes(source);
-            const issue = unwaited
-              ? waiters.has(source)
-                ? t(
-                    `步骤 ${source} 在等这一步，这一步拿不到它的输出：换一个来源。`,
-                    `${source} waits for this step, so this step cannot take its output: choose another source.`,
-                  )
-                : t(
-                    `这一步不等步骤 ${source} 完成，拿不到它的输出：在「什么时候开始」里也等它。`,
-                    `This step does not wait for ${source}, so it cannot take its output: have it wait for ${source} under “When it starts”.`,
-                  )
-              : place !== undefined && source !== '' && binding.path.trim() !== ''
-                ? procedureBindingIssue(
-                    { to: binding.to.trim(), from: source, path: binding.path.trim() },
-                    place,
-                    workers,
-                    context.parameters,
-                    t,
-                  )
-                : null;
-            const fieldId = `${id}-binding-${binding.uid}`;
-            return (
-              <div
-                className="stack-s procedure-binding"
-                key={binding.uid}
-                data-testid="procedure-step-binding"
-                data-binding={binding.uid}
-              >
-                {/* UX P2-1 on #738: each control labelled, read as a sentence — 来源 → 取值 →
-                 *  填到输入字段. */}
-                <div className="row-wrap procedure-binding-row">
-                  <Field id={`${fieldId}-from`} label={t('来源', 'Source')}>
-                    <Select
-                      id={`${fieldId}-from`}
-                      aria-label={t(`第 ${n} 个绑定的来源`, `Binding ${n}: source`)}
-                      className="select-fit"
-                      value={source}
-                      onChange={(event) => updateBinding(at, { from: event.target.value })}
-                      disabled={busy}
-                      data-testid="procedure-step-binding-from"
-                    >
-                      <option value="">{t('选来源…', 'Choose a source…')}</option>
-                      <option value={PROCEDURE_PARAMS_SOURCE}>
-                        {t('启动参数', 'The parameters')}
-                      </option>
-                      {otherKeys.map((key) => (
-                        <option key={key} value={key} disabled={waiters.has(key) && key !== source}>
-                          {waiters.has(key)
-                            ? t(
-                                `步骤 ${key} 的输出（它在等这一步）`,
-                                `Output of ${key} (it waits for this step)`,
-                              )
-                            : t(`步骤 ${key} 的输出`, `Output of ${key}`)}
-                        </option>
-                      ))}
-                      {staleSource ? (
-                        <option value={source}>
-                          {t(
-                            `步骤 ${source}（这个流程里没有）`,
-                            `${source} (not in this Procedure)`,
-                          )}
-                        </option>
-                      ) : null}
-                    </Select>
-                  </Field>
-                  <Field id={`${fieldId}-path`} label={t('取值', 'Value')}>
-                    <Combobox
-                      id={`${fieldId}-path`}
-                      aria-label={t(`第 ${n} 个绑定取哪个值`, `Binding ${n}: path`)}
-                      options={pathChoices(source).map((name) => ({ value: name, label: name }))}
-                      value={binding.path}
-                      onChange={(path) => updateBinding(at, { path })}
-                      allowFreeEntry
-                      mono
-                      disabled={busy}
-                      placeholder={t('取值路径，如 site', 'Path, e.g. site')}
-                      emptyText={t(
-                        '来源没有声明字段：直接写路径。',
-                        'The source declares no fields: type the path.',
-                      )}
-                      testId="procedure-step-binding-path"
-                    />
-                  </Field>
-                  {/* UX P3-6 on #738: the arrow wraps with the field it points to. */}
-                  <div className="procedure-binding-to">
-                    <span className="text-3" aria-hidden>
-                      →
-                    </span>
-                    <Field id={`${fieldId}-to`} label={t('填到输入字段', 'Into input field')}>
-                      <input
-                        id={`${fieldId}-to`}
-                        className="input input-mono"
-                        aria-label={t(
-                          `第 ${n} 个绑定填到输入的哪个字段`,
-                          `Binding ${n}: input field`,
-                        )}
-                        placeholder={t('target.host 这样的字段', 'e.g. target.host')}
-                        value={binding.to}
-                        onChange={(event) => updateBinding(at, { to: event.target.value })}
+            error={inputError}
+          >
+            <Textarea
+              className="input-mono"
+              id={`${id}-input`}
+              aria-label={t('输入', 'Input')}
+              value={step.inputText}
+              onChange={(event) => onChange({ inputText: event.target.value })}
+              minRows={3}
+              spellCheck={false}
+              disabled={busy}
+              invalid={inputError !== null}
+              aria-describedby={describedBy(`${id}-input`, true, inputError !== null)}
+              data-testid="procedure-step-input"
+            />
+          </Field>
+        ) : null}
+
+        {kind === 'approval' ? null : (
+          <fieldset className="stack-s fieldset-box" data-testid="procedure-step-bindings">
+            <legend className="text-small">{words.legend}</legend>
+            <span className="text-small text-3">{words.explanation}</span>
+            {step.bindings.map((binding, at) => {
+              const n = at + 1;
+              const rowError = messages(errors, `${prefix}.bindings.${at}`, t);
+              const source = binding.from;
+              const fromStep = source !== '' && source !== PROCEDURE_PARAMS_SOURCE;
+              const staleSource = fromStep && !sources.includes(source);
+              // It waits for this one only because it stands later and names nothing itself.
+              const standsLater = others.some(
+                (other) =>
+                  other.key === source &&
+                  other.index > index &&
+                  steps[other.index]?.dependsOn === null,
+              );
+              // UX P2-2 on #738: a source this step does not wait for is said in the form's own
+              // words, with the wait one click away — unless waiting for it would be a cycle.
+              const unwaited = fromStep && !staleSource && !ownDeps.includes(source);
+              const issue = unwaited
+                ? waiters.has(source)
+                  ? standsLater
+                    ? t(
+                        `步骤 ${source} 排在这一步后面，还没有输出可取：把它移到这一步前面，或者换一个来源。`,
+                        `${source} comes after this step, so there is no output to take yet: move it before this step, or choose another source.`,
+                      )
+                    : t(
+                        `步骤 ${source} 在等这一步，这一步拿不到它的输出：换一个来源。`,
+                        `${source} waits for this step, so this step cannot take its output: choose another source.`,
+                      )
+                  : t(
+                      `这一步不等步骤 ${source} 完成，拿不到它的输出：在「什么时候开始」里也等它。`,
+                      `This step does not wait for ${source}, so it cannot take its output: have it wait for ${source} under “When it starts”.`,
+                    )
+                : place !== undefined && source !== '' && binding.path.trim() !== ''
+                  ? procedureBindingIssue(
+                      { to: binding.to.trim(), from: source, path: binding.path.trim() },
+                      place,
+                      workers,
+                      context.parameters,
+                      t,
+                    )
+                  : null;
+              const fieldId = `${id}-binding-${binding.uid}`;
+              return (
+                <div
+                  className="stack-s procedure-binding"
+                  key={binding.uid}
+                  data-testid="procedure-step-binding"
+                  data-binding={binding.uid}
+                >
+                  {/* UX P2-1 on #738: each control labelled, read as a sentence — 来源 → 取值 →
+                   *  填到输入字段. */}
+                  <div className="row-wrap procedure-binding-row">
+                    <Field id={`${fieldId}-from`} label={t('来源', 'Source')}>
+                      <Select
+                        id={`${fieldId}-from`}
+                        aria-label={t(`第 ${n} 个绑定的来源`, `Binding ${n}: source`)}
+                        className="select-fit"
+                        value={source}
+                        onChange={(event) => updateBinding(at, { from: event.target.value })}
                         disabled={busy}
-                        aria-invalid={rowError !== null || undefined}
-                        data-testid="procedure-step-binding-to"
+                        data-testid="procedure-step-binding-from"
+                      >
+                        <option value="">{t('选来源…', 'Choose a source…')}</option>
+                        <option value={PROCEDURE_PARAMS_SOURCE}>
+                          {t('启动参数', 'The parameters')}
+                        </option>
+                        {sources.map((key) => (
+                          <option
+                            key={key}
+                            value={key}
+                            disabled={waiters.has(key) && key !== source}
+                          >
+                            {waiters.has(key)
+                              ? t(
+                                  `步骤 ${key} 的输出（它在等这一步）`,
+                                  `Output of ${key} (it waits for this step)`,
+                                )
+                              : t(`步骤 ${key} 的输出`, `Output of ${key}`)}
+                          </option>
+                        ))}
+                        {staleSource ? (
+                          <option value={source}>
+                            {otherKeys.includes(source)
+                              ? t(
+                                  `步骤 ${source}（不是 Worker 步骤，没有输出）`,
+                                  `${source} (not a Worker step: it has no output)`,
+                                )
+                              : t(
+                                  `步骤 ${source}（这个流程里没有）`,
+                                  `${source} (not in this Procedure)`,
+                                )}
+                          </option>
+                        ) : null}
+                      </Select>
+                    </Field>
+                    <Field id={`${fieldId}-path`} label={t('取值', 'Value')}>
+                      <Combobox
+                        id={`${fieldId}-path`}
+                        aria-label={t(`第 ${n} 个绑定取哪个值`, `Binding ${n}: path`)}
+                        options={pathChoices(source).map((name) => ({ value: name, label: name }))}
+                        value={binding.path}
+                        onChange={(path) => updateBinding(at, { path })}
+                        allowFreeEntry
+                        mono
+                        disabled={busy}
+                        placeholder={t('取值路径，如 site', 'Path, e.g. site')}
+                        emptyText={t(
+                          '来源没有声明字段：直接写路径。',
+                          'The source declares no fields: type the path.',
+                        )}
+                        testId="procedure-step-binding-path"
                       />
                     </Field>
-                  </div>
-                  <Button
-                    variant="ghost"
-                    size="s"
-                    disabled={busy}
-                    onClick={() => {
-                      // The next binding's source, or 添加绑定 when it was the last.
-                      const next = step.bindings[at + 1]?.uid;
-                      focusAfterRender(() =>
-                        next !== undefined
-                          ? byData(root.current, '[data-binding]', 'binding', next)?.querySelector(
-                              'select',
-                            )
-                          : find('[data-testid="procedure-step-add-binding"]'),
-                      );
-                      onChange({ bindings: step.bindings.filter((_, i) => i !== at) });
-                    }}
-                    aria-label={t(`移除第 ${n} 个绑定`, `Remove binding ${n}`)}
-                  >
-                    {t('移除', 'Remove')}
-                  </Button>
-                </div>
-                {rowError !== null ? (
-                  <p className="field-error" role="alert">
-                    {rowError}
-                  </p>
-                ) : issue !== null ? (
-                  <div className="row-wrap">
-                    <span
-                      className="text-small text-warn"
-                      data-testid="procedure-step-binding-issue"
+                    {/* UX P3-6 on #738: the arrow wraps with the field it points to. */}
+                    <div className="procedure-binding-to">
+                      <span className="text-3" aria-hidden>
+                        →
+                      </span>
+                      <Field id={`${fieldId}-to`} label={words.into}>
+                        {targets.length > 0 ? (
+                          <Combobox
+                            id={`${fieldId}-to`}
+                            aria-label={words.intoNth(n)}
+                            options={targets}
+                            value={binding.to}
+                            onChange={(to) => updateBinding(at, { to })}
+                            allowFreeEntry
+                            mono
+                            disabled={busy}
+                            invalid={rowError !== null}
+                            placeholder={t('选一个参数', 'Choose a param')}
+                            emptyText={t(
+                              '动作没有声明这个参数。',
+                              'The action declares no such param.',
+                            )}
+                            testId="procedure-step-binding-to"
+                          />
+                        ) : (
+                          <input
+                            id={`${fieldId}-to`}
+                            className="input input-mono"
+                            aria-label={words.intoNth(n)}
+                            placeholder={t('target.host 这样的字段', 'e.g. target.host')}
+                            value={binding.to}
+                            onChange={(event) => updateBinding(at, { to: event.target.value })}
+                            disabled={busy}
+                            aria-invalid={rowError !== null || undefined}
+                            data-testid="procedure-step-binding-to"
+                          />
+                        )}
+                      </Field>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="s"
+                      disabled={busy}
+                      onClick={() => {
+                        // The next binding's source, or 添加绑定 when it was the last.
+                        const next = step.bindings[at + 1]?.uid;
+                        focusAfterRender(() =>
+                          next !== undefined
+                            ? byData(
+                                root.current,
+                                '[data-binding]',
+                                'binding',
+                                next,
+                              )?.querySelector('select')
+                            : find('[data-testid="procedure-step-add-binding"]'),
+                        );
+                        onChange({ bindings: step.bindings.filter((_, i) => i !== at) });
+                      }}
+                      aria-label={t(`移除第 ${n} 个绑定`, `Remove binding ${n}`)}
                     >
-                      {issue}
-                    </span>
-                    {unwaited && !waiters.has(source) ? (
-                      <Button
-                        variant="secondary"
-                        size="s"
-                        disabled={busy}
-                        onClick={() => {
-                          // The button goes once the step waits for it: focus the box now ticked.
-                          focusAfterRender(() =>
-                            byData(
-                              root.current,
-                              '[data-testid="procedure-step-depends-on"]',
-                              'depKey',
-                              source,
-                            ),
-                          );
-                          onChange({ dependsOn: [...ownDeps, source] });
-                        }}
-                        data-testid="procedure-step-binding-wait"
-                      >
-                        {t(`也等 ${source}`, `Also wait for ${source}`)}
-                      </Button>
-                    ) : null}
+                      {t('移除', 'Remove')}
+                    </Button>
                   </div>
-                ) : null}
-              </div>
-            );
-          })}
-          {bindingsError !== '' ? (
-            <p className="field-error" role="alert">
-              {bindingsError}
-            </p>
-          ) : null}
-          <div>
-            {/* ux-lint-allow-disabled: the hint beside it says the step has the most bindings. */}
-            <Button
-              variant="secondary"
-              size="s"
-              disabled={busy || step.bindings.length >= MAX_STEP_BINDINGS}
-              onClick={() => onChange({ bindings: [...step.bindings, newProcedureBinding()] })}
-              data-testid="procedure-step-add-binding"
-            >
-              {t('添加绑定', 'Add binding')}
-            </Button>
-            {step.bindings.length >= MAX_STEP_BINDINGS ? (
-              <span className="text-small text-3">
-                {t(
-                  `一步最多 ${MAX_STEP_BINDINGS} 个绑定。`,
-                  `A step has at most ${MAX_STEP_BINDINGS} bindings.`,
-                )}
-              </span>
+                  {rowError !== null ? (
+                    <p className="field-error" role="alert">
+                      {rowError}
+                    </p>
+                  ) : issue !== null ? (
+                    <div className="row-wrap">
+                      <span
+                        className="text-small text-warn"
+                        data-testid="procedure-step-binding-issue"
+                      >
+                        {issue}
+                      </span>
+                      {unwaited && !waiters.has(source) ? (
+                        <Button
+                          variant="secondary"
+                          size="s"
+                          disabled={busy}
+                          onClick={() => {
+                            // The button goes once the step waits for it: focus the box now ticked.
+                            focusAfterRender(() =>
+                              byData(
+                                root.current,
+                                '[data-testid="procedure-step-depends-on"]',
+                                'depKey',
+                                source,
+                              ),
+                            );
+                            onChange({ dependsOn: [...ownDeps, source] });
+                          }}
+                          data-testid="procedure-step-binding-wait"
+                        >
+                          {t(`也等 ${source}`, `Also wait for ${source}`)}
+                        </Button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+            {bindingsError !== '' ? (
+              <p className="field-error" role="alert">
+                {bindingsError}
+              </p>
             ) : null}
-          </div>
-        </fieldset>
+            <div>
+              {/* ux-lint-allow-disabled: the hint beside it says the step has the most bindings. */}
+              <Button
+                variant="secondary"
+                size="s"
+                disabled={busy || step.bindings.length >= MAX_STEP_BINDINGS}
+                onClick={() => onChange({ bindings: [...step.bindings, newProcedureBinding()] })}
+                data-testid="procedure-step-add-binding"
+              >
+                {t('添加绑定', 'Add binding')}
+              </Button>
+              {step.bindings.length >= MAX_STEP_BINDINGS ? (
+                <span className="text-small text-3">
+                  {t(
+                    `一步最多 ${MAX_STEP_BINDINGS} 个绑定。`,
+                    `A step has at most ${MAX_STEP_BINDINGS} bindings.`,
+                  )}
+                </span>
+              ) : null}
+            </div>
+          </fieldset>
+        )}
 
-        {step.outputSchema !== null ? (
+        {kind !== 'worker' ? null : step.outputSchema !== null ? (
           <>
             <SchemaFieldsEditor
               id={`${id}-output`}
@@ -700,9 +765,57 @@ export function WorkerPlanFields({
             ) : null}
           </div>
         )}
+        {Object.keys(step.kept).length > 0 ? (
+          <p className="text-small text-3" data-testid="procedure-step-kept">
+            {t(
+              `这一步还写了 ${Object.keys(step.kept).join('、')}，表单不能改，会原样保留；要改到 JSON 视图里改。`,
+              `The step also says ${Object.keys(step.kept).join(', ')}, which the form cannot change and keeps as it is; edit it in the JSON view.`,
+            )}
+          </p>
+        ) : null}
       </div>
     </details>
   );
+}
+
+/** What a step's bindings are called: they fill a Worker's input, or an action's params. */
+function bindingWords(kind: PlanStepKind, t: Translate) {
+  return kind === 'operation'
+    ? {
+        legend: t('从别处取的参数', 'Params taken from elsewhere'),
+        explanation: t(
+          '不写定的参数：取自启动参数，提目标时就填好；或取自一个要等的 Worker 步骤交回的输出，轮到这一步时才填。',
+          'Params that are not fixed: from the parameters, filled when the goal is proposed; or from the output of a Worker step it waits for, filled when this step’s turn comes.',
+        ),
+        into: t('填到参数', 'Into param'),
+        intoNth: (n: number) =>
+          t(`第 ${n} 个绑定填到动作的哪个参数`, `Binding ${n}: param of the action`),
+      }
+    : {
+        legend: t('输入绑定', 'Input bindings'),
+        explanation: t(
+          '运行时往输入的某个字段填值：取自启动参数，或取自一个要等的步骤交回的输出。',
+          'Fill a field of the input when it runs: from the parameters, or from the output of a step it waits for.',
+        ),
+        into: t('填到输入字段', 'Into input field'),
+        intoNth: (n: number) => t(`第 ${n} 个绑定填到输入的哪个字段`, `Binding ${n}: input field`),
+      };
+}
+
+/** 「（检查点）」 beside the key of a step that is not a Worker's, in the list of what to wait for. */
+function kindNote(
+  steps: readonly { readonly key: string; readonly kind: PlanStepKind }[],
+  key: string,
+  t: Translate,
+): string | null {
+  switch (steps.find((step) => step.key === key)?.kind) {
+    case 'operation':
+      return t('（动作）', ' (action)');
+    case 'approval':
+      return t('（检查点）', ' (checkpoint)');
+    default:
+      return null;
+  }
 }
 
 /** A3: which field of the step's output is the text the goal hands its requester — one the output

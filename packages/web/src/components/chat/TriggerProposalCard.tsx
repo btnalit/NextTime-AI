@@ -18,6 +18,7 @@ import { InlineError } from '../kit/inline-error.js';
 import { Notice } from '../kit/notice.js';
 import { Skeleton } from '../kit/skeleton.js';
 import { StatusChip } from '../kit/status-chip.js';
+import { useSeenProcedures } from '../triggers/ProcedureRuns.js';
 import type { TriggerOperationOutcome } from '../triggers/TriggerOperationsBar.js';
 import {
   TriggerProposalActions,
@@ -83,6 +84,15 @@ export function TriggerProposalCard({
   const proposal = trigger ? proposalRevision(trigger, ref.revision) : undefined;
   const status = proposal?.status ?? ref.status ?? 'proposed';
   const isChange = ref.revision > 1;
+  // What a change replaces, while it waits; once decided, the revision as it was proposed.
+  const inForce =
+    trigger && proposal && isChange && proposal.status === 'proposed'
+      ? revisionInForce(trigger)
+      : undefined;
+  const procedures = useSeenProcedures(
+    http,
+    [proposal, inForce].flatMap((revision) => (revision ? [revision.action] : [])),
+  );
   const awaits = trigger && proposal ? proposalAwaits(trigger, proposal, viewerId) : null;
   const decided = proposal ? proposalDecidedText(proposal, t) : null;
   const pageHref = hrefs.trigger(ref.triggerId);
@@ -126,10 +136,9 @@ export function TriggerProposalCard({
         <TriggerProposalSummary
           http={http}
           proposal={proposal}
-          // What a change replaces, while it waits; once decided, the revision as it was proposed.
-          inForce={
-            isChange && proposal.status === 'proposed' ? revisionInForce(trigger) : undefined
-          }
+          inForce={inForce}
+          procedures={procedures}
+          own={viewerId !== null && viewerId === trigger.createdBy}
           testId="trigger-proposal-card-summary"
         />
       ) : null}
@@ -196,6 +205,7 @@ export function TriggerProposalCard({
             http={http}
             trigger={trigger}
             proposal={proposal}
+            procedures={procedures}
             viewerId={viewerId}
             onDone={onDone}
             testIdPrefix="trigger-proposal-card"

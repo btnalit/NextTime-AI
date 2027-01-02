@@ -331,6 +331,7 @@ function ProcedureDetailView({
         status={row.status}
         steps={row.steps ?? []}
         parameters={row.parameters}
+        operations={row.operations}
         inUseVersion={inUseVersion}
       />
 

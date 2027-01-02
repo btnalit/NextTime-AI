@@ -235,8 +235,8 @@ export function ChatMessageRow({
 
 /** The governance fields a chat message's card lacks (`lib/action-card`): whether it may be
  *  self-decided, which definition it was made under, (legacy 245 d) the policy that sent it to
- *  approval, and (legacy 513) whether the requester has connected their own account on the gate
- *  — `system.action_pending` carries none of them. */
+ *  approval, (legacy 513) whether the requester has connected their own account on the gate, and
+ *  (GO19b) the goal step it is — `system.action_pending` carries none of them. */
 type CardGovernance = Pick<
   ActionRequestRowLike,
   | 'onBehalfOf'
@@ -244,6 +244,8 @@ type CardGovernance = Pick<
   | 'publishedDefinition'
   | 'policyDecision'
   | 'onBehalfOfAccount'
+  | 'fromGoalStep'
+  | 'fromTrigger'
   | 'params'
 > &
   Pick<ActionRequestDecisionFields, 'decidedBy' | 'decidedAt' | 'decisionReason'>;
@@ -311,6 +313,8 @@ function ChatActionCard({
             : {}),
           ...(row.policyDecision ? { policyDecision: row.policyDecision } : {}),
           ...(row.onBehalfOfAccount ? { onBehalfOfAccount: row.onBehalfOfAccount } : {}),
+          ...(row.fromGoalStep ? { fromGoalStep: row.fromGoalStep } : {}),
+          ...(row.fromTrigger ? { fromTrigger: row.fromTrigger } : {}),
           params: row.params,
           decidedBy: row.decidedBy,
           decidedAt: row.decidedAt,
@@ -370,6 +374,8 @@ function ChatActionCard({
               ...(governance.onBehalfOfAccount
                 ? { onBehalfOfAccount: governance.onBehalfOfAccount }
                 : {}),
+              ...(governance.fromGoalStep ? { fromGoalStep: governance.fromGoalStep } : {}),
+              ...(governance.fromTrigger ? { fromTrigger: governance.fromTrigger } : {}),
             }
           : card
       }

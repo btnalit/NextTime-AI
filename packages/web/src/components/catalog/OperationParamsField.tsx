@@ -226,7 +226,7 @@ export function OperationParamsField({
                 {t('逐项填写', 'Fill in one by one')}
               </Button>
             </div>
-          ) : (
+          ) : paramTextsOf(text, offered) !== null ? null : ( // Only a `taken` param is in the way: the form's error says it.
             <p className="text-3 text-small" data-testid={`${testPrefix}-json-only`}>
               {t(
                 '这段 JSON 里有这个动作没有声明的参数、门自己设置的参数，或者类型对不上的值，只能用 JSON 编辑。',

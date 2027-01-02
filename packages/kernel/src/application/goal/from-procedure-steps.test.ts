@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { OutputSchema, ProcedureStep } from '@nexttime/shared';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { PinnedOperation } from '../worker/index.js';
 import {
   type ProcedureTemplate,
@@ -11,11 +11,9 @@ import {
 import { GoalPlanValidationError, parsePlan } from './plan.js';
 
 /**
- * GO19b-3: the plan made of a Procedure's `operation` and `approval` steps, once they are open
- * (`open-procedure-steps.ts` keeps them closed until GO19b-4, which takes this mock out with it). That
- * they are closed now is `from-procedure.test.ts`'s.
+ * GO19b: the plan made of a Procedure's `operation` and `approval` steps. Its `worker` and `verify`
+ * steps are `from-procedure.test.ts`'s.
  */
-vi.mock('./open-procedure-steps.js', () => ({ procedureStepIsOpen: () => true }));
 
 /** Synthetic — `.gitleaks.toml` allows fixtures spelled out from the alphabet. */
 const FAKE = 'abcdefghijklmnopqrstuvwxyz0123';
@@ -252,7 +250,7 @@ describe('a plan made of operation and approval steps (GO19b-3)', () => {
     const none = template([approval({ key: 'seen' }), verify]);
     expect(procedureMakesGoal(none)).toBe(false);
     expect(problemsOf(() => expandProcedure(none, undefined))).toEqual([
-      "the Procedure has no worker step — a goal's plan runs at least one Worker",
+      "the Procedure has no step that runs a Worker or takes an action — a goal's plan has at least one",
     ]);
   });
 });

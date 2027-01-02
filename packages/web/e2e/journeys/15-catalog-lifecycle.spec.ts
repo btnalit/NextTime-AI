@@ -156,8 +156,8 @@ async function proposeProcedure(page: Page, name: string) {
   await editor.getByLabel(/^名称/).fill(name);
   await editor.getByLabel(/^描述/).fill(PROCEDURE_DESCRIPTION);
   await editor.getByRole('button', { name: '添加步骤', exact: true }).click();
-  await expect(editor.getByRole('combobox', { name: '类型', exact: true })).toHaveValue('approval');
-  await editor.getByLabel(/^说明/).fill(APPROVAL_NOTE);
+  await editor.getByRole('combobox', { name: '类型', exact: true }).selectOption('approval');
+  await editor.getByLabel(/^要问什么/).fill(APPROVAL_NOTE);
   await editor.getByRole('button', { name: '保存草稿', exact: true }).click();
   await expect(editor.getByRole('button', { name: '完成', exact: true })).toBeVisible({
     timeout: 15_000,

@@ -478,6 +478,41 @@ describe('goal operations on the goal page (S11 GO6)', () => {
     expect(screen.queryByText('直接执行，不再问人')).toBeNull();
   });
 
+  it('GO19b: the refusal is said even when the page cannot be read again in time', async () => {
+    const base = goalDetail();
+    const detail = goalDetail({
+      status: 'proposed',
+      currentRevision: null,
+      confirmedAt: null,
+      steps: [],
+      planRevision: { ...base.planRevision, status: 'proposed' },
+    });
+    let refused = false;
+    renderPage(
+      scriptedHttp({
+        ...handlers(detail, workspace('p-alice', 'member'), {
+          confirm_goal: () => {
+            refused = true;
+            throw new HttpError('capability_error', 'the plan no longer passes', 'invalid_params');
+          },
+        }),
+        get_goal: () => (refused ? new Promise(() => {}) : detail),
+      }),
+    );
+    fireEvent.click(await screen.findByTestId('goal-op-confirm'));
+    const confirm = await screen.findByTestId('goal-op-confirm-confirm');
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.click(within(confirm).getByTestId('confirm-button'));
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(confirm.textContent).not.toContain('计划复查没通过');
+      await vi.advanceTimersByTimeAsync(1_500);
+      await waitFor(() => expect(confirm.textContent).toContain('计划复查没通过'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('S11 GO8a: confirming a proposal whose model the catalog dropped since says it can be confirmed once offered again (UX on #853)', async () => {
     const base = goalDetail();
     const detail = goalDetail({
@@ -528,7 +563,7 @@ describe('goal operations on the goal page (S11 GO6)', () => {
       procedureId: 'proc-1',
       version: 3,
       name: '证书续期',
-      parameters: { site: 'main' },
+      parameters: { site: 'main', note: 'a\u202Eb' },
       confirmCheck: { key: 'looks-right', procedureSteps: [2] },
     };
     const [v1] = base.revisions;
@@ -575,11 +610,17 @@ describe('goal operations on the goal page (S11 GO6)', () => {
     );
     fireEvent.click(await screen.findByTestId('goal-op-confirm'));
     const confirm = await screen.findByTestId('goal-op-confirm-confirm');
+    // Each parameter on a line of its own, with what a reader cannot see shown.
+    const lines = () =>
+      [...within(confirm).getByTestId('confirm-impact').children]
+        .map((line) => line.textContent)
+        .join('\n');
     await waitFor(() =>
-      expect(within(confirm).getByTestId('confirm-impact').textContent).toMatch(
-        /用这些启动参数从流程 证书续期 v3 生成：要续期的站点（site） = main/,
+      expect(lines()).toMatch(
+        /^从流程 证书续期 v3 生成，启动参数如下\n启动参数：要续期的站点（site） = main\n启动参数：note = a\\u\{202E\}b$/m,
       ),
     );
+    expect(screen.getByTestId('goal-plan-parameters').textContent).toMatch(/note = a\\u\{202E\}b/);
     const impact = within(confirm).getByTestId('confirm-impact').textContent;
     expect(impact).toMatch(/要你亲自确认「证书看起来对」（验收检查 looks-right），来自流程第 2 步/);
   });
@@ -772,6 +813,26 @@ describe('goal operations on the goal page (S11 GO6)', () => {
       goalDetail({
         status: 'paused',
         pauseReason: 'requested',
+        // One asked for before the pause: nothing of it is set going again.
+        steps: [
+          stepRun({ status: 'succeeded' }),
+          stepRun({
+            id: 'sr-drain',
+            stepKey: 'drain',
+            kind: 'operation',
+            status: 'waiting',
+            attempts: [],
+            actions: [
+              {
+                actionRequestId: 'ar-1',
+                status: 'pending_approval',
+                failureKind: null,
+                failureCode: null,
+                reconciliation: null,
+              },
+            ],
+          }),
+        ],
         confirmedAt: new Date(Date.now() - 60_000).toISOString(),
         planRevision: {
           ...base.planRevision,
@@ -807,6 +868,8 @@ describe('goal operations on the goal page (S11 GO6)', () => {
     expect(lines[0]?.getAttribute('data-tone')).toBe('warn');
     expect(lines[1]?.textContent).toContain('web.reload');
     expect(lines[1]?.getAttribute('data-tone')).toBe('warn');
+    expect(lines[2]?.textContent).toBe('另有 1 个动作已经发起，还在等审批');
+    expect(lines[2]?.getAttribute('data-tone')).not.toBe('warn');
   });
 
   it('the requester’s resume on a held goal waits, and says why', async () => {
@@ -932,6 +995,78 @@ describe('goal operations on the goal page (S11 GO6)', () => {
       ]),
     );
     expect(ticks(await open())).toEqual([false, false]);
+  });
+
+  it('GO19b: trying an action’s step again says it is asked for again, or only checked when it ran', async () => {
+    const base = goalDetail();
+    const act = (key: string, name: string) => ({
+      key,
+      kind: 'operation' as const,
+      operation: { gatekeeperId: GATE_ID, name },
+      dependsOn: ['fetch'],
+    });
+    const failed = (
+      key: string,
+      action: Partial<GoalDetailWire['steps'][number]['actions'][number]>,
+    ) =>
+      stepRun({
+        id: `sr-${key}`,
+        stepKey: key,
+        kind: 'operation',
+        status: 'failed',
+        failureCategory: 'action_refused',
+        attempts: [],
+        actions: [
+          {
+            actionRequestId: `ar-${key}`,
+            status: 'rejected',
+            failureKind: null,
+            failureCode: null,
+            reconciliation: null,
+            ...action,
+          },
+        ],
+      });
+    renderPage(
+      scriptedHttp(
+        handlers(
+          goalDetail({
+            status: 'paused',
+            pauseReason: 'needs_decision',
+            steps: [
+              stepRun({ status: 'failed', failureCategory: 'transient', attempts: [] }),
+              failed('reload', {}),
+              failed('purge', { status: 'executed' }),
+              failed('drain', { failureKind: 'outcome_unknown', reconciliation: 'effect_absent' }),
+            ],
+            planRevision: {
+              ...base.planRevision,
+              plan: {
+                ...base.planRevision.plan,
+                steps: [
+                  base.planRevision.plan.steps[0] as WorkerPlanStep,
+                  act('reload', 'web.reload'),
+                  act('purge', 'web.purge'),
+                  act('drain', 'web.drain'),
+                ],
+              },
+            },
+          }),
+          workspace('p-alice', 'member'),
+        ),
+      ),
+    );
+    fireEvent.click(await screen.findByTestId('goal-op-resume'));
+    const retry = within(await screen.findByTestId('goal-op-resume-confirm')).getByTestId(
+      'goal-op-resume-retry',
+    );
+    const rows = within(retry)
+      .getAllByRole('checkbox')
+      .map((box) => box.closest('label')?.textContent);
+    expect(rows[0]).toBe('fetch');
+    expect(rows[1]).toMatch(/^reload会再次提出动作 web\.reload，要不要人审批按门上的规则$/);
+    expect(rows[2]).toMatch(/^purge动作 web\.purge 已经执行过：只重新核对，不再执行$/);
+    expect(rows[3]).toMatch(/^drain会再次提出动作 web\.drain/);
   });
 
   it('S11 GO14 (UX P3-2, P3-3 on #884): the confirm card names a step reading another’s files; resuming a handoff pause says it may pause there again', async () => {

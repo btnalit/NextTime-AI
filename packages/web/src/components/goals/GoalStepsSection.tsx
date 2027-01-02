@@ -28,6 +28,7 @@ import {
   absenceOperationKey,
   actionFailureCodeText,
   actionFailureLabel,
+  actionNotRunOf,
   bindingSentence,
   checkKindLabel,
   filesFromSentence,
@@ -44,6 +45,7 @@ import {
   reconcileCheckSentence,
   reconciliationLabel,
   retriedStepKeys,
+  sameActionsOnce,
   sealRefusedReasonOf,
   stepAcceptanceLabel,
   stepFailureText,
@@ -137,7 +139,7 @@ export function GoalStepsSection({
       <div className="stack-s">
         {authorityHints.length > 0 ? (
           <div className="stack-s wrap-anywhere">
-            {authorityHints.map((hint) => (
+            {sameActionsOnce(authorityHints).map(({ hint, steps }) => (
               <Notice key={planHintKey(hint)} tone={stepHintTone(hint)} testId="goal-step-hint">
                 {planHintText(
                   hint,
@@ -145,6 +147,7 @@ export function GoalStepsSection({
                   gateNames,
                   hintContext,
                   hint.stepKey !== undefined && retried.has(hint.stepKey),
+                  { steps },
                 )}
                 {/* Legacy 513: where the requester connects their own account. */}
                 {hint.code === 'step_account_not_connected' ? (
@@ -403,7 +406,7 @@ function StepItem({
         : DEFAULT_MAX_ATTEMPTS;
   // Legacy 515: a start the evaluation seal refused reads as that refusal, not its category.
   const failure = run?.failureCategory
-    ? stepFailureText(run.failureCategory, t, sealRefusedReasonOf(run))
+    ? stepFailureText(run.failureCategory, t, sealRefusedReasonOf(run), actionNotRunOf(run))
     : null;
   // Legacy 582: a step the pause says did not start does not read 「可以开始」.
   const held = detail && run ? stepHeldLabel(detail, view.key, t) : null;

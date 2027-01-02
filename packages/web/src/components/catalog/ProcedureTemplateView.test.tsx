@@ -8,9 +8,10 @@ afterEach(cleanup);
 
 const GATE = '5f0c1a52-8a2e-4f3b-9c61-0d2b7e4a9f10';
 
-function http(): CapabilityCaller {
+function http(operations: readonly unknown[] = []): CapabilityCaller {
   return {
     call: vi.fn(async (name: string) => {
+      if (name === 'list_operations') return { items: operations };
       if (name === 'list_gatekeepers') return { items: [{ id: GATE, name: 'cert-gate' }] };
       if (name === 'resolve_refs') return { items: [] };
       throw new Error(`unscripted ${name}`);
@@ -118,19 +119,22 @@ describe('ProcedureTemplateView (S11 GO5d-2)', () => {
     expect(screen.getByTestId('procedure-detail-steps').textContent).toContain('"$params"');
   });
 
-  it('a Procedure with an approval or Operation step, or no Worker step, says it makes no goal plan', () => {
+  it('a Procedure no goal can be made from says why, and shows no place in a plan (GO19b)', () => {
     const { unmount } = render(
       <ProcedureTemplateView
         http={http()}
         status="published"
         steps={[
           { ...worker, bindings: [{ to: 'site', from: '$params', path: 'site' }] },
-          { kind: 'approval', description: 'The owner agrees.' },
+          { kind: 'operation', gatekeeperId: GATE, operationName: 'svc.restart' },
         ]}
+        operations={null}
         parameters={null}
       />,
     );
-    expect(screen.getByTestId('procedure-template-manual').textContent).toMatch(/只能照着手动执行/);
+    expect(screen.getByTestId('procedure-template-manual').textContent).toMatch(
+      /还没有记录第 2 步（svc\.restart）.*发布一个新版本就会记下来。 它仍然可以照着手工执行。$/,
+    );
     expect(screen.queryByTestId('procedure-template-parameters')).toBeNull();
     // UX acceptance of #722 (P3-3): it makes no plan, so no step has a place in one.
     expect(screen.queryByTestId('procedure-template-step-key')).toBeNull();
@@ -145,7 +149,91 @@ describe('ProcedureTemplateView (S11 GO5d-2)', () => {
         parameters={null}
       />,
     );
-    expect(screen.getByTestId('procedure-template-manual').textContent).toMatch(/没有 Worker 步骤/);
+    expect(screen.getByTestId('procedure-template-manual').textContent).toMatch(
+      /没有运行 Worker 或执行动作的步骤/,
+    );
+  });
+
+  it('GO19b: an action says its reach, the version it was published with and its params; a checkpoint who answers it', async () => {
+    const act = { kind: 'operation', gatekeeperId: GATE, operationName: 'svc.restart' };
+    render(
+      <ProcedureTemplateView
+        http={http([
+          {
+            gatekeeperId: GATE,
+            name: 'svc.restart',
+            mode: 'execute',
+            blastRadius: 'high',
+            autoApprovable: false,
+            version: 4,
+            status: 'published',
+          },
+        ])}
+        status="published"
+        steps={[
+          { kind: 'approval', description: 'Go on?\nRead the scan first.', key: 'ask' },
+          {
+            ...act,
+            key: 'act',
+            params: { site: 'east' },
+            bindings: [{ to: 'host', from: '$params', path: 'host' }],
+            maxAttempts: 2,
+          },
+          { ...act, key: 'again', dependsOn: [] },
+          {
+            kind: 'approval',
+            description: 'Keep it?',
+            key: 'keep',
+            approver: { kind: 'gate', gatekeeperId: GATE },
+            timeoutSeconds: 3600,
+          },
+        ]}
+        operations={[
+          { stepIndex: 1, operationVersion: 3, acts: true },
+          { stepIndex: 2, operationVersion: 4, acts: true },
+        ]}
+        parameters={{ type: 'object', properties: { host: { type: 'string' } } }}
+      />,
+    );
+    expect(screen.queryByTestId('procedure-template-manual')).toBeNull();
+    expect(screen.getByTestId('procedure-template-acts').textContent).toMatch(
+      /^动作由平台以请求人的授权发起/,
+    );
+    const [ask, acts, again, keep] = screen.getAllByTestId('procedure-template-step') as [
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+      HTMLElement,
+    ];
+    expect(within(ask).getByText(/^Go on\?/).className).toBe('pre-wrap');
+    expect(within(ask).getByTestId('procedure-template-decider').textContent).toMatch(
+      /^由.*请求人.*决定，最多等 .*；不批准任何动作$/,
+    );
+    expect((await within(acts).findByTestId('procedure-template-action-reach')).textContent).toBe(
+      '高影响',
+    );
+    // Another version is published now: what follows from that is said before a goal is refused.
+    expect(within(acts).getByTestId('procedure-template-action-version').textContent).toMatch(
+      /^流程发布时，这个动作是 v3 版，现在发布的是 v4：/,
+    );
+    expect(acts.textContent).toMatch(/参数 host 来自启动参数的 host/);
+    expect(within(acts).getByTestId('procedure-template-params').textContent).toContain('"east"');
+    expect(within(acts).queryByTestId('procedure-template-action-bare')).toBeNull();
+    expect(
+      (await within(again).findByTestId('procedure-template-action-version')).textContent,
+    ).toBe('流程发布时，这个动作是 v4 版');
+    expect(within(again).getByTestId('procedure-template-action-bare').textContent).toBe(
+      '不带参数执行',
+    );
+    await waitFor(() =>
+      expect(within(keep).getByTestId('procedure-template-decider').textContent).toContain(
+        'cert-gate',
+      ),
+    );
+    // `again` starts at once, whatever `ask` is answered, and `keep` after it.
+    expect(screen.getByTestId('procedure-unheld-steps').textContent).toMatch(
+      /^步骤 again、keep 不等检查点 ask：.*提一个新版本，让那一步等它。$/,
+    );
   });
 
   it('RS2: a check the platform makes says what it asks of the time before the goal’s work; a confirmation does not', () => {

@@ -171,18 +171,21 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
     });
 
-    it('one with an approval step makes no goal, and its steps say how to follow it', async () => {
+    it('one with an approval step makes a goal; one of checks alone makes none, and its steps say how to follow it', async () => {
       const need = oneNeed();
-      const steps: ProposeProcedureContent['steps'] = [
+      const asks: ProposeProcedureContent['steps'] = [
         { kind: 'worker', definitionId, version: 1, input: { task: 'Draft the notice.' } },
         { kind: 'approval', description: 'The site owner agrees to the notice.' },
       ];
-      const id = await publish(need, { steps });
-      expect((await find(need)).get(id)).toMatchObject({
-        makesGoal: false,
-        steps,
-        parameters: null,
-      });
+      const checks: ProposeProcedureContent['steps'] = [
+        { kind: 'approval', description: 'The site owner agrees to the notice.' },
+        { kind: 'verify', description: 'The notice is up.' },
+      ];
+      const goal = await publish(need, { steps: asks });
+      const byHand = await publish(need, { steps: checks });
+      const found = await find(need);
+      expect(found.get(goal)).toMatchObject({ makesGoal: true, steps: asks, parameters: null });
+      expect(found.get(byHand)).toMatchObject({ makesGoal: false, steps: checks });
     });
 
     it('a suspected credential in the name, the description, the steps or the parameters schema is masked', async () => {

@@ -268,6 +268,11 @@ const ACTOR_RUNTIME_LABELS: Readonly<Record<string, BilingualLabel>> = {
   human: { zh: '控制台里的人', en: 'A person in the console' },
   pi: { zh: '智能体', en: 'An agent' },
   worker: { zh: 'Worker（被委派执行）', en: 'A delegated Worker' },
+  // GO19b: a goal's operation step.
+  platform: {
+    zh: '平台（执行目标计划里的动作）',
+    en: 'The platform, for an action in a goal’s plan',
+  },
 };
 
 export function actorRuntimeLabel(runtime: string, t: Translate): string {

@@ -212,7 +212,13 @@ export function CheckpointUpstream({ card }: { readonly card: StepApprovalDetail
                       'Too long to show whole: this is the start. The goal’s page has all of it, on that step.',
                     )}
                   </span>
-                  <pre className="code-block pre-wrap checkpoint-cut">{visibleLines(cut)}</pre>
+                  <CutText
+                    text={cut}
+                    label={t(
+                      `步骤 ${stepKey} 交回的结果的开头`,
+                      `The start of what ${stepKey} handed back`,
+                    )}
+                  />
                 </>
               )}
             </div>
@@ -220,6 +226,21 @@ export function CheckpointUpstream({ card }: { readonly card: StepApprovalDetail
         );
       })}
     </div>
+  );
+}
+
+/** The start of what is too long to show whole, in a box that scrolls: named, and the keyboard
+ *  reaches it (UX on #2066). */
+function CutText({ text, label }: { readonly text: string; readonly label: string }) {
+  return (
+    <section
+      className="code-block pre-wrap checkpoint-cut"
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: a box that scrolls has to take the focus to be scrolled by keyboard
+      tabIndex={0}
+      aria-label={label}
+    >
+      {visibleLines(text)}
+    </section>
   );
 }
 
@@ -328,9 +349,13 @@ function FollowingAction({
                   'The parameters are too long to show whole: this is the start. Ask the requester for the rest.',
                 )}
           </span>
-          <pre className="code-block pre-wrap checkpoint-cut">
-            {visibleLines(action.paramsCutShort)}
-          </pre>
+          <CutText
+            text={action.paramsCutShort}
+            label={t(
+              `步骤 ${action.stepKey} 的参数的开头`,
+              `The start of the parameters of ${action.stepKey}`,
+            )}
+          />
         </div>
       )}
       {action.bindings.length > 0 ? (
