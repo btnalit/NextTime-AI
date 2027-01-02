@@ -23,6 +23,12 @@ import {
   intentChangeLines,
 } from '../../lib/check-baselines.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
+import {
+  actionRan,
+  actionRemovalText,
+  actsAgainText,
+  definitionReplacedText,
+} from '../../lib/goal-action-draft.js';
 import { deliverableChange } from '../../lib/goal-deliverable.js';
 import {
   type CheckDraft,
@@ -30,11 +36,14 @@ import {
   type FieldKey,
   type PlanDraft,
   type StepDraft,
+  actionChanged,
+  actionOriginal,
   budgetOf,
   canAddReview,
   checkpointWait,
   draftFromDetail,
   draftProblems,
+  emptyAction,
   emptyCheckpoint,
   emptyStep,
   endedKeptSteps,
@@ -44,6 +53,7 @@ import {
   holdRefusedAt,
   intentDraftOf,
   isConfirmDraft,
+  isWorkerDraft,
   liveRuns,
   originalPrompt,
   planContractNotes,
@@ -56,7 +66,9 @@ import {
   reviewDraftOf,
   shownOnly,
   stepEnded,
+  supersededAskedActions,
   supersededLiveSteps,
+  supersededRunningActions,
   taskLive,
   wallClockShort,
   withdrawnCheckpoints,
@@ -70,6 +82,7 @@ import {
   goalPlanSource,
   isStepAuthorityHint,
   isStepContractHint,
+  planActionSentence,
   planCheckSentence,
   planDiff,
   planHintText,
@@ -80,6 +93,7 @@ import {
 import type { SkillRow } from '../../lib/governance.js';
 import { HttpError } from '../../lib/http-client.js';
 import { type Translate, useT } from '../../lib/i18n.js';
+import type { ParamProblem } from '../../lib/operation-params.js';
 import { planStepDiff, stepChangeLine } from '../../lib/plan-step-diff.js';
 import { planCheckpointSentence } from '../../lib/step-approvals.js';
 import {
@@ -100,6 +114,7 @@ import { Select } from '../kit/select.js';
 import { StatusChip } from '../kit/status-chip.js';
 import { Textarea } from '../kit/textarea.js';
 import { ActionChip } from './ActionChip.js';
+import { ActionFields } from './ActionFields.js';
 import { CheckpointFields } from './CheckpointFields.js';
 import { DeliverableField } from './DeliverableField.js';
 import {
@@ -134,7 +149,8 @@ export interface GoalPlanEditorProps {
  * removed. Checks the platform makes stay as they are (a person adds or changes those through the
  * entry agent); the requester's own confirmation is written here, and so is an independent review
  * (S11 GO18b, `ReviewCheckEditor`): steps ticked, criteria described and weighted, the line and
- * the model picked. A checkpoint is written here as well (GO19a-2, `CheckpointFields`). The budget
+ * the model picked. A checkpoint (GO19a-2, `CheckpointFields`) and an action the platform takes
+ * itself (GO19b, `ActionFields`) are written here as well. The budget
  * is prefilled and sent only when changed; a live step this revision removes or changes is
  * terminated unless the person lets it finish and releases some of its requests.
  *
@@ -206,6 +222,11 @@ export function GoalPlanEditor({
       : byData(root, name === 'stepUid' ? '[data-step-uid]' : '[data-check-uid]', name, uid);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [refused, setRefused] = useState<ReadonlyMap<FieldKey, string>>(new Map());
+  /** GO19b: what an action's param fields cannot send as they are (`OperationParamsField`), by the
+   *  step's uid. */
+  const [paramProblems, setParamProblems] = useState<
+    ReadonlyMap<string, Readonly<Record<string, ParamProblem>>>
+  >(new Map());
   const [confirmOpen, setConfirmOpen] = useState(false);
   const definitions = useCapabilityList<WorkerDefinitionSummary>(
     http,
@@ -241,7 +262,32 @@ export function GoalPlanEditor({
   const runs = useMemo(() => liveRuns(goal), [goal]);
   if (can('revise_goal') === false) return null;
 
-  const problems = draftProblems(draft, goal, t, skills.complete ? skills.rows : null);
+  const problems = new Map(draftProblems(draft, goal, t, skills.complete ? skills.rows : null));
+  /** The steps whose action was published in another definition since the plan was made. */
+  const replaced = new Set(
+    goal.planRevision.hints
+      .filter((hint) => hint.code === 'step_operation_changed')
+      .map((hint) => hint.stepKey),
+  );
+  for (const step of draft.steps) {
+    if (step.removed || step.action === null || step.original === null) continue;
+    if (stepEnded(runs.get(step.original.key)) || !actionChanged(step)) continue;
+    const { gatekeeperId, operationName, latest } = step.action;
+    const { operation } = actionOriginal(step) ?? {};
+    const same = operation?.gatekeeperId === gatekeeperId && operation.name === operationName;
+    if (same && !latest && replaced.has(step.original.key)) {
+      problems.set(`step:${step.uid}:action.definition`, definitionReplacedText(t));
+    }
+  }
+  // What an action's params cannot be sent as, each said on its field — while the step is not as
+  // the plan has it: one left alone goes as it is.
+  const unfit = draft.steps.reduce(
+    (sum, step) =>
+      step.removed || step.action === null || !actionChanged(step)
+        ? sum
+        : sum + Object.keys(paramProblems.get(step.uid) ?? {}).length,
+    0,
+  );
   const errorOf = (key: FieldKey): string | null => refused.get(key) ?? problems.get(key) ?? null;
   /** A change to the draft; it clears the kernel's refusals on what it touches (`scope`: a field
    *  key, or a step's / check's key prefix) and the one about the plan as a whole. */
@@ -295,7 +341,7 @@ export function GoalPlanEditor({
   const plan = planOf(draft);
   const diff = plan === null ? null : planDiff(goal.planRevision.plan, plan);
   const budget = budgetOf(draft, goal.budget);
-  const live = supersededLiveSteps(draft, goal);
+  const live = [...supersededLiveSteps(draft, goal), ...supersededAskedActions(draft, goal)];
   const unchanged =
     diff !== null &&
     diff.added.length === 0 &&
@@ -304,7 +350,7 @@ export function GoalPlanEditor({
     !diff.acceptanceChanged &&
     !diff.deliverableChanged &&
     budget === null;
-  const blocking = problems.size + refused.size;
+  const blocking = problems.size + refused.size + unfit;
   const edited = !unchanged || draft.reason.trim() !== '';
   const waitReason =
     newer !== null
@@ -429,6 +475,11 @@ export function GoalPlanEditor({
               http={http}
               skills={skills}
               onSpecOpen={() => setSpecOpened(true)}
+              replaced={step.original !== null && replaced.has(step.original.key)}
+              paramProblems={paramProblems.get(step.uid) ?? NO_PARAM_PROBLEMS}
+              onParamProblems={(found) =>
+                setParamProblems((current) => new Map(current).set(step.uid, found))
+              }
               errorOf={errorOf}
               onChange={(patch) => changeStep(step.uid, patch)}
               onRemove={() => {
@@ -476,6 +527,23 @@ export function GoalPlanEditor({
               data-testid="goal-plan-add-step"
             >
               {t('加一个步骤', 'Add a step')}
+            </Button>
+            <Button
+              variant="secondary"
+              size="s"
+              onClick={() => {
+                const added = emptyAction(draft);
+                // Its key is made up: the first thing to pick is where it acts.
+                focusAfterRender(() =>
+                  item(stepsRef.current, 'stepUid', added.uid)?.querySelector(
+                    'select, input:not([data-testid="goal-plan-step-key"])',
+                  ),
+                );
+                change('plan', (current) => ({ ...current, steps: [...current.steps, added] }));
+              }}
+              data-testid="goal-plan-add-action"
+            >
+              {t('加一个动作', 'Add an action')}
             </Button>
             <Button
               variant="secondary"
@@ -753,7 +821,9 @@ function refusalFields(
     for (const problem of error.details.problems) {
       if (typeof problem !== 'string') continue;
       const at = fieldOfProblem(problem, draft);
-      const text = holdOnlyProblemText(problem, t) ?? problem;
+      const text = /:action\.definition$/.test(at)
+        ? definitionReplacedText(t)
+        : (holdOnlyProblemText(problem, t) ?? problem);
       fields.set(at, fields.has(at) ? `${fields.get(at)}；${text}` : text);
     }
     return fields.size > 0 ? fields : null;
@@ -802,6 +872,8 @@ function refusalText(credential: boolean, at: FieldKey, path: string | null, t: 
   );
 }
 
+const NO_PARAM_PROBLEMS: Readonly<Record<string, ParamProblem>> = {};
+
 /** For a text shown as read with what only stands for its original (`shownOnly`): left alone, the
  *  original is kept (GO5c takes an entry equal to its stored one as shown as unchanged). */
 /** The English sentence of the parts kept as they are starts with a capital (UX P3-4 on #884). */
@@ -843,6 +915,9 @@ function impactLines(
   );
   const removals = removalsOf(draft, goal) ?? {};
   const live = new Set(supersededLiveSteps(draft, goal));
+  const asked = new Set(supersededAskedActions(draft, goal));
+  const running = new Set(supersededRunningActions(draft, goal));
+  const runs = liveRuns(goal);
   const withdrawn = new Set(withdrawnCheckpoints(draft, goal));
   const lines: string[] = [];
   if (diff.added.length > 0) {
@@ -852,8 +927,26 @@ function impactLines(
     if (step.kind === 'approval' && [...diff.added, ...diff.changed].includes(step.key)) {
       lines.push(planCheckpointSentence(step, gateNames, t));
     }
+    if (step.kind === 'operation' && diff.added.includes(step.key)) {
+      lines.push(planActionSentence(step, gateNames, t));
+    }
   }
+  // GO19b: what becomes of an action asked for already, whose step goes or changes.
+  const actionLeft = (key: string): string | null =>
+    asked.has(key)
+      ? actionRemovalText(removals[key], t)
+      : running.has(key)
+        ? t(
+            '它的动作正在执行，会执行完，结果只记录',
+            'its action is running and runs to its end; the result is recorded only',
+          )
+        : null;
   for (const key of diff.removed) {
+    const left = actionLeft(key);
+    if (left !== null) {
+      lines.push(t(`移除 ${key}：${left}`, `Remove ${key}: ${left}`));
+      continue;
+    }
     lines.push(
       withdrawn.has(key)
         ? t(
@@ -873,6 +966,17 @@ function impactLines(
     const what = change
       ? `${stepChangeLine(change, { gateNames, workerNames }, t)}${t('；', '; ')}`
       : '';
+    if (plan.steps.some((step) => step.key === key && step.kind === 'operation')) {
+      const then = [
+        actionLeft(key),
+        actsAgainText(actionRan(runs.get(key)), t) ??
+          t('轮到它时按新的发起', 'it is asked for as changed when the plan gets there'),
+      ]
+        .filter((part) => part !== null)
+        .join(t('；', '; '));
+      lines.push(t(`改动 ${key}：${what}${then}`, `Change ${key}: ${what}${then}`));
+      continue;
+    }
     if (plan.steps.some((step) => step.key === key && step.kind === 'approval')) {
       lines.push(
         withdrawn.has(key)
@@ -894,6 +998,18 @@ function impactLines(
             `改动 ${key}：${what}按新定义重新开始`,
             `Change ${key}: ${what}starts again on its new definition`,
           ),
+    );
+  }
+  if (
+    plan.steps.some(
+      (step) => step.kind === 'operation' && [...diff.added, ...diff.changed].includes(step.key),
+    )
+  ) {
+    lines.push(
+      t(
+        '提交不等于批准动作：要不要人审批按门上的规则，提交后写在目标页的步骤上',
+        'Sending this approves no action: the gate’s rules say whether somebody has to, and the steps on the goal’s page say so once it is sent',
+      ),
     );
   }
   if (diff.acceptanceChanged) lines.push(t('验收检查有改动', 'The acceptance checks change'));
@@ -957,6 +1073,9 @@ function StepEditor({
   http,
   skills,
   onSpecOpen,
+  replaced,
+  paramProblems,
+  onParamProblems,
   errorOf,
   onChange,
   onRemove,
@@ -973,6 +1092,10 @@ function StepEditor({
   readonly http: CapabilityCaller;
   readonly skills: SkillDirectory;
   readonly onSpecOpen: () => void;
+  /** GO19b: an action whose definition was replaced since the plan was made. */
+  readonly replaced: boolean;
+  readonly paramProblems: Readonly<Record<string, ParamProblem>>;
+  readonly onParamProblems: (problems: Readonly<Record<string, ParamProblem>>) => void;
   readonly errorOf: (key: FieldKey) => string | null;
   readonly onChange: (patch: Partial<StepDraft>) => void;
   readonly onRemove: () => void;
@@ -980,8 +1103,9 @@ function StepEditor({
 }) {
   const t = useT();
   const id = useId();
-  const { checkpoint } = step;
+  const { checkpoint, action } = step;
   const original = workerOriginal(step);
+  const acted = actionOriginal(step);
   const title = step.key === '' ? t('新步骤', 'New step') : step.key;
   if (step.removed) {
     return (
@@ -1018,19 +1142,20 @@ function StepEditor({
           `${original.reconcile.length} reconcile declaration(s)`,
         )
       : null,
-    original?.acceptance
+    acted?.reconcile ? t('结果不明时怎么核对', 'how an unknown outcome is checked') : null,
+    (original ?? acted)?.acceptance
       ? t(
-          `${original.acceptance.length} 条步骤验收检查`,
-          `${original.acceptance.length} step acceptance check(s)`,
+          `${(original ?? acted)?.acceptance?.length} 条步骤验收检查`,
+          `${(original ?? acted)?.acceptance?.length} step acceptance check(s)`,
         )
       : null,
     // S11 GO13: a step's own output contract stays — the editor only adds one to a step without.
     original?.outputSchema ? t('这一步的输出约定', 'the step’s output contract') : null,
   ].filter((part): part is string => part !== null);
   // S11 GO14 (UX P2-1 on #884): the steps whose files it may read are the ones it comes after.
-  // A checkpoint leaves none.
+  // A checkpoint leaves none, nor does an action.
   const readable = others.filter(
-    (other) => other.checkpoint === null && step.dependsOn.includes(other.key),
+    (other) => isWorkerDraft(other) && step.dependsOn.includes(other.key),
   );
   const filesError = errorOf(`step:${step.uid}:filesFrom`);
   const inputError = errorOf(`step:${step.uid}:input`);
@@ -1097,6 +1222,36 @@ function StepEditor({
       ) : null}
     </fieldset>
   );
+  const attemptsField = (
+    <Field id={`${id}-attempts`} label={t('最多尝试次数', 'Attempts at most')}>
+      <Select
+        id={`${id}-attempts`}
+        aria-label={t('最多尝试次数', 'Attempts at most')}
+        className="select-fit"
+        value={step.maxAttempts}
+        onChange={(event) => onChange({ maxAttempts: event.target.value })}
+        data-testid="goal-plan-step-attempts"
+      >
+        <option value="">
+          {t(`默认（${DEFAULT_ATTEMPTS} 次）`, `Default (${DEFAULT_ATTEMPTS})`)}
+        </option>
+        {Array.from({ length: MAX_STEP_ATTEMPTS }, (_, i) => i + 1).map((n) => (
+          <option key={n} value={String(n)}>
+            {t(`${n} 次`, String(n))}
+          </option>
+        ))}
+      </Select>
+    </Field>
+  );
+  const keptNote =
+    kept.length > 0 ? (
+      <span className="text-3 text-small">
+        {t(
+          `${kept.join('、')}保持不变（要改，在对话里让智能体修订）。`,
+          `${capitalized(kept.join(', '))} stay as they are (to change them, ask the agent in a chat).`,
+        )}
+      </span>
+    ) : null;
   return (
     <div
       className="stack-s goal-plan-step"
@@ -1107,13 +1262,17 @@ function StepEditor({
       <div className="row-wrap">
         {step.original === null ? (
           <span className="text-small">
-            {checkpoint === null ? t('新步骤', 'New step') : t('新检查点', 'New checkpoint')}
+            {checkpoint !== null
+              ? t('新检查点', 'New checkpoint')
+              : action !== null
+                ? t('新动作', 'New action')
+                : t('新步骤', 'New step')}
           </span>
         ) : (
           <span className="mono">{step.key}</span>
         )}
-        {checkpoint !== null && step.original !== null ? (
-          <StepKindChip kind="approval" t={t} />
+        {step.original !== null && !isWorkerDraft(step) ? (
+          <StepKindChip kind={checkpoint !== null ? 'approval' : 'operation'} t={t} />
         ) : null}
         {held ? (
           <span className="chip chip-warn chip-s" data-testid="goal-plan-step-held">
@@ -1136,15 +1295,20 @@ function StepEditor({
       {ended ? (
         <>
           <span className="text-3 text-small">
-            {checkpoint === null
+            {checkpoint !== null
               ? t(
-                  `这一步已结束，定义不能再改（Worker ${workerName} v${step.version}）。可以移除它，记录仍然保留；要重做，加一个新名字的步骤。`,
-                  `This step has ended, so it cannot change (Worker ${workerName} v${step.version}). It can be removed, its record staying; to do it again, add a step with a new key.`,
-                )
-              : t(
                   '这个检查点已经有了结果，不能再改。可以移除它，记录仍然保留；要再问一次，加一个新名字的检查点。',
                   'This checkpoint has its answer, so it cannot change. It can be removed, its record staying; to ask again, add a checkpoint with a new key.',
-                )}
+                )
+              : action !== null
+                ? t(
+                    `这个动作（${action.operationName}）已经做完，不能再改。可以移除它，记录仍然保留，做过的不会撤销；要再做一次，加一个新名字的动作。`,
+                    `This action (${action.operationName}) is done, so it cannot change. It can be removed: its record stays, and what it did is not undone. To do it again, add an action with a new key.`,
+                  )
+                : t(
+                    `这一步已结束，定义不能再改（Worker ${workerName} v${step.version}）。可以移除它，记录仍然保留；要重做，加一个新名字的步骤。`,
+                    `This step has ended, so it cannot change (Worker ${workerName} v${step.version}). It can be removed, its record staying; to do it again, add a step with a new key.`,
+                  )}
           </span>
           {inputError ? (
             <p className="field-error" role="alert" data-testid="goal-plan-step-input-error">
@@ -1175,6 +1339,27 @@ function StepEditor({
               )}
             </span>
           )}
+        </>
+      ) : action !== null ? (
+        <>
+          {step.original === null ? keyField : null}
+          <ActionFields
+            id={id}
+            action={action}
+            isNew={step.original === null}
+            changed={actionChanged(step)}
+            run={run}
+            replaced={replaced}
+            http={http}
+            paramsNote={keptAsRead(actionChanged(step) ? null : shownOnly(acted?.params), t)}
+            errorOf={(field) => errorOf(`step:${step.uid}:action.${field}`)}
+            paramProblems={paramProblems}
+            onChange={(next) => onChange({ action: next })}
+            onParamProblems={onParamProblems}
+          />
+          {dependsField}
+          {attemptsField}
+          {keptNote}
         </>
       ) : (
         <>
@@ -1261,25 +1446,7 @@ function StepEditor({
               </p>
             ) : null}
           </fieldset>
-          <Field id={`${id}-attempts`} label={t('最多尝试次数', 'Attempts at most')}>
-            <Select
-              id={`${id}-attempts`}
-              aria-label={t('最多尝试次数', 'Attempts at most')}
-              className="select-fit"
-              value={step.maxAttempts}
-              onChange={(event) => onChange({ maxAttempts: event.target.value })}
-              data-testid="goal-plan-step-attempts"
-            >
-              <option value="">
-                {t(`默认（${DEFAULT_ATTEMPTS} 次）`, `Default (${DEFAULT_ATTEMPTS})`)}
-              </option>
-              {Array.from({ length: MAX_STEP_ATTEMPTS }, (_, i) => i + 1).map((n) => (
-                <option key={n} value={String(n)}>
-                  {t(`${n} 次`, String(n))}
-                </option>
-              ))}
-            </Select>
-          </Field>
+          {attemptsField}
           <Field
             id={`${id}-input`}
             label={t('输入（JSON，可空）', 'Input (JSON, optional)')}
@@ -1314,14 +1481,7 @@ function StepEditor({
               data-testid="goal-plan-step-input"
             />
           </Field>
-          {kept.length > 0 ? (
-            <span className="text-3 text-small">
-              {t(
-                `${kept.join('、')}保持不变（要改，在对话里让智能体修订）。`,
-                `${capitalized(kept.join(', '))} stay as they are (to change them, ask the agent in a chat).`,
-              )}
-            </span>
-          ) : null}
+          {keptNote}
         </>
       )}
     </div>
@@ -1837,7 +1997,23 @@ function RemovalEditor({
       {keys.map((key) => {
         const removal = draft.removals[key];
         const finish = removal?.mode === 'let_finish';
-        const releasable = releasableActions(runs.get(key));
+        const run = runs.get(key);
+        const releasable = releasableActions(run);
+        if (run?.kind === 'operation') {
+          return (
+            <AskedActionRemoval
+              key={key}
+              stepKey={key}
+              actionRequestIds={releasable}
+              kept={draft.steps.some((step) => step.original?.key === key && !step.removed)}
+              released={(removal?.release ?? []).length > 0}
+              http={http}
+              onChange={(release) =>
+                onChange(key, release ? { mode: 'let_finish', release: [...releasable] } : null)
+              }
+            />
+          );
+        }
         const released = new Set(removal?.release ?? []);
         return (
           <fieldset
@@ -1908,6 +2084,74 @@ function RemovalEditor({
         );
       })}
     </section>
+  );
+}
+
+/** GO19b: an action asked for and not yet run, whose step the draft takes out or changes. It is
+ *  withdrawn with its step unless the person lets it go its way. */
+function AskedActionRemoval({
+  stepKey,
+  actionRequestIds,
+  kept,
+  released,
+  http,
+  onChange,
+}: {
+  readonly stepKey: string;
+  readonly actionRequestIds: readonly string[];
+  /** Whether the draft keeps the step, changed: it asks for its action again. */
+  readonly kept: boolean;
+  readonly released: boolean;
+  readonly http: CapabilityCaller;
+  readonly onChange: (release: boolean) => void;
+}) {
+  const t = useT();
+  return (
+    <fieldset
+      className="stack-s fieldset-box"
+      data-testid="goal-plan-action-removal"
+      data-step-key={stepKey}
+    >
+      <legend className="mono">{stepKey}</legend>
+      <div className="row-wrap text-small">
+        <span>{t('它发起的动作还没执行：', 'Its action, asked for and not yet run:')}</span>
+        {actionRequestIds.map((actionRequestId) => (
+          <ActionChip key={actionRequestId} actionRequestId={actionRequestId} http={http} />
+        ))}
+      </div>
+      <label className="goal-plan-choice text-small">
+        <input
+          type="radio"
+          name={`removal-${stepKey}`}
+          checked={!released}
+          onChange={() => onChange(false)}
+        />
+        <span>{t('撤回它（默认）', 'Withdraw it (default)')}</span>
+      </label>
+      <label className="goal-plan-choice text-small">
+        <input
+          type="radio"
+          name={`removal-${stepKey}`}
+          checked={released}
+          onChange={() => onChange(true)}
+          data-testid="goal-plan-action-release"
+        />
+        <span>
+          {t(
+            '让它照常审批和执行：结果只记录，不再推进后面的步骤',
+            'Let it be approved and run as usual: its result is recorded, and nothing after it moves on',
+          )}
+        </span>
+      </label>
+      {released && kept ? (
+        <Notice tone="warn" testId="goal-plan-action-release-twice">
+          {t(
+            '这一步改动后会再发起一次动作：两个都批准的话，会执行两次。',
+            'The step, changed, asks for its action again: approve both and it runs twice.',
+          )}
+        </Notice>
+      ) : null}
+    </fieldset>
   );
 }
 
@@ -2003,10 +2247,13 @@ function parseKeptRevision(raw: unknown): KeptRevision | null {
       ...check,
     };
   });
-  // GO19a-2: one kept before checkpoints were edited says nothing of them: every step is a Worker's.
-  const steps = (draft.steps as Record<string, unknown>[]).map((step) =>
-    'checkpoint' in step ? step : { ...step, checkpoint: null },
-  );
+  // GO19a-2, GO19b: one kept before checkpoints, or actions, were edited says nothing of them: every
+  // step is a Worker's.
+  const steps = (draft.steps as Record<string, unknown>[]).map((step) => ({
+    checkpoint: null,
+    action: null,
+    ...step,
+  }));
   const normalized = {
     ...kept,
     draft: { ...draft, steps, acceptance },

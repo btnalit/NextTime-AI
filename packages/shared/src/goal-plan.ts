@@ -608,11 +608,13 @@ export const ProposedWorkerPlanStepSchema = WorkerPlanStepSchema.extend({
 
 export type ProposedWorkerPlanStep = z.infer<typeof ProposedWorkerPlanStepSchema>;
 
-/** GO19a: a step of a plan as it is submitted — a Worker's or a checkpoint; `operation` steps are
- *  not taken yet. A Worker step may say its kind, and is stored without it (the kernel's
- *  `parsePlan`). */
+/** GO19: a step of a plan as it is submitted — a Worker's, one action the platform takes itself
+ *  (`operation`) or a checkpoint (`approval`). A Worker step may say its kind, and is stored without
+ *  it (the kernel's `parsePlan`); an operation step may leave its `operation.digest` out, and is
+ *  stored with that of the definition published now (the kernel's `validatePlan`). */
 export const ProposedPlanStepSchema = z.discriminatedUnion('kind', [
   ProposedWorkerPlanStepSchema,
+  OperationPlanStepSchema,
   ApprovalPlanStepSchema,
 ]);
 

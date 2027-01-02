@@ -11,6 +11,7 @@ import {
   REVIEW_PASS_AT_CHOICES,
   type ReviewDraft,
   type StepDraft,
+  isWorkerDraft,
   newReviewCriterion,
 } from '../../lib/goal-plan-draft.js';
 import {
@@ -72,8 +73,8 @@ export function ReviewCheckEditor({
     `check:${check.uid}:${field}` as const;
   const patch = (next: Partial<ReviewDraft>) => onChange({ ...review, ...next });
 
-  // A checkpoint leaves nothing to review.
-  const kept = steps.filter((step) => !step.removed && step.key !== '' && step.checkpoint === null);
+  // A checkpoint leaves nothing to review, nor does an action.
+  const kept = steps.filter((step) => !step.removed && step.key !== '' && isWorkerDraft(step));
   const subjectOptions = kept.map((step) => ({
     id: step.key,
     label: <span className="mono">{step.key}</span>,

@@ -280,6 +280,14 @@ systemPrompt: |
      so it cannot come back empty; ask its Worker for Markdown). That is the text the goal hands
      them; a goal that only changes something needs none. Never put a credential in the
      statement, the plan or an input — a gate authenticates with its own.
+     Two kinds of step need no Worker. One action whose call you can write out now — which
+     Operation, with which params, or with values an earlier step reports — may be a step
+     (`kind: operation`) that the platform takes itself; as soon as somebody has to read what
+     was found and decide what to do, give the step to a Worker. And when the user wants to
+     look before the work goes on, put a checkpoint there (`kind: approval`, its `prompt` what
+     it asks) and have every step that must wait for the answer name it in `dependsOn`. Neither
+     replaces the other: a checkpoint approves no action, and the actions that need an approval
+     still ask for it one by one.
   3. **Write checks the user can confirm.** The goal is achieved only when its acceptance checks
      pass — never because a Worker says it is done. Prefer checks the platform makes: an
      `observe_predicate` (an observe Operation `find_operations` returned, its params, and a

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { GoalPlan, Operation, PlanStep, Role } from '@nexttime/shared';
+import type { Operation, PlanStep, Role } from '@nexttime/shared';
 import type { Pool, PoolClient } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../adapters/db/migrate.js';
@@ -16,8 +16,6 @@ import {
 } from '../../governance/gatekeepers/index.js';
 import { mapCapabilityError } from '../../interfaces/http/capability-route.js';
 import { startActivity } from '../../substrate/epistemic/index.js';
-import { createGoalRun } from '../goal/index.js';
-import { reviseGoalRun } from '../goal/revise.js';
 import { proposeWorkerDefinition, publishWorkerDefinition } from '../worker/index.js';
 import { dispatchCapability } from './dispatch.js';
 import type { ResolvedCaller } from './resolve-caller.js';
@@ -28,8 +26,7 @@ import type { ResolvedCaller } from './resolve-caller.js';
  * platform makes itself. Here, what a plan holds of it: the definition of its Operation the kernel
  * pins (I-G13), what it may name at all, and which entries of a revision are looked at again.
  *
- * No capability takes such a plan yet (GO19b-4 opens `propose_goal` and `revise_goal`), so these tests
- * store and revise their goals with the functions behind them.
+ * Since GO19b-4 through `propose_goal` and `revise_goal`, as people and their agents write one.
  *
  * Every run this file moves is left with no `next_tick_at`, so no advancer of another file claims
  * it.
@@ -172,16 +169,12 @@ describe.runIf(DATABASE_URL !== undefined)(
     });
 
     async function propose(steps: readonly object[]): Promise<string> {
-      const created = await as(requesterId, (client) =>
-        createGoalRun(client, workspaceId, {
-          requesterId,
-          proposedBy: requesterId,
-          statement: 'renew the certificate',
-          plan: { steps } as GoalPlan,
-          budget: BUDGET,
-        }),
-      );
-      return created.goalRunId;
+      const { goalRunId } = await call<{ goalRunId: string }>('propose_goal', {
+        statement: 'renew the certificate',
+        plan: { steps },
+        budget: BUDGET,
+      });
+      return goalRunId;
     }
 
     /** Running, nothing started. */
@@ -201,15 +194,12 @@ describe.runIf(DATABASE_URL !== undefined)(
       steps: readonly object[],
       budget?: typeof BUDGET,
     ) =>
-      as(requesterId, (client) =>
-        reviseGoalRun(client, workspaceId, {
-          goalRunId,
-          basedOnRevision,
-          actor: { principalId: requesterId, role: 'builder' },
-          plan: { steps } as GoalPlan,
-          ...(budget ? { budget } : {}),
-        }),
-      );
+      call('revise_goal', {
+        goalRunId,
+        basedOnRevision,
+        plan: { steps },
+        ...(budget ? { budget } : {}),
+      });
 
     const storedSteps = async (goalRunId: string, revision: number) => {
       const [row] = await raw<{ steps: PlanStep[] }>(
@@ -453,16 +443,45 @@ describe.runIf(DATABASE_URL !== undefined)(
       });
     });
 
-    it('neither propose_goal nor revise_goal takes one yet', async () => {
+    it('a revision puts one in, changes it, and takes it out: each is another StepRun, or the end of it', async () => {
       const goalRunId = await start([work('fetch')]);
       await call('pause_goal', { goalRunId });
-      const plan = { steps: [work('fetch'), act()] };
-      for (const attempt of [
-        call('propose_goal', { statement: 'renew it', budget: BUDGET, plan }),
-        call('revise_goal', { goalRunId, basedOnRevision: 1, plan }),
-      ]) {
-        expect(await refusal(attempt)).toMatchObject({ status: 400, code: 'invalid_params' });
-      }
+      const digest = await digestOf(replace);
+      await revise(goalRunId, 1, [work('fetch'), act({ dependsOn: ['fetch'] })]);
+      const first = act({ dependsOn: ['fetch'] }, { digest });
+      expect((await storedSteps(goalRunId, 2)).at(-1)).toEqual(first);
+      // Written the way the plan is read, or without the definition it was pinned to, it is the
+      // same one; with other params it is another.
+      await revise(goalRunId, 2, [work('fetch', { maxAttempts: 2 }), first]);
+      await revise(goalRunId, 3, [
+        work('fetch', { maxAttempts: 2 }),
+        act({ dependsOn: ['fetch'], maxAttempts: 1, params: { host: 'web-2' } }),
+      ]);
+      expect(await stepRuns(goalRunId)).toMatchObject([
+        { kind: 'operation', status: 'superseded', introduced_in_revision: 2 },
+        { kind: 'operation', status: 'pending', introduced_in_revision: 4 },
+      ]);
+      await revise(goalRunId, 4, [work('fetch', { maxAttempts: 2 })]);
+      expect((await stepRuns(goalRunId)).map((run) => run.status)).toEqual([
+        'superseded',
+        'superseded',
+      ]);
+    });
+
+    it('one behind a checkpoint, as an agent writes it: stored as written but for its definition', async () => {
+      const go = {
+        key: 'go',
+        kind: 'approval',
+        prompt: 'The report is above. Replace it?',
+        approver: { kind: 'requester' },
+        dependsOn: ['fetch'],
+      };
+      const goalRunId = await propose([work('fetch'), go, act({ dependsOn: ['go'] })]);
+      expect(await storedSteps(goalRunId, 1)).toEqual([
+        work('fetch'),
+        go,
+        act({ dependsOn: ['go'] }, { digest: await digestOf(replace) }),
+      ]);
     });
   },
 );

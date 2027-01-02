@@ -22,7 +22,6 @@ import {
   MAX_STEP_ACCEPTANCE_CHECKS,
   MAX_STEP_ATTEMPTS,
   nestedProblem,
-  newOperationStepProblems,
   parsePlan,
   planAsRead,
   planHints,
@@ -324,27 +323,6 @@ describe('a plan with steps that are not a Worker’s (GO19)', () => {
       ).toEqual([
         'acceptance[0] "good": reviews step "act", an operation step — it produces nothing to review',
       ]);
-    });
-
-    it('a planner keeps one or takes it out, and adds or changes none', () => {
-      const base = parsePlan({ steps: [issue, op()] });
-      const refusedFor = (...steps: unknown[]) =>
-        newOperationStepProblems(base, parsePlan({ steps }));
-      expect(refusedFor(issue, op(), step('after', { dependsOn: ['act'] }))).toEqual([]);
-      expect(refusedFor(issue)).toEqual([]);
-      const problem = (key: string) =>
-        `step "${key}": a planner adds or changes no operation step — keep the one of the plan in force as it is, take it out, or do the work in a Worker's step`;
-      for (const change of [
-        { params: { host: 'web-2' } },
-        { operation: { gatekeeperId, name: 'cert.replace' } },
-        { dependsOn: [] },
-        { maxAttempts: 2 },
-      ]) {
-        expect(refusedFor(issue, op(change)), JSON.stringify(change)).toEqual([problem('act')]);
-      }
-      expect(refusedFor(issue, op(), op({ key: 'more' }))).toEqual([problem('more')]);
-      // One in the place of a step of another kind is a new one.
-      expect(refusedFor(op({ key: 'issue', dependsOn: [] }))).toEqual([problem('issue')]);
     });
   });
 

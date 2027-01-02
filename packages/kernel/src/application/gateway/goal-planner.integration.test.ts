@@ -1335,8 +1335,8 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(await steps()).toMatchObject([{ kind: 'approval', introducedInRevision: 2 }]);
     });
 
-    it('GO19b: a planner keeps an operation step as it is; one it adds or changes is refused, and its round runs on', async () => {
-      const requester = await newPrincipal('member');
+    /** A goal of `renew`, lost, and `act`, an action behind it: its planner's Task, and its plan. */
+    async function plannedWithAction(requesterId: string, mode: 'propose' | 'apply_minor') {
       const gatekeeperId = await acceptanceGate();
       const act = {
         key: 'act',
@@ -1346,65 +1346,117 @@ describe.runIf(DATABASE_URL !== undefined)(
         dependsOn: ['renew'],
       };
       const start = planOf([{ key: 'renew' }]);
-      const goalRunId = await startGoal(requester, 'propose', { steps: [...start.steps, act] });
-      await loseTask((await lastAttempt((await liveStep(goalRunId, 'renew')).id)).id, requester);
-      await advanceOnce(goalRunId, requester);
+      const goalRunId = await startGoal(requesterId, mode, { steps: [...start.steps, act] });
+      await loseTask((await lastAttempt((await liveStep(goalRunId, 'renew')).id)).id, requesterId);
+      await advanceOnce(goalRunId, requesterId);
       const [round] = await rounds(goalRunId);
       if (!round) throw new Error('no round');
-      const task = await plannerTask(round.id);
-      const plan = (await getGoal(goalRunId, requester)).planRevision.plan;
-      const [renew, kept] = plan.steps;
+      const plan = (await getGoal(goalRunId, requesterId)).planRevision.plan;
+      const [renew, kept] = plan.steps as Record<string, unknown>[];
       if (!renew || !kept) throw new Error('the plan has two steps');
-      const revise = (...steps: readonly object[]) =>
-        report(task.id, { decision: 'revise', plan: { ...plan, steps }, reason: 'Another way.' });
-      const other = { ...renew, worker: otherWorker };
-      for (const [named, step] of [
-        ['act', { ...kept, params: { host: 'web-2' } }],
-        ['more', { ...kept, key: 'more' }],
-      ] as const) {
-        const steps = named === 'act' ? [other, step] : [other, kept, step];
-        const refused = await refusal(revise(...steps));
-        expect(refused, named).toMatchObject({ status: 400 });
-        expect(JSON.stringify(refused.details)).toContain(
-          `step \\"${named}\\": a planner adds or changes no operation step`,
-        );
-      }
-      expect(await rounds(goalRunId)).toMatchObject([{ status: 'running' }]);
-      await revise(other, kept);
+      const task = await plannerTask(round.id);
+      return {
+        goalRunId,
+        act,
+        kept,
+        other: { ...renew, worker: otherWorker },
+        revise: (...steps: readonly object[]) =>
+          report(task.id, { decision: 'revise', plan: { ...plan, steps }, reason: 'Another way.' }),
+      };
+    }
+
+    const classOf = async (goalRunId: string) =>
+      (
+        await raw(
+          `select status, revision_class, class_reasons from goal_planning_rounds
+            where workspace_id = $1 and goal_run_id = $2`,
+          [workspaceId, goalRunId],
+        )
+      )[0];
+
+    it('GO19b: an action the planner changes or adds waits for the requester, also under apply_minor; accepted, it is a step of the plan', async () => {
+      const requester = await newPrincipal('member');
+      const { goalRunId, act, kept, other, revise } = await plannedWithAction(
+        requester,
+        'apply_minor',
+      );
+      const { dependsOn: _, ...alone } = act;
+      await revise(other, { ...kept, params: { host: 'web-2' } }, { ...alone, key: 'more' });
       await advanceOnce(goalRunId, requester);
-      expect(await rounds(goalRunId)).toMatchObject([{ status: 'proposed', revision: 2 }]);
+      expect(await classOf(goalRunId)).toMatchObject({
+        status: 'proposed',
+        revision_class: 'major',
+        class_reasons: [
+          { code: 'execution_step', stepKey: 'act' },
+          { code: 'execution_step', stepKey: 'more' },
+        ],
+      });
+      expect(await goalRow(goalRunId)).toMatchObject({ status: 'paused', current_revision: 1 });
+      await call(human(requester), 'decide_plan_revision', {
+        goalRunId,
+        revision: 2,
+        decision: 'accept',
+      });
+      const { planRevision, steps } = await getGoal(goalRunId, requester);
+      // Written without a definition, it is the one published now, as `act`'s was.
+      const pinned = (kept.operation as { digest?: string }).digest;
+      expect(pinned).toMatch(/^sha256:/);
+      expect(planRevision.plan.steps.slice(1)).toMatchObject([
+        { key: 'act', params: { host: 'web-2' }, operation: { digest: pinned } },
+        { key: 'more', params: { host: 'web-1' }, operation: { digest: pinned } },
+      ]);
+      expect(steps.filter((step) => step.kind === 'operation')).toMatchObject([
+        { stepKey: 'act', status: 'superseded' },
+        { stepKey: 'act', introducedInRevision: 2 },
+        { stepKey: 'more', introducedInRevision: 2 },
+      ]);
     });
 
-    it('GO19b: a changed operation step is refused when the round settles too', async () => {
+    it('GO19b: an action taken out waits for the requester too; one kept as read asks nothing', async () => {
       const requester = await newPrincipal('member');
-      const act = {
-        key: 'act',
-        kind: 'operation',
-        operation: { gatekeeperId: await acceptanceGate(), name: RESTART_OPERATION.name },
-        params: { host: 'web-1' },
-        dependsOn: ['renew'],
-      };
-      const start = planOf([{ key: 'renew' }]);
-      const goalRunId = await startGoal(requester, 'propose', { steps: [...start.steps, act] });
-      await loseTask((await lastAttempt((await liveStep(goalRunId, 'renew')).id)).id, requester);
-      await advanceOnce(goalRunId, requester);
-      const [round] = await rounds(goalRunId);
-      if (!round) throw new Error('no round');
-      const task = await plannerTask(round.id);
-      const plan = (await getGoal(goalRunId, requester)).planRevision.plan;
-      const [renew, kept] = plan.steps;
-      const steps = [{ ...renew, worker: otherWorker }, kept];
-      await report(task.id, { decision: 'revise', plan: { ...plan, steps }, reason: 'Another.' });
+      const without = await plannedWithAction(requester, 'apply_minor');
+      await without.revise(without.other);
+      await advanceOnce(without.goalRunId, requester);
+      expect(await classOf(without.goalRunId)).toMatchObject({
+        status: 'proposed',
+        class_reasons: [{ code: 'execution_step', stepKey: 'act' }],
+      });
+      const same = await plannedWithAction(requester, 'apply_minor');
+      await same.revise(same.other, same.kept);
+      await advanceOnce(same.goalRunId, requester);
+      expect(await classOf(same.goalRunId)).toMatchObject({
+        status: 'applied',
+        revision_class: 'minor',
+      });
+    });
+
+    it('GO19b: an action the gate does not publish is refused in the report, and again when the round settles', async () => {
+      const requester = await newPrincipal('member');
+      const { goalRunId, act, other, revise } = await plannedWithAction(requester, 'propose');
+      const calls = (name: string) => ({ ...act, operation: { ...act.operation, name } });
+      for (const [step, problem] of [
+        [
+          calls('svc.erase'),
+          'step \\"act\\": operation: \\"svc.erase\\" is not a published Operation',
+        ],
+        [calls(STATUS_OPERATION.name), 'is observe-class'],
+      ] as const) {
+        const refused = await refusal(revise(other, step));
+        expect(refused, step.operation.name).toMatchObject({ status: 400 });
+        expect(JSON.stringify(refused.details), refused.message).toContain(problem);
+      }
+      expect(await rounds(goalRunId)).toMatchObject([{ status: 'running' }]);
+      await revise(other, { ...act, params: { host: 'web-2' } });
       // The report was held to this already: the stored one is changed behind it.
       await raw(
-        `update tasks set result = jsonb_set(result, '{output,plan,steps,1,params,host}', '"web-2"')
+        `update tasks set result = jsonb_set(result, '{output,plan,steps,1,operation,name}', '"svc.erase"')
           where workspace_id = $1 and id = $2`,
-        [workspaceId, task.id],
+        [workspaceId, (await plannerTask((await rounds(goalRunId))[0]?.id ?? '')).id],
       );
       await advanceOnce(goalRunId, requester);
       const [settled] = await rounds(goalRunId);
       expect(settled).toMatchObject({ status: 'failed', outcome_reason: 'invalid_revision' });
-      expect(settled?.detail).toContain('step "act": a planner adds or changes no operation step');
+      expect(settled?.detail).toContain('"svc.erase" is not a published Operation');
     });
 
     it('a rejected proposal stays rejected: no accepting it after, no new round for the same failure', async () => {

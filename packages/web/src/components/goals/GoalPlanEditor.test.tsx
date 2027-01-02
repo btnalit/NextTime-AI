@@ -3,7 +3,9 @@ import type {
   AcceptanceCheck,
   ApprovalPlanStep,
   GoalDetailWire,
+  OperationPlanStep,
   PlanStep,
+  StepRunWire,
   WorkerPlanStep,
 } from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -2244,6 +2246,294 @@ describe('checkpoints in the plan editor (GO19a-2)', () => {
     await waitFor(() =>
       expect(errorOf('goal-plan-checkpoint-prompt')).toContain('carries a credential'),
     );
+  });
+});
+
+describe('actions in the plan editor (GO19b)', () => {
+  const DIGEST = `sha256:${'a'.repeat(64)}`;
+  const ACT: OperationPlanStep = {
+    key: 'act',
+    kind: 'operation',
+    operation: { gatekeeperId: GATE_ID, name: 'cert.replace', digest: DIGEST },
+    params: { host: 'web-1' },
+    bindings: [{ to: 'serial', from: 'fetch', path: 'serial' }],
+    dependsOn: ['fetch'],
+  };
+  const revised = (supersededStepRunIds: string[] = []) => ({
+    goalRunId: 'goal-1',
+    status: 'paused',
+    changed: true,
+    revision: 2,
+    planRevisionId: 'rev-2',
+    supersededStepRunIds,
+    createdStepRunIds: [],
+    withdrawnActionRequestIds: [],
+    releasedActionRequestIds: [],
+    hints: [],
+  });
+  const operation = (name: string, mode: 'observe' | 'execute') => ({
+    id: `op-${name}`,
+    name,
+    version: 1,
+    status: 'published',
+    mode,
+    blastRadius: 'low',
+    params: [
+      { name: 'host', type: 'string', required: true },
+      { name: 'serial', type: 'string', required: true },
+      { name: 'force', type: 'boolean', required: false },
+    ],
+  });
+  const OPERATIONS = [
+    operation('cert.list', 'observe'),
+    operation('cert.replace', 'execute'),
+    operation('cert.revoke', 'execute'),
+  ];
+  const withAction = (
+    run: Partial<StepRunWire> = {},
+    hints: GoalDetailWire['planRevision']['hints'] = [],
+  ) => {
+    const base = paused();
+    const [fetch, apply] = base.planRevision.plan.steps as [WorkerPlanStep, WorkerPlanStep];
+    return paused({
+      planRevision: {
+        ...base.planRevision,
+        hints,
+        plan: { steps: [fetch, ACT, { ...apply, dependsOn: ['act'] }] },
+      },
+      steps: [
+        stepRun({ status: 'succeeded' }),
+        stepRun({
+          id: 'sr-act',
+          stepKey: 'act',
+          kind: 'operation',
+          status: 'pending',
+          attemptCount: 0,
+          attempts: [],
+          ...run,
+        }),
+        stepRun({
+          id: 'sr-apply',
+          stepKey: 'apply',
+          status: 'pending',
+          attemptCount: 0,
+          attempts: [],
+        }),
+      ],
+    });
+  };
+  const action = (
+    status: StepRunWire['actions'][number]['status'],
+  ): StepRunWire['actions'][number] => ({
+    actionRequestId: 'ar-1',
+    status,
+    failureKind: null,
+    failureCode: null,
+    reconciliation: null,
+  });
+  const open = async (
+    goal: GoalDetailWire,
+    extra: Record<string, (params: unknown) => unknown> = {},
+  ) => {
+    const http = scriptedHttp(
+      handlers(goal, workspace('p-alice', 'member'), {
+        list_operations: () => ({ items: OPERATIONS }),
+        revise_goal: () => revised(),
+        ...extra,
+      }),
+    );
+    renderPage(http);
+    await openEditor();
+    return http;
+  };
+  const sentSteps = (http: ReturnType<typeof scriptedHttp>) =>
+    (
+      http.calls.find((call) => call.name === 'revise_goal')?.params as
+        | { plan: GoalDetailWire['planRevision']['plan'] }
+        | undefined
+    )?.plan.steps;
+  const impact = async () => {
+    const submit = screen.getByTestId('goal-plan-submit') as HTMLButtonElement;
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    return (await screen.findByTestId('confirm-impact')).textContent ?? '';
+  };
+  const confirm = () =>
+    fireEvent.click(within(screen.getByTestId('goal-plan-confirm')).getByTestId('confirm-button'));
+  /** Once the gate's actions are read, an action's params are fields. */
+  const param = (key: string, name: string) =>
+    waitFor(() => {
+      const field = step(key).querySelector(`[id$="-params-param-${name}"]`);
+      expect(field).not.toBeNull();
+      return field as HTMLInputElement;
+    });
+
+  it('adds one: the gate and an action that changes something picked, its params filled in, the confirm says what it runs', async () => {
+    const http = await open(paused());
+    fireEvent.click(screen.getByTestId('goal-plan-add-action'));
+    const added = step('action');
+    expect(added.textContent).toContain('新动作');
+    expect(within(added).queryByTestId('goal-plan-step-worker')).toBeNull();
+    const submit = screen.getByTestId('goal-plan-submit') as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+
+    const gate = added.querySelector('[id$="-gatekeeper"]') as HTMLSelectElement;
+    await waitFor(() => expect([...gate.options].map((o) => o.value)).toContain(GATE_ID));
+    fireEvent.change(gate, { target: { value: GATE_ID } });
+    const picker = await within(added).findByTestId('goal-plan-action-operation');
+    fireEvent.focus(picker);
+    fireEvent.change(picker, { target: { value: 'cert' } });
+    const options = await screen.findAllByRole('option');
+    // One that only reads is no step of a plan.
+    expect(options.map((option) => option.textContent).join()).not.toContain('cert.list');
+    fireEvent.click(options.find((o) => o.textContent?.includes('cert.replace')) as HTMLElement);
+
+    const host = await param('action', 'host');
+    // The two params the action asks for hold the send until they are filled in.
+    expect(submit.disabled).toBe(true);
+    fireEvent.change(host, { target: { value: 'web-1' } });
+    fireEvent.change(await param('action', 'serial'), { target: { value: '01AB' } });
+    expect(await impact()).toContain(
+      '步骤 action 会在门「cert-gate」上执行 cert.replace，参数 {"host":"web-1","serial":"01AB"}',
+    );
+    confirm();
+    await waitFor(() => expect(sentSteps(http)).toBeDefined());
+    expect(sentSteps(http)?.at(-1)).toEqual({
+      key: 'action',
+      kind: 'operation',
+      operation: { gatekeeperId: GATE_ID, name: 'cert.replace' },
+      params: { host: 'web-1', serial: '01AB' },
+    });
+  });
+
+  it('left alone it goes back as it is; a param changed is named with its values, the definition kept', async () => {
+    const http = await open(withAction());
+    expect(within(step('act')).getByTestId('goal-step-kind').textContent).toBe('动作步');
+    // Not asked for yet: there is nothing to say of it.
+    expect(within(step('act')).queryByTestId('goal-plan-step-restart')).toBeNull();
+    // `serial` comes from a step: nothing to fill in there.
+    const host = await param('act', 'host');
+    expect((screen.getByTestId('goal-plan-submit') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(host, { target: { value: 'web-2' } });
+    const said = await impact();
+    expect(said).toContain('改动 act：参数 host："web-1" → "web-2"；轮到它时按新的发起');
+    expect(said).not.toContain('重新开始');
+    confirm();
+    await waitFor(() => expect(sentSteps(http)).toBeDefined());
+    expect(sentSteps(http)?.[1]).toEqual({ ...ACT, params: { host: 'web-2' } });
+  });
+
+  it('a value it takes from a step can be filled in instead', async () => {
+    await open(withAction());
+    await param('act', 'serial');
+    fireEvent.click(within(step('act')).getByTestId('goal-plan-action-binding-drop'));
+    expect(within(step('act')).queryByTestId('goal-plan-action-bindings')).toBeNull();
+    const submit = screen.getByTestId('goal-plan-submit') as HTMLButtonElement;
+    // Now it is the person's to give.
+    await waitFor(() => expect(submit.disabled).toBe(true));
+    fireEvent.change(await param('act', 'serial'), { target: { value: '01AB' } });
+    expect(await impact()).toContain('加上参数 serial："01AB"');
+  });
+
+  it('one that ran already says it would run again; done, it may only go', async () => {
+    await open(withAction({ status: 'failed', actions: [action('executed')] }));
+    expect(within(step('act')).getByTestId('goal-plan-action-ran').textContent).toContain(
+      '轮到它时会再执行一次',
+    );
+    fireEvent.change(await param('act', 'host'), { target: { value: 'web-2' } });
+    expect(await impact()).toContain('它的动作已经执行过一次，会再执行一次');
+    cleanup();
+
+    await open(withAction({ status: 'succeeded', actions: [action('executed')] }));
+    expect(step('act').textContent).toContain('这个动作（cert.replace）已经做完，不能再改');
+    expect(step('act').querySelector('[id$="-gatekeeper"]')).toBeNull();
+    fireEvent.click(within(step('act')).getByTestId('goal-plan-step-remove'));
+    expect(screen.queryByTestId('goal-plan-action-removal')).toBeNull();
+  });
+
+  it('one waiting for approval is withdrawn, or let go its way — twice in all if the step stays', async () => {
+    const http = await open(
+      withAction({ status: 'waiting', actions: [action('pending_approval')] }),
+    );
+    fireEvent.change(await param('act', 'host'), { target: { value: 'web-2' } });
+    expect(within(step('act')).getByTestId('goal-plan-step-restart').textContent).toContain(
+      '已经发起，还没执行',
+    );
+    const removal = screen.getByTestId('goal-plan-action-removal');
+    expect(screen.queryByTestId('goal-plan-removal')).toBeNull();
+    expect(screen.queryByTestId('goal-plan-action-release-twice')).toBeNull();
+    fireEvent.click(within(removal).getByTestId('goal-plan-action-release'));
+    expect(screen.getByTestId('goal-plan-action-release-twice').textContent).toContain(
+      '会执行两次',
+    );
+    expect(await impact()).toContain('已经发起的动作照常审批和执行，结果只记录');
+    confirm();
+    await waitFor(() => expect(sentSteps(http)).toBeDefined());
+    expect(http.calls.find((call) => call.name === 'revise_goal')?.params).toMatchObject({
+      removals: { act: { mode: 'let_finish', release: ['ar-1'] } },
+    });
+  });
+
+  it('one whose definition was replaced goes unchanged, or changed only once the person takes the one in force', async () => {
+    const http = await open(
+      withAction({}, [{ code: 'step_operation_changed', message: 'act: …', stepKey: 'act' }]),
+    );
+    const act = step('act');
+    expect(within(act).getByTestId('goal-plan-action-replaced').textContent).toContain(
+      '定义在计划定下之后换过',
+    );
+    const submit = screen.getByTestId('goal-plan-submit') as HTMLButtonElement;
+    const host = await param('act', 'host');
+    fireEvent.change(host, { target: { value: 'web-2' } });
+    expect(alerts(act)).toContain('就要改用现在发布的定义');
+    expect(submit.disabled).toBe(true);
+    fireEvent.click(within(act).getByTestId('goal-plan-action-latest'));
+    expect(alerts(act)).toBe('');
+    fireEvent.change(host, { target: { value: 'web-1' } });
+    // The one in force alone is a change too.
+    expect(await impact()).toContain('改动 act：换成这个动作后来发布的定义');
+    confirm();
+    await waitFor(() => expect(sentSteps(http)).toBeDefined());
+    expect(sentSteps(http)?.[1]).toEqual({
+      ...ACT,
+      operation: { gatekeeperId: GATE_ID, name: 'cert.replace' },
+    });
+  });
+
+  it('a definition replaced since the page was read is refused, and the refusal offers the one in force', async () => {
+    await open(withAction(), {
+      revise_goal: () => {
+        throw new HttpError('capability_error', 'invalid plan', 'invalid_params', {
+          problems: [
+            `step "act": operation: "cert.replace" on gate ${GATE_ID} is not published in the definition the step names (digest) — leave digest out to take the one published now`,
+          ],
+        });
+      },
+    });
+    expect(within(step('act')).queryByTestId('goal-plan-action-replaced')).toBeNull();
+    fireEvent.change(await param('act', 'host'), { target: { value: 'web-2' } });
+    await impact();
+    confirm();
+    const replaced = await within(step('act')).findByTestId('goal-plan-action-replaced');
+    expect(replaced.textContent).toContain('就要改用现在发布的定义');
+    expect(replaced.textContent).not.toContain('digest');
+    fireEvent.click(within(replaced).getByTestId('goal-plan-action-latest'));
+    await waitFor(() =>
+      expect((screen.getByTestId('goal-plan-submit') as HTMLButtonElement).disabled).toBe(false),
+    );
+  });
+
+  it('hands nothing on: no file to read, nothing to review', async () => {
+    await open(withAction());
+    expect(
+      within(step('apply'))
+        .queryAllByTestId('goal-plan-step-files-from-option')
+        .map((option) => option.getAttribute('data-source-step')),
+    ).not.toContain('act');
+    fireEvent.click(screen.getByTestId('goal-plan-add-review'));
+    const review = screen.getAllByTestId('goal-plan-check').at(-1) as HTMLElement;
+    expect(review.textContent).toContain('fetch');
+    expect(within(review).queryByLabelText(/^act$/)).toBeNull();
   });
 });
 

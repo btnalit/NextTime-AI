@@ -2477,7 +2477,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
     });
     await waitFor(() => expect(reads()).toBe(2));
   });
-  it('GO19: a step without a Worker shows what it is and declares; its plan is not revised here', async () => {
+  it('GO19: a step without a Worker shows what it is and declares, and its plan is revised here', async () => {
     const base = goalDetail();
     const detail = goalDetail({
       status: 'paused',
@@ -2556,12 +2556,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
     expect(act.textContent).toContain('web-1');
     expect(act.textContent).not.toContain('should-not-show');
     const revise = await screen.findByTestId('goal-op-revise');
-    expect((revise as HTMLButtonElement).disabled).toBe(true);
-    expect(
-      document.getElementById(revise.getAttribute('aria-describedby') ?? '')?.textContent,
-    ).toBe(
-      '修订计划…：计划里有动作步，编辑器还装不下它：可以继续这个目标，或者取消它，在对话里让智能体重新提一个。',
-    );
+    expect((revise as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('OC-0: a step waiting on a check only a later version makes waits for the upgrade, never “being verified”', async () => {
@@ -2945,17 +2940,25 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
         'failed',
       );
       const { plan } = refused.planRevision;
-      const operation: PlanStep = {
-        key: 'act',
-        kind: 'operation',
-        operation: { gatekeeperId: GATE_ID, name: 'cert.replace' },
+      const compared = {
+        key: 'check',
+        worker: { definitionId: WORKER_ID, version: 2 },
         dependsOn: ['go'],
-      };
+        acceptance: [
+          {
+            kind: 'observe_compare',
+            key: 'as_reported',
+            reading: { path: 'expiring' },
+            observe: { gatekeeperId: GATE_ID, operation: 'cert.list', path: 'length(items)' },
+            relation: 'equals',
+          },
+        ],
+      } as PlanStep;
       const withLater = {
         ...refused,
         planRevision: {
           ...refused.planRevision,
-          plan: { ...plan, steps: [...plan.steps, operation] },
+          plan: { ...plan, steps: [...plan.steps, compared] },
         },
       };
       for (const [goal, offered] of [

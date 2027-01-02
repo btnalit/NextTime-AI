@@ -68,8 +68,6 @@ import type { GoalRunRow } from './types.js';
  *   - `approval_step_changed` (GO19a): it adds, changes or takes out an approval step, or a step that
  *     waited for one no longer does (`approval-step-changes.ts`) — who has to say yes, and before
  *     what, is the requester's to change.
- * (Until GO19b-4 the planner writes no operation step at all: `planner.ts`
- * `refuseNewOperationSteps`.)
  * Otherwise `minor`: a different Worker, input, order or retry limit for work that only reads,
  * thinks and reports, on checks that still hold — or different files read (`filesFrom`, S11 GO14
  * F4: they only ever come from steps of the same goal run that have ended, so reading them widens

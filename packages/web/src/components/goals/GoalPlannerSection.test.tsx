@@ -3,8 +3,11 @@ import type {
   AcceptanceCheck,
   ApprovalPlanStep,
   GoalDetailWire,
+  OperationPlanStep,
   PlanRevisionWire,
   PlanningRoundWire,
+  StepRunWire,
+  WorkerPlanStep,
 } from '@nexttime/shared';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -226,6 +229,67 @@ describe('goal planner on the goal page (S11 GO9a)', () => {
     expect((await screen.findByTestId('goal-op-done')).textContent).toBe(
       '计划已改为第 2 版，目标继续执行。',
     );
+  });
+
+  it('GO19b: accepting says first what the actions of the proposal come to, and hints keep their tone', async () => {
+    const detail = proposedDetail();
+    const action = (key: string, name: string) => ({
+      key,
+      kind: 'operation' as const,
+      operation: { gatekeeperId: GATE_ID, name },
+      params: { host: 'web-1' },
+      dependsOn: ['fetch-other'],
+    });
+    const base = proposedPlan(detail);
+    const proposal: PlanRevisionWire = {
+      ...base,
+      plan: {
+        ...base.plan,
+        steps: [...base.plan.steps, action('reload', 'web.reload'), action('purge', 'web.purge')],
+      },
+      checkedStepKeys: ['fetch-other', 'reload', 'purge'],
+      hints: [
+        {
+          code: 'step_action_unasked',
+          message: 'm',
+          stepKey: 'reload',
+          operationName: 'web.reload',
+          gatekeeperIds: [GATE_ID],
+        },
+        {
+          code: 'step_action_needs_approval',
+          message: 'm',
+          stepKey: 'purge',
+          operationName: 'web.purge',
+          gatekeeperIds: [GATE_ID],
+        },
+      ],
+    };
+    const http = scriptedHttp(
+      handlers(detail, workspace('p-alice', 'member'), { get_goal_revision: () => proposal }),
+    );
+    renderPage(http);
+    const section = await screen.findByTestId('goal-planner-proposal');
+    await within(section).findByTestId('goal-planner-changes');
+    expect(
+      within(section)
+        .getAllByTestId('goal-planner-hint')
+        .map((notice) => notice.getAttribute('data-tone')),
+    ).toEqual(['warn', 'info']);
+
+    for (const decision of ['acceptResume', 'accept']) {
+      fireEvent.click(within(section).getByTestId(`goal-planner-${decision}`));
+      const confirm = await screen.findByTestId(`goal-planner-${decision}-confirm`);
+      const lines = [...within(confirm).getByTestId('confirm-impact').children];
+      expect(lines[1]?.textContent).toBe(
+        '这一版还要执行 2 个动作：1 个直接执行，不再问人；1 个执行前还要审批',
+      );
+      expect(lines[1]?.getAttribute('data-tone')).toBe('warn');
+      expect(lines[2]?.textContent).toContain('web.reload');
+      expect(lines[2]?.getAttribute('data-tone')).toBe('warn');
+      expect(lines[3]?.textContent).toContain('新增步骤');
+      fireEvent.click(within(confirm).getByTestId('confirm-cancel'));
+    }
   });
 
   it('rejecting sends no resume and says what the requester can do next', async () => {
@@ -849,6 +913,85 @@ describe('the planner card after the UX review of #864', () => {
     expect(within(confirm).getByTestId('confirm-impact').textContent).toContain(
       '检查点 go 会问「新证书对吗？」，由你以外、能审批门「cert-gate」动作的人决定，最多等 1 小时',
     );
+  });
+
+  it('GO19b: the confirm says what an action it adds runs, and what becomes of one it changes or drops', async () => {
+    const act = (key: string, params: Record<string, unknown>): OperationPlanStep => ({
+      key,
+      kind: 'operation',
+      operation: { gatekeeperId: GATE_ID, name: 'cert.replace' },
+      params,
+    });
+    const run = (
+      stepKey: string,
+      status: StepRunWire['status'],
+      action: StepRunWire['actions'][number]['status'],
+    ) =>
+      stepRun({
+        id: `sr-${stepKey}`,
+        stepKey,
+        kind: 'operation',
+        status,
+        attempts: [],
+        actions: [
+          {
+            actionRequestId: `ar-${stepKey}`,
+            status: action,
+            failureKind: null,
+            failureCode: null,
+            reconciliation: null,
+          },
+        ],
+      });
+    const base = proposedDetail();
+    const [fetch] = base.planRevision.plan.steps;
+    const detail = proposedDetail({
+      planRevision: {
+        ...base.planRevision,
+        plan: {
+          ...base.planRevision.plan,
+          steps: [
+            fetch as WorkerPlanStep,
+            act('first', { host: 'web-1' }),
+            act('asked', { host: 'web-2' }),
+            act('running', { host: 'web-3' }),
+          ],
+        },
+      },
+      steps: [
+        stepRun({ status: 'failed' }),
+        run('first', 'failed', 'executed'),
+        run('asked', 'waiting', 'pending_approval'),
+        run('running', 'waiting', 'executing'),
+      ],
+    });
+    renderPage(
+      scriptedHttp(
+        handlers(detail, workspace('p-alice', 'member'), {
+          get_goal_revision: () => ({
+            ...proposedPlan(detail),
+            plan: {
+              ...detail.planRevision.plan,
+              steps: [fetch, act('first', { host: 'web-9' }), act('more', { host: 'web-4' })],
+            },
+          }),
+        }),
+      ),
+    );
+    await screen.findByTestId('goal-planner-changes');
+    fireEvent.click(screen.getByTestId('goal-planner-accept'));
+    const confirm = await screen.findByTestId('goal-planner-accept-confirm');
+    const impact = within(confirm).getByTestId('confirm-impact').textContent ?? '';
+    expect(impact).toContain(
+      '步骤 more 会在门「cert-gate」上执行 cert.replace，参数 {"host":"web-4"}',
+    );
+    expect(impact).toContain(
+      '改动步骤 first，轮到它时按新的发起：参数 host："web-1" → "web-9"；它的动作已经执行过一次，会再执行一次',
+    );
+    expect(impact).toContain('asked：它已经发起、还没执行的动作会撤回');
+    expect(impact).toContain('running：它的动作正在执行，会执行完，结果只记录');
+    // Neither is a Worker's work to stop.
+    expect(impact).not.toContain('还在运行，会停下');
   });
 
   it('P3-5: the confirm names a removed step as stopping only while it still runs', async () => {

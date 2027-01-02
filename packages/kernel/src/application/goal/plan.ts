@@ -163,9 +163,9 @@ import { actingStepKeys } from './plan-acts.js';
  * nothing on either. `operation.digest` is the definition the plan was made against (I-G13):
  * {@link validatePlan} writes the one published now where the entry names none, and refuses an entry
  * that names another; the step starts only while that definition is still the published one. In a
- * revision the entries it leaves alone keep theirs, whatever was published since. Neither
- * `propose_goal`, `revise_goal` (`ProposedPlanStepSchema`) nor the goal planner
- * ({@link newOperationStepProblems}) takes one yet.
+ * revision the entries it leaves alone keep theirs, whatever was published since. A person's agent
+ * writes one (`propose_goal`), the requester (`revise_goal`) and the goal planner, whose revision is
+ * then always the requester's to decide (`revision-class.ts` `execution_step`).
  *
  * So with a Worker step's `observe_compare` acceptance check (OC-0, docs/reading-compare-check-
  * design-2026-12-31.md): the schema knows it, and this version does not make it
@@ -1634,18 +1634,6 @@ async function pinnedOperation(
     };
   }
   return { operation: { ...operation, digest: live } };
-}
-
-/** GO19b: why the goal planner's `candidate` is refused for an operation step `base` does not hold just
- *  so. It may keep one or take it out; whoever adds or changes one is a person, until the
- *  proposals' own schema takes them (GO19b-4, design §12). */
-export function newOperationStepProblems(base: GoalPlan, candidate: GoalPlan): readonly string[] {
-  return candidate.steps
-    .filter((step) => step.kind === 'operation' && !samePlanEntry(base, candidate, step.key))
-    .map(
-      (step) =>
-        `step "${step.key}": a planner adds or changes no operation step — keep the one of the plan in force as it is, take it out, or do the work in a Worker's step`,
-    );
 }
 
 /** Who reads the Skill registry for the plan's requester (`null`: they are not a principal of the

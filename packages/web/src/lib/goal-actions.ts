@@ -161,7 +161,7 @@ export function goalOperations(
           : open;
       }
       if (requester) {
-        // Nor does the plan editor send such a check, or hold an operation step yet (GO19b).
+        // Nor does the plan editor send such a check.
         ops.revise = later
           ? {
               disabledReason: t(
@@ -169,14 +169,7 @@ export function goalOperations(
                 'The plan has a check that compares readings, which this version of the platform does not make and its editor cannot hold: revise it once the platform is upgraded.',
               ),
             }
-          : detail.planRevision.plan.steps.some((step) => step.kind === 'operation')
-            ? {
-                disabledReason: t(
-                  '计划里有动作步，编辑器还装不下它：可以继续这个目标，或者取消它，在对话里让智能体重新提一个。',
-                  'The plan has an action step, which the editor does not hold yet: resume the goal, or cancel it and ask the agent in a chat for a new one.',
-                ),
-              }
-            : open;
+          : open;
       }
       if (owner && !requester && !held) ops.hold = open;
       if (owner && held) ops.release = open;

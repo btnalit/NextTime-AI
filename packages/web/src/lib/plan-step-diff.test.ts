@@ -1,4 +1,10 @@
-import type { ApprovalPlanStep, GoalPlan, PlanStep, WorkerPlanStep } from '@nexttime/shared';
+import type {
+  ApprovalPlanStep,
+  GoalPlan,
+  OperationPlanStep,
+  PlanStep,
+  WorkerPlanStep,
+} from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import type { Translate } from './i18n.js';
 import {
@@ -242,6 +248,45 @@ describe('stepFieldChanges as sentences (S11 GO15a)', () => {
     expect(texts(stepFieldChanges(go, act))).toEqual(['从检查点改成动作步']);
     expect(texts(stepFieldChanges(step(), act), en)).toEqual([
       'Kind of step: worker step → action step',
+    ]);
+  });
+
+  it('GO19b: an action says what it runs instead, and each param that changed with its values', () => {
+    const act: OperationPlanStep = {
+      key: 'act',
+      kind: 'operation',
+      operation: { gatekeeperId: GATE, name: 'cert.replace', digest: `sha256:${'a'.repeat(64)}` },
+      params: { host: 'web-1', force: true, token: 'plain' },
+      bindings: [{ to: 'serial', from: 'fetch', path: 'serial' }],
+      dependsOn: ['fetch'],
+    };
+    expect(stepFieldChanges(act, { ...act })).toEqual([]);
+    const changed: OperationPlanStep = {
+      ...act,
+      params: { host: 'web-2', token: 'other', note: 'x'.repeat(200) },
+      bindings: [],
+      maxAttempts: 1,
+    };
+    const lines = texts(stepFieldChanges(act, changed));
+    expect(lines).toEqual([
+      '去掉参数 force（原来是 true）',
+      '参数 host："web-1" → "web-2"',
+      expect.stringMatching(/^加上参数 note："x+…x+"$/),
+      // A value under a name that reads as a credential's is never said.
+      '参数 token 改了（值被遮住或太长，这里看不出差别）',
+      expect.stringContaining('serial'),
+      '最多尝试次数 3 → 1',
+    ]);
+    const { name } = act.operation;
+    expect(
+      texts(stepFieldChanges(act, { ...act, operation: { gatekeeperId: GATE, name } })),
+    ).toEqual(['换成这个动作后来发布的定义']);
+    expect(
+      texts(
+        stepFieldChanges(act, { ...act, operation: { gatekeeperId: GATE, name: 'cert.revoke' } }),
+      ),
+    ).toEqual([
+      '改为执行门「cert-gate」上的 cert.revoke（原来是门「cert-gate」上的 cert.replace）',
     ]);
   });
 
