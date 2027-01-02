@@ -26,6 +26,7 @@ import {
   type GoalMilestone,
   absenceOperationKey,
   actionFailureCodeText,
+  actionNotRunOf,
   bindingPauseStep,
   checkErrorLabel,
   checkErrorReason,
@@ -57,6 +58,7 @@ import {
   reconcileAbsenceCheckOf,
   reconcileCheckSentence,
   retriedStepKeys,
+  sameActionsOnce,
   sealRefusedReasonOf,
   skillRefShown,
   skillVersionShown,
@@ -1161,6 +1163,84 @@ describe('lib/goals', () => {
     expect(paused.short).toBe('Agents paused');
     expect(paused.detail).toContain('Evaluation');
     expect(stepFailureText('transient', zh).detail).toContain('平台会在尝试次数内自动重试');
+  });
+
+  it('GO19b: steps that call the same action and come to the same are one line; the requester reads it as their own', () => {
+    const about = (stepKey: string, fields: Partial<PlanHint> = {}): PlanHint => ({
+      code: 'step_action_needs_approval',
+      message: stepKey,
+      stepKey,
+      operationName: 'restart',
+      gatekeeperIds: ['gk-1'],
+      deciders: { owners: 1, operators: 0, requesterMayDecide: true },
+      ...fields,
+    });
+    const unasked = (stepKey: string, fields: Partial<PlanHint> = {}) =>
+      about(stepKey, { code: 'step_action_unasked', deciders: undefined, ...fields });
+    const hints = [
+      about('a'),
+      unasked('u'),
+      about('b'),
+      unasked('v', { sourceKeys: ['scan'] }),
+      unasked('w', { operationName: 'reload' }),
+      unasked('x'),
+    ];
+    expect(sameActionsOnce(hints).map(({ steps }) => steps)).toEqual([
+      ['a', 'b'],
+      ['u', 'x'],
+      ['v'],
+      ['w'],
+    ]);
+    const gates = new Map([['gk-1', 'cert-gate']]);
+    const lines = planHintLines(hints, zh, gates, 'proposed', true).map(({ text }) => text);
+    expect(lines[0]).toBe(
+      '步骤「a」、「b」各要在门「cert-gate」上执行一次 restart：按现在的规则，轮到每一步时都会停下来等审批，能批的人：所有者 1 人、你自己。',
+    );
+    expect(lines[1]).toBe(
+      '步骤「u」、「x」各要在门「cert-gate」上执行一次 restart：按现在的规则，轮到每一步时都会直接执行，不再问人。',
+    );
+    expect(lines).toHaveLength(4);
+    const [first] = planHintLines([about('a')], zh, gates, 'proposed');
+    expect(first?.text).toMatch(/^步骤「a」要在门「cert-gate」上执行 restart：.*请求人自己。$/);
+    // Two hints with the same key stay two lines.
+    expect(
+      sameActionsOnce(
+        [hints[0], hints[0]].map((hint) => ({ ...hint, code: 'step_gate_not_held' }) as PlanHint),
+      ),
+    ).toHaveLength(2);
+  });
+
+  it('GO19b: a step whose action did not run says who said no, or that nobody answered', () => {
+    const failed = (
+      actions: readonly Partial<StepRunWire['actions'][number]>[],
+      failureCategory: StepRunWire['failureCategory'] = 'action_refused',
+    ) =>
+      actionNotRunOf({
+        failureCategory,
+        actions: actions.map((action, i) => ({
+          actionRequestId: `ar-${i}`,
+          status: 'failed',
+          failureKind: null,
+          failureCode: null,
+          reconciliation: null,
+          ...action,
+        })),
+      });
+    const causes = [
+      [failed([{ status: 'rejected' }]), '动作没有获批'],
+      [failed([{ status: 'expired' }]), '没人及时审批'],
+      [failed([{ status: 'denied' }]), '审批规则不允许'],
+      [failed([{ failureKind: 'refused' }]), '门拒绝执行'],
+      // None shown: the category's own words.
+      [failed([]), '动作被拒'],
+    ] as const;
+    expect(
+      causes.map(([cause]) => stepFailureText('action_refused', zh, null, cause).short),
+    ).toEqual(causes.map(([, short]) => short));
+    // The one it failed over is the latest that did not run: an earlier attempt's is past.
+    expect(failed([{ status: 'rejected' }, { status: 'expired' }])).toBe('expired');
+    expect(failed([{ status: 'denied' }, { status: 'executed' }])).toBe('denied');
+    expect(failed([{ status: 'rejected' }], 'outcome_unknown')).toBeNull();
   });
 
   it('S11 GO8a: a paused run names the step that did not start, and why', () => {

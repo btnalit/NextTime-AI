@@ -5,9 +5,11 @@ import {
   type GoalPlannerMode,
   type GoalRunStatus,
   type GoalStepKind,
+  OperationPlanStepSchema,
   type PlanHint,
   type PlanRevisionAcceptor,
   type PlanRevisionProposer,
+  type PlannedActionWire,
   STEP_RUN_STATUS_VALUES,
   type StepRunStatus,
   failureCodeOfReason,
@@ -402,6 +404,8 @@ export interface GoalStepView {
   readonly statement: string;
   readonly statementTruncated: boolean;
   readonly stepKey: string;
+  /** GO19b: what the plan said of the action, when the step is one (`PlannedActionWireSchema`). */
+  readonly planned?: PlannedActionWire;
 }
 
 /** {@link GoalStepView} of each of `stepRunIds`, by step — one query, whatever their number. A step
@@ -417,10 +421,21 @@ export async function readGoalStepsOf(
     step_key: string;
     goal_run_id: string;
     statement: string;
+    planned_step: unknown;
+    confirmed_at: Date | null;
   }>(
-    `select s.id as step_run_id, s.step_key, g.id as goal_run_id, g.statement
+    `select s.id as step_run_id, s.step_key, g.id as goal_run_id, g.statement,
+            (select step from jsonb_array_elements(r.plan->'steps') as step
+              where s.kind = 'operation' and step->>'key' = s.step_key) as planned_step,
+            case when g.trigger_id is null and not exists (
+                   select 1 from goal_planning_rounds p
+                    where p.workspace_id = r.workspace_id and p.goal_run_id = r.goal_run_id
+                      and p.revision = r.revision and p.status = 'applied')
+                 then r.decided_at end as confirmed_at
        from step_runs s
        join goal_runs g on g.workspace_id = s.workspace_id and g.id = s.goal_run_id
+       left join plan_revisions r on r.workspace_id = s.workspace_id
+        and r.goal_run_id = s.goal_run_id and r.revision = s.introduced_in_revision
       where s.workspace_id = $1 and s.id = any($2::uuid[])`,
     [workspaceId, [...new Set(stepRunIds)]],
   );
@@ -434,10 +449,27 @@ export async function readGoalStepsOf(
           statement: line.text,
           statementTruncated: line.truncated,
           stepKey: row.step_key,
+          ...plannedAction(row.planned_step, row.confirmed_at),
         },
       ];
     }),
   );
+}
+
+/** GO19b: {@link GoalStepView.planned} of an operation step; nothing for any other. */
+function plannedAction(
+  step: unknown,
+  confirmedAt: Date | null,
+): { readonly planned?: PlannedActionWire } {
+  const planned = OperationPlanStepSchema.safeParse(step);
+  if (!planned.success) return {};
+  const filled = (planned.data.bindings ?? []).map((binding) => binding.to.split('.')[0] ?? '');
+  return {
+    planned: {
+      confirmedAt: confirmedAt?.toISOString() ?? null,
+      settledSince: [...new Set(filled)],
+    },
+  };
 }
 
 /** Each Trigger's name as it reads now — its revision in force's (goal/0021), shown as the

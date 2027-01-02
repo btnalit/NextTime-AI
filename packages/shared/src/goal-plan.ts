@@ -447,7 +447,12 @@ export const DEFAULT_ACTION_APPROVAL_TIMEOUT_SECONDS = 24 * 60 * 60;
  *  one line of dependencies are added up, those side by side are not. Waiting counts against the
  *  goal's wall clock (I-G6). A cycle — a plan still being written may hold one — counts once. */
 export function longestApprovalWait(
-  steps: readonly PlanStep[],
+  steps: readonly {
+    readonly key: string;
+    readonly kind?: PlanStep['kind'];
+    readonly dependsOn?: readonly string[] | undefined;
+    readonly timeoutSeconds?: number | undefined;
+  }[],
   toAsk: ReadonlySet<string>,
   waiting: ReadonlyMap<string, number> = new Map(),
   toApprove: ReadonlySet<string> = new Set(),
@@ -465,7 +470,8 @@ export function longestApprovalWait(
         : step?.kind === 'operation' && toApprove.has(key)
           ? DEFAULT_ACTION_APPROVAL_TIMEOUT_SECONDS
           : 0;
-    const own = step === undefined || isWorkerPlanStep(step) ? 0 : (waiting.get(key) ?? asks);
+    const asked = step?.kind === 'approval' || step?.kind === 'operation';
+    const own = asked ? (waiting.get(key) ?? asks) : 0;
     const seconds = Math.max(0, ...(step?.dependsOn ?? []).map(until)) + own;
     known.set(key, seconds);
     return seconds;

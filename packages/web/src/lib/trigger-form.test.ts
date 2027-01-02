@@ -397,11 +397,16 @@ describe('Procedures the form offers', () => {
     ]);
   });
 
-  it('says which make no goal, by the kernel’s rule: an operation or approval step, or no Worker step (#1718 UX P2)', () => {
+  it('says which make no goal, by the kernel’s rule: nothing that runs, or an action it cannot call (#1718 UX P2, GO19b)', () => {
     const worker = {
       kind: 'worker',
       definitionId: '00000000-0000-4000-8000-0000000000f9',
       version: 1,
+    } as const;
+    const acts = {
+      kind: 'operation',
+      gatekeeperId: '00000000-0000-4000-8000-0000000000aa',
+      operationName: 'svc.restart',
     } as const;
     const choices = procedureChoices([
       procedureRow({
@@ -415,16 +420,43 @@ describe('Procedures the form offers', () => {
         steps: [worker, { kind: 'approval', description: '批' }],
       }),
       procedureRow({ id: 'p-c', name: 'C', steps: [{ kind: 'verify', description: '看一眼' }] }),
+      procedureRow({
+        id: 'p-d',
+        name: 'D',
+        steps: [acts],
+        operations: [{ stepIndex: 0, operationVersion: 3, acts: true }],
+      }),
+      procedureRow({ id: 'p-e', name: 'E', steps: [acts], operations: null }),
+      procedureRow({ id: 'p-f', name: 'F', steps: [acts], operations: [] }),
+      procedureRow({
+        id: 'p-g',
+        name: 'G',
+        steps: [acts],
+        operations: [{ stepIndex: 0, operationVersion: 3, acts: false }],
+      }),
     ]);
-    expect(choices.map((choice) => [choice.id, choice.noPlan])).toEqual([
+    expect(choices.map((choice) => [choice.id, choice.noPlan?.reason ?? null])).toEqual([
       ['p-a', null],
-      ['p-b', 'manual_step'],
-      ['p-c', 'no_worker'],
+      ['p-b', null],
+      ['p-c', 'no_step'],
+      ['p-d', null],
+      ['p-e', 'not_recorded'],
+      ['p-f', 'unreadable'],
+      ['p-g', 'only_looks'],
     ]);
-    // Each Worker step's plan key, to name it by its place (#1720 UX P3).
-    expect([...(choices[0]?.stepNumbers ?? [])]).toEqual([['step-1', 1]]);
-    expect(procedureNoPlanLabel('manual_step', zh)).toBe('有门动作或审批步骤，不能定时运行');
-    expect(procedureNoPlanLabel('no_worker', zh)).toBe('没有 Worker 步骤，不能定时运行');
+    // Each plan step's key, to name it by its place (#1720 UX P3).
+    expect([...(choices[1]?.stepNumbers ?? [])]).toEqual([
+      ['step-1', 1],
+      ['step-2', 2],
+    ]);
+    expect(
+      choices.flatMap((choice) => (choice.noPlan ? [procedureNoPlanLabel(choice.noPlan, zh)] : [])),
+    ).toEqual([
+      '没有运行 Worker 或执行动作的步骤，不能定时运行',
+      '要先发布新版本，才能定时运行',
+      '要先改正动作再发布新版本，才能定时运行',
+      '有只查看的动作步骤，不能定时运行',
+    ]);
   });
 
   it('lists the start parameters a Procedure asks for, and a template of the required ones', () => {
@@ -473,32 +505,47 @@ describe('triggerFormProblem (#1718 UX P2)', () => {
   it('words what making a goal of the Procedure was refused for, and keeps the kernel’s text only where it names an id', () => {
     expect(
       triggerFormProblem(
-        'Procedure step 2 is an operation step — the plan a Procedure makes runs Workers and checks their work, so a Procedure with an operation step makes no plan',
+        'Procedure step 2 calls "svc.restart", and this version of the Procedure does not record which definition of it — publish a new version of the Procedure',
         zh,
       ),
     ).toEqual({
-      text: '这个流程的第 2 步是门动作步骤：这种流程只能由人照着做，建不成目标，不能定时运行',
+      text: '不能用这个版本生成目标：它发布时还没有记录第 2 步（svc.restart）用的是动作的哪个定义。发布一个新版本就会记下来。',
       raw: null,
     });
     expect(
       triggerFormProblem(
-        'Procedure step 1 is an approval step — the plan a Procedure makes runs Workers and checks their work, so a Procedure with an approval step makes no plan',
+        "the Procedure has no step that runs a Worker or takes an action — a goal's plan has at least one",
         zh,
+      ),
+    ).toEqual({
+      text: '不能用这个流程生成目标：它没有运行 Worker 或执行动作的步骤。',
+      raw: null,
+    });
+    const known = { steps: [], stepNumbers: new Map([['act', 2]]) };
+    // GO19b: an action of a run that may only read; one whose definition was replaced since.
+    expect(
+      triggerFormProblem(
+        'step "act": a read-only run takes no action — leave its operation steps out',
+        zh,
+        known,
+      ),
+    ).toEqual({
+      text: '这个流程的第 2 步会执行动作，「每次运行只读」的定时任务不能用它：取消勾选，或者换一个流程',
+      raw: null,
+    });
+    expect(
+      triggerFormProblem(
+        'step "act": operation: "svc.restart" on Gatekeeper 00000000-0000-4000-8000-0000000000aa is no longer published in the definition this version of the Procedure was published with — publish a new version of the Procedure to call the one published now',
+        zh,
+        known,
       ).text,
-    ).toBe('这个流程的第 1 步是审批步骤：这种流程只能由人照着做，建不成目标，不能定时运行');
-    expect(
-      triggerFormProblem(
-        "the Procedure has no worker step — a goal's plan runs at least one Worker",
-        zh,
-      ),
-    ).toEqual({
-      text: '这个流程没有 Worker 步骤：目标的计划至少要运行一个 Worker，所以它不能定时运行',
-      raw: null,
-    });
+    ).toBe('这个流程的第 2 步的动作在这个流程发布之后换过定义：先发布这个流程的新版本，再选它');
     const missing =
       'step "fetch": WorkerDefinition 00000000-0000-4000-8000-0000000000f9@1 does not exist';
     // Named by its place in the chosen Procedure, not its plan key (#1720 UX P3).
-    expect(triggerFormProblem(missing, zh, { stepNumbers: new Map([['fetch', 3]]) })).toEqual({
+    expect(
+      triggerFormProblem(missing, zh, { steps: [], stepNumbers: new Map([['fetch', 3]]) }),
+    ).toEqual({
       text: '这个流程的第 3 步要运行的 Worker 版本在这个工作区里没有：换一个流程，或先在「能力目录」里把那个 Worker 发布出来',
       raw: missing,
     });
@@ -508,15 +555,29 @@ describe('triggerFormProblem (#1718 UX P2)', () => {
     );
     expect(triggerFormProblem(missing, zh).text).not.toContain('0000');
     // RS2 (I-BL3): it acts, and every check says it holds already.
-    const holdOnly = triggerFormProblem(
-      'acceptance[0] "up": every check the platform makes says intent "hold", so none can tell whether the work was done, and step "restart" can act on something outside the platform — give one that expects a change',
-      zh,
-      { stepNumbers: new Map([['restart', 1]]) },
-    );
+    const held =
+      'acceptance[0] "up": every check the platform makes says intent "hold", so none can tell whether the work was done, and step "restart" can act on something outside the platform — give one that expects a change';
+    const holdOnly = triggerFormProblem(held, zh, {
+      steps: [],
+      stepNumbers: new Map([['restart', 1]]),
+    });
     expect(holdOnly.raw).toBeNull();
     expect(holdOnly.text).toMatch(
       /^这个流程现在不能这样定时运行：平台做的检查每一条都是「要求保持」，第 1 步却会动手.*或者勾选「每次运行只读」。$/,
     );
+    // An action takes no read-only run, so ticking it is not offered.
+    expect(
+      triggerFormProblem(held, zh, {
+        steps: [
+          {
+            kind: 'operation',
+            gatekeeperId: '00000000-0000-4000-8000-0000000000aa',
+            operationName: 'svc.restart',
+          },
+        ],
+        stepNumbers: new Map([['restart', 1]]),
+      }).text,
+    ).toMatch(/先改流程再选它。$/);
     expect(triggerFormProblem('something new', zh)).toEqual({
       text: '这个流程现在建不成目标',
       raw: 'something new',

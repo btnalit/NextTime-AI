@@ -10,6 +10,7 @@ import {
   type OperationGovernanceChangeWire,
   type OperationParamSummaryWire,
   type PrincipalKind,
+  type ProcedureSummaryWire,
   type ProviderHealthWire,
   type Role,
   getCapability,
@@ -505,6 +506,8 @@ export interface ProcedureRow {
   readonly origin?: DraftOrigin;
   /** As `SkillRow.draftDigest`, for `publish_procedure`. */
   readonly draftDigest?: string;
+  /** GO19b: what each operation step of a published version was published with. */
+  readonly operations?: ProcedureSummaryWire['operations'];
   /** As `SkillRow.inUse`: the version a goal made from it uses until the draft is published. */
   readonly inUse?: Omit<ProcedureRow, 'inUse'>;
 }

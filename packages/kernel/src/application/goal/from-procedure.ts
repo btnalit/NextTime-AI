@@ -28,7 +28,6 @@ import {
 } from '../../substrate/epistemic/index.js';
 import { type PinnedOperation, getPublishedProcedure } from '../worker/index.js';
 import { placeAt } from './bindings.js';
-import { procedureStepIsOpen } from './open-procedure-steps.js';
 import {
   GoalPlanValidationError,
   MAX_REFUSAL_PATHS,
@@ -71,9 +70,7 @@ import {
  *     definition could not be read has none for that step, and an Operation that only looks is no
  *     step of a goal: none of them makes a plan;
  *   - an `approval` step is a checkpoint: its `description` is the question, `approver` the requester
- *     unless it names one;
- *   - which of these kinds are open yet is `open-procedure-steps.ts`'s: a Procedure with a step of
- *     another kind makes no plan.
+ *     unless it names one.
  *
  * The parameters are checked against the Procedure's `parameters` schema with the rules a step's
  * output is (`validateOutput`, places under `fromProcedure.parameters`). Publishing a Procedure
@@ -332,14 +329,8 @@ type Place =
     };
 
 function placeInPlan(template: PlanContent, step: ProcedureStep, index: number): Place {
-  const n = index + 1;
-  if (!procedureStepIsOpen(step)) {
-    return {
-      refused: `Procedure step ${n} is an ${step.kind} step — the plan a Procedure makes runs Workers and checks their work, so a Procedure with an ${step.kind} step makes no plan`,
-    };
-  }
   if (step.kind !== 'operation') return { step };
-  const called = `Procedure step ${n} calls ${quotedName(shownFreeText(step.operationName))}`;
+  const called = `Procedure step ${index + 1} calls ${quotedName(shownFreeText(step.operationName))}`;
   if (template.pinnedOperations === null) {
     return {
       refused: `${called}, and this version of the Procedure does not record which definition of it — publish a new version of the Procedure`,
@@ -377,8 +368,8 @@ function buildPlan(template: PlanContent, parameters: Parameters): Built {
       // by hand (record_procedure_followed).
       if (parameters.kind === 'values' || saysPlanFields(procedureStep)) {
         problems.push(place.refused);
-        // Not besides "no worker step": what is wrong with the one it has is said.
-        if (procedureStepIsOpen(procedureStep)) works = true;
+        // What is wrong with the action it has is said: not that it has none.
+        works = true;
       }
       continue;
     }
@@ -425,7 +416,9 @@ function buildPlan(template: PlanContent, parameters: Parameters): Built {
     deliverable = { step: key, field: step.deliverable.field };
   }
   if (!works) {
-    problems.push("the Procedure has no worker step — a goal's plan runs at least one Worker");
+    problems.push(
+      "the Procedure has no step that runs a Worker or takes an action — a goal's plan has at least one",
+    );
   }
   if (confirms.length > 0) {
     acceptance.push({

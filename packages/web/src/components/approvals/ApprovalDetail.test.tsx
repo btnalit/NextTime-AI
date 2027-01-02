@@ -872,6 +872,64 @@ describe('the new layout (batch 11a)', () => {
   });
 });
 
+describe('GO19b: an operation step’s action says what its plan said of it', () => {
+  const planned = { confirmedAt: '2026-10-20T00:01:00.000Z', settledSince: ['serial'] };
+  const ofStep = (own: typeof planned | { confirmedAt: null; settledSince: string[] }) => ({
+    params: { host: 'web-1', serial: '01AF' },
+    fromGoalStep: {
+      goalRunId: 'goal-1',
+      statement: '给主站换证书',
+      statementTruncated: false,
+      stepKey: 'renew',
+      planned: own,
+    },
+  });
+  const said = () => screen.getByTestId('approval-planned').textContent;
+
+  it('the plan was confirmed, which approved nothing; what it could not show is marked', () => {
+    renderDetail(ofStep(planned), { callerPrincipalId: 'principal-b' });
+    expect(said()).toMatch(/^请求人在 .+ 确认过含这一步的计划；确认计划不等于批准这个动作。$/);
+    const marked = screen.getAllByTestId('approval-param-settled-since');
+    expect(marked.map((mark) => mark.textContent)).toEqual([
+      '取自前面步骤的结果，确认计划时还没有这个值',
+    ]);
+  });
+
+  it('the requester reads it as their own', () => {
+    renderDetail(ofStep(planned), { callerPrincipalId: 'principal-a' });
+    expect(said()).toMatch(/^你在 .+ 确认过/);
+  });
+
+  it('no Worker waits for the answer: the goal does', () => {
+    renderDetail({ ...ofStep(planned), awaitDecision: true }, { callerPrincipalId: 'principal-a' });
+    expect(screen.getByTestId('approval-blocking').textContent).toMatch(/^目标停在这一步，/);
+    fireEvent.click(screen.getByTestId('approval-reject'));
+    const dialog = screen.getByRole('dialog').textContent ?? '';
+    expect(dialog).toContain('拒绝后这个动作不会执行，目标停在这一步，由请求人决定怎么继续');
+    expect(dialog).not.toContain('Worker');
+  });
+
+  it('nobody confirmed the plan: a scheduled task’s run, or a revision the platform adopted', () => {
+    const unconfirmed = ofStep({ confirmedAt: null, settledSince: ['serial'] });
+    const { unmount } = renderDetail(unconfirmed, { callerPrincipalId: 'principal-b' });
+    expect(said()).toBe('这一步来自平台替请求人采用的修订，这一版计划没有人确认过。');
+    expect(screen.getByTestId('approval-param-settled-since').textContent).toBe(
+      '取自前面步骤的结果',
+    );
+    unmount();
+    renderDetail({
+      ...unconfirmed,
+      fromTrigger: {
+        triggerId: 'trigger-1',
+        triggerName: '每日巡检',
+        triggerRunId: 'trigger-run-1',
+        chatId: 'chat-1',
+      },
+    });
+    expect(said()).toBe('这一步来自定时任务的一次运行，这次的计划没有人确认过。');
+  });
+});
+
 describe('where a request came from (legacy 1052, C-006 TR4)', () => {
   const fromGoalStep = {
     goalRunId: 'goal-1',

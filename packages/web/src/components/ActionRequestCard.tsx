@@ -18,6 +18,7 @@ import { actionKindRaw, actionKindTagText, formatDateTime } from '../lib/format.
 import { useT } from '../lib/i18n.js';
 import { actorRuntimeLabel, policyDecisionLabel } from '../lib/labels.js';
 import { approvalNudgeText, approvalPageUrl } from '../lib/nudge.js';
+import { plannedActionText } from '../lib/planned-action.js';
 import { capabilityHolders } from '../lib/role-holders.js';
 import { hrefs } from '../lib/router.js';
 import { ApprovalParams } from './approvals/ApprovalParams.js';
@@ -196,6 +197,11 @@ export function ActionRequestCard({
 
   const decidable = isDecidable(card.status);
   const blocking = card.awaitDecision && decidable;
+  const plannedText = plannedActionText(
+    card,
+    callerPrincipalId != null && card.onBehalfOf === callerPrincipalId,
+    t,
+  );
   const blastRadius = card.blastRadius ?? FALLBACK_BLAST_RADIUS;
   // Dead-end sweep of #592: the requester's own request, when the policy forbids self-decision.
   const ownRequestLocked =
@@ -333,6 +339,11 @@ export function ActionRequestCard({
           <span className="tag">{actorRuntimeLabel(card.actorRuntime, t)}</span>
         </div>
       ) : null}
+      {plannedText !== null ? (
+        <p className="text-small text-2 m-0" data-testid="action-card-planned">
+          {plannedText}
+        </p>
+      ) : null}
       {card.params !== undefined || paramsMissing ? (
         <div className="stack-s" ref={paramsRef} tabIndex={-1} data-testid="action-card-params">
           <span className="section-title">{t('参数', 'Parameters')}</span>
@@ -367,7 +378,7 @@ export function ActionRequestCard({
               </Notice>
             )
           ) : Object.keys(card.params).length > 0 ? (
-            <ApprovalParams params={card.params} />
+            <ApprovalParams params={card.params} planned={card.fromGoalStep?.planned} />
           ) : (
             <p className="text-small text-2 m-0">{t('没有参数。', 'No parameters.')}</p>
           )}
@@ -410,7 +421,12 @@ export function ActionRequestCard({
       ) : null}
       {blocking ? (
         <Notice tone="warn">
-          {t('等待你的决定，Worker 已阻塞。', 'Awaiting your decision — the Worker is blocked.')}
+          {card.fromGoalStep?.planned
+            ? t(
+                '等待你的决定，目标停在这一步。',
+                'Awaiting your decision — the goal waits at this step.',
+              )
+            : t('等待你的决定，Worker 已阻塞。', 'Awaiting your decision — the Worker is blocked.')}
         </Notice>
       ) : null}
     </ApprovalCard>

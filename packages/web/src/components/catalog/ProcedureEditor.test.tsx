@@ -165,7 +165,7 @@ describe('ProcedureEditor (S6-A A2)', () => {
     expect(versionTexts[1]).toBe('v1');
     expect(versionSelect.value).toBe('2');
 
-    fireEvent.change(within(third).getByLabelText(/说明/), {
+    fireEvent.change(within(third).getByLabelText(/^要问什么/), {
       target: { value: 'ops signs off' },
     });
 
@@ -316,7 +316,15 @@ describe('ProcedureEditor (S6-A A2)', () => {
     expect(
       (within(first).getByTestId('procedure-step-depends-own') as HTMLInputElement).checked,
     ).toBe(true);
-    expect(within(first).queryAllByTestId('procedure-step-depends-on')).toHaveLength(1);
+    // The other Worker step, and the checkpoint (GO19b).
+    expect(
+      within(first)
+        .getAllByTestId('procedure-step-depends-on')
+        .map((box) => box.closest('label')?.textContent),
+    ).toEqual([
+      'step-2（它在等这一步，不能反过来等它）',
+      'step-4（检查点）（它在等这一步，不能反过来等它）',
+    ]);
     expect((within(first).getByTestId('procedure-step-attempts') as HTMLSelectElement).value).toBe(
       '2',
     );
@@ -334,8 +342,13 @@ describe('ProcedureEditor (S6-A A2)', () => {
     // A binding the page can already tell is fine says nothing; the step it waits for is chosen.
     expect(within(second).queryByTestId('procedure-step-binding-issue')).toBeNull();
     expect(
-      (within(second).getByTestId('procedure-step-depends-on') as HTMLInputElement).checked,
-    ).toBe(true);
+      (within(second).getAllByTestId('procedure-step-depends-on') as HTMLInputElement[]).map(
+        (box) => [box.dataset.depKey, box.checked],
+      ),
+    ).toEqual([
+      ['fetch', true],
+      ['step-4', false],
+    ]);
     expect(
       (within(third).getByTestId('procedure-step-check-kind') as HTMLSelectElement).value,
     ).toBe('observe_predicate');
@@ -968,9 +981,10 @@ describe('ProcedureEditor (S6-A A2)', () => {
     const sources = within(scan).getByTestId('procedure-step-binding-from') as HTMLSelectElement;
     const recountOption = [...sources.options].find((option) => option.value === 'recount');
     expect(recountOption?.textContent).toMatch(/它在等这一步/);
-    // It is the source already (from the copy): said in the form's words, with no way to wait.
-    expect(within(scan).getByTestId('procedure-step-binding-issue').textContent).toMatch(
-      /^步骤 recount 在等这一步/,
+    // It is the source already (from the copy): said in the form's words, with no way to wait. It
+    // waits only because it stands later, so moving it is a way out (UX on #2064).
+    expect(within(scan).getByTestId('procedure-step-binding-issue').textContent).toBe(
+      '步骤 recount 排在这一步后面，还没有输出可取：把它移到这一步前面，或者换一个来源。',
     );
     expect(within(scan).queryByTestId('procedure-step-binding-wait')).toBeNull();
     fireEvent.click(within(scan).getByTestId('procedure-step-depends-own'));
@@ -1747,6 +1761,223 @@ describe('ProcedureEditor (S6-A A2)', () => {
     });
   });
 
+  // GO19b: the steps of a goal's plan that no Worker does.
+  const PARAM_OPERATIONS = [
+    {
+      ...OPERATIONS[0],
+      params: [
+        { name: 'site', required: true, type: 'string' },
+        { name: 'count', required: false, type: 'integer' },
+      ],
+    },
+    {
+      gatekeeperId: 'gk-1',
+      name: 'status',
+      mode: 'observe',
+      blastRadius: 'low',
+      autoApprovable: true,
+      version: 1,
+      status: 'published',
+    },
+  ];
+  const ACT = { kind: 'operation', gatekeeperId: 'gk-1', operationName: 'restart' };
+  const GATE_ID = '5f0c1a52-8a2e-4f3b-9c61-0d2b7e4a9f10';
+
+  function opened(
+    steps: readonly unknown[],
+    operations: readonly unknown[] = PARAM_OPERATIONS,
+    parameters: Readonly<Record<string, unknown>> | null = null,
+    gates: typeof GATES = GATES,
+  ) {
+    const scripted = http({
+      list_operations: () => ({ items: operations }),
+      propose_procedure: () => ({ id: 'pr-8', version: 1, status: 'draft', name: 'One' }),
+    });
+    render(
+      <ProcedureEditor
+        http={scripted.caller}
+        gatekeepers={gates}
+        copyOf={{
+          id: 'pr-1',
+          version: 1,
+          status: 'published',
+          name: 'One',
+          description: 'One step',
+          steps: [...steps],
+          ...(parameters === null ? {} : { parameters }),
+        }}
+        onProposed={vi.fn()}
+        onDone={vi.fn()}
+      />,
+    );
+    return {
+      calls: scripted.calls,
+      steps: screen.getAllByTestId('procedure-step'),
+      /** Submits and returns the steps that were sent. */
+      sent: async () => {
+        fireEvent.click(screen.getByTestId('procedure-submit'));
+        await screen.findByTestId('draft-proposed');
+        const params = scripted.calls.find((call) => call.name === 'propose_procedure')?.params as {
+          procedure: { steps: unknown[] };
+        };
+        return params.procedure.steps;
+      },
+    };
+  }
+
+  it('GO19b: an action’s params are filled in or bound; a required one that is neither is said, and saves', async () => {
+    const page = opened([ACT], PARAM_OPERATIONS, {
+      type: 'object',
+      properties: { where: { type: 'string' } },
+    });
+    const [step] = page.steps as [HTMLElement];
+    const missing = await within(step).findByTestId('procedure-step-params-missing');
+    expect(missing.textContent).toMatch(/^这个动作必须有 site，.*用流程生成的目标会停在这一步。$/);
+
+    fireEvent.change(within(step).getByTestId('procedure-step-params-param-count'), {
+      target: { value: '2' },
+    });
+    fireEvent.click(within(step).getByTestId('procedure-step-add-binding'));
+    // What it fills is one of the action's own params.
+    const to = within(step).getByTestId('procedure-step-binding-to') as HTMLInputElement;
+    expect(offered(to)).toEqual(['site', 'count']);
+    fireEvent.click(within(listOf(to)).getByRole('option', { name: /site/ }));
+    expect(within(step).queryByTestId('procedure-step-params-missing')).toBeNull();
+    // Bound, it has no field to fill in; the row in its place says why.
+    expect(within(step).queryByTestId('procedure-step-params-param-site')).toBeNull();
+    expect(within(step).getByTestId('procedure-step-params-taken').textContent).toBe(
+      'site下面绑定了它的取值，这里不用填。',
+    );
+    fireEvent.change(within(step).getByTestId('procedure-step-binding-from'), {
+      target: { value: '$params' },
+    });
+    const path = within(step).getByTestId('procedure-step-binding-path') as HTMLInputElement;
+    fireEvent.click(path);
+    fireEvent.click(within(listOf(path)).getByRole('option', { name: /where/ }));
+
+    expect(await page.sent()).toEqual([
+      {
+        ...ACT,
+        params: { count: 2 },
+        bindings: [{ to: 'site', from: '$params', path: 'where' }],
+      },
+    ]);
+  });
+
+  it('GO19b: a param both fixed and bound keeps its field, and says which of the two to take out', async () => {
+    const page = opened([
+      {
+        ...ACT,
+        params: { site: 'a', count: 1 },
+        bindings: [{ to: 'site', from: '$params', path: 'where' }],
+      },
+    ]);
+    const [step] = page.steps as [HTMLElement];
+    const site = await within(step).findByTestId('procedure-step-params-param-site');
+    expect(within(step).getByTestId('procedure-step-params-both').textContent).toContain(
+      'site 这里写定了值，下面又绑定了取值',
+    );
+    fireEvent.change(site, { target: { value: '' } });
+    expect(within(step).queryByTestId('procedure-step-params-both')).toBeNull();
+    expect(within(step).getByTestId('procedure-step-params-taken').textContent).toContain('site');
+  });
+
+  it('GO19b: a param of the wrong type is refused at its field, and nothing is sent', async () => {
+    const page = opened([ACT]);
+    const [step] = page.steps as [HTMLElement];
+    const count = await within(step).findByTestId('procedure-step-params-param-count');
+    fireEvent.change(count, { target: { value: 'two' } });
+    fireEvent.click(screen.getByTestId('procedure-submit'));
+    await waitFor(() => expect(count.getAttribute('aria-invalid')).toBe('true'));
+    expect(page.calls.filter((call) => call.name === 'propose_procedure')).toHaveLength(0);
+  });
+
+  it('GO19b: an action that only looks is marked in the list and said under it, with no params to fill in', async () => {
+    const page = opened([{ ...ACT, operationName: 'status' }]);
+    const [step] = page.steps as [HTMLElement];
+    expect((await within(step).findByTestId('procedure-step-operation-looks')).textContent).toMatch(
+      /「status」只查看，.*生成不了目标/,
+    );
+    expect(within(step).queryByTestId('procedure-step-params')).toBeNull();
+    const input = within(step).getByTestId('procedure-step-operation') as HTMLInputElement;
+    fireEvent.click(input);
+    expect(within(listOf(input)).getByRole('option', { name: /status/ }).textContent).toContain(
+      '只查看',
+    );
+    expect(
+      within(listOf(input)).getByRole('option', { name: /restart/ }).textContent,
+    ).not.toContain('只查看');
+  });
+
+  it('GO19b: a checkpoint says who decides and how long it waits; one of a gate needs the gate picked', async () => {
+    const page = opened(
+      [{ kind: 'approval', description: 'Go on?' }, ACT],
+      PARAM_OPERATIONS,
+      null,
+      [...GATES, { ...GATES[0], id: GATE_ID, name: 'web-gate' }] as typeof GATES,
+    );
+    const [ask] = page.steps as [HTMLElement];
+    // Nothing of a Worker's, and no attempts: it is asked once.
+    expect(within(ask).queryByTestId('procedure-step-attempts')).toBeNull();
+    expect(within(ask).queryByTestId('procedure-step-bindings')).toBeNull();
+
+    fireEvent.click(within(ask).getByTestId('procedure-step-checkpoint-by-gate'));
+    fireEvent.click(screen.getByTestId('procedure-submit'));
+    expect(await within(ask).findByText('选一道门。')).toBeTruthy();
+    expect(page.calls.filter((call) => call.name === 'propose_procedure')).toHaveLength(0);
+
+    fireEvent.change(within(ask).getByTestId('procedure-step-checkpoint-gate'), {
+      target: { value: GATE_ID },
+    });
+    const wait = within(ask).getByTestId('procedure-step-checkpoint-wait') as HTMLSelectElement;
+    fireEvent.change(wait, { target: { value: wait.options[1]?.value } });
+    fireEvent.change(within(ask).getByTestId('procedure-step-plan-key'), {
+      target: { value: 'ask' },
+    });
+    expect(await page.sent()).toEqual([
+      {
+        kind: 'approval',
+        description: 'Go on?',
+        key: 'ask',
+        approver: { kind: 'gate', gatekeeperId: GATE_ID },
+        timeoutSeconds: Number(wait.options[1]?.value),
+      },
+      ACT,
+    ]);
+  });
+
+  it('GO19b: says which steps a checkpoint does not hold back, until they wait for it', () => {
+    opened([
+      { kind: 'worker', definitionId: 'wd-1', version: 1, key: 'scan' },
+      { kind: 'approval', description: 'Go on?', key: 'ask' },
+      { ...ACT, key: 'act', dependsOn: ['scan'] },
+    ]);
+    expect(screen.getByTestId('procedure-unheld-steps').textContent).toMatch(
+      /^步骤 act 不等检查点 ask：/,
+    );
+    const [, , act] = screen.getAllByTestId('procedure-step') as HTMLElement[];
+    const wait = within(act as HTMLElement)
+      .getAllByTestId('procedure-step-depends-on')
+      .find((box) => box.dataset.depKey === 'ask') as HTMLInputElement;
+    expect(wait.closest('label')?.textContent).toBe('ask（检查点）');
+    fireEvent.click(wait);
+    expect(screen.queryByTestId('procedure-unheld-steps')).toBeNull();
+  });
+
+  it('GO19b: how an action’s result is checked has no fields here: it is said, and sent back as it came', async () => {
+    const reconcile = {
+      check: {
+        gatekeeperId: GATE_ID,
+        operation: 'status',
+        expect: { path: 'state', op: 'eq', value: 'up' },
+      },
+    };
+    const page = opened([{ ...ACT, params: { site: 'east' }, reconcile }]);
+    const [step] = page.steps as [HTMLElement];
+    expect(within(step).getByTestId('procedure-step-kept')).toBeTruthy();
+    expect(await page.sent()).toEqual([{ ...ACT, params: { site: 'east' }, reconcile }]);
+  });
+
   it('the Operation list failing to load falls back to a manual name, with a retry', async () => {
     const { caller, calls } = http({
       list_operations: () => {
@@ -2485,8 +2716,8 @@ describe('ProcedureEditor (S6-A A2)', () => {
       );
       fireEvent.click(screen.getByTestId('procedure-add-step'));
       expect(screen.getByLabelText(/^Name/)).toBeTruthy();
-      // The Procedure's own and the step's.
-      expect(screen.getAllByLabelText(/^Description/).length).toBeGreaterThanOrEqual(2);
+      expect(screen.getByLabelText(/^Description/)).toBeTruthy();
+      expect(screen.getByLabelText(/^What is asked/)).toBeTruthy();
       expect(screen.getByLabelText(/^Kind/)).toBeTruthy();
       expect(screen.queryByLabelText(/^(name|description|kind)/)).toBeNull();
     } finally {
@@ -2510,7 +2741,7 @@ describe('ProcedureEditor draft across an unmount (legacy 662)', () => {
     await waitFor(() => expect(caller.call).toHaveBeenCalledWith('get_workspace', undefined));
     fireEvent.change(screen.getByLabelText(/^名称/), { target: { value: 'Deploy' } });
     fireEvent.click(screen.getByTestId('procedure-add-step'));
-    fireEvent.change(within(screen.getByTestId('procedure-step')).getByLabelText(/说明/), {
+    fireEvent.change(within(screen.getByTestId('procedure-step')).getByLabelText(/^要问什么/), {
       target: { value: 'ops signs off' },
     });
     await waitFor(() => expect(sessionStorage.getItem('nexttime.drafts')).not.toBeNull());
@@ -2521,7 +2752,7 @@ describe('ProcedureEditor draft across an unmount (legacy 662)', () => {
     await screen.findByTestId('restored-draft');
     expect((screen.getByLabelText(/^名称/) as HTMLInputElement).value).toBe('Deploy');
     const restored = screen.getByTestId('procedure-step');
-    expect((within(restored).getByLabelText(/说明/) as HTMLTextAreaElement).value).toBe(
+    expect((within(restored).getByLabelText(/^要问什么/) as HTMLTextAreaElement).value).toBe(
       'ops signs off',
     );
 
@@ -2555,6 +2786,29 @@ describe('ProcedureEditor draft across an unmount (legacy 662)', () => {
       .map((step) => step.closest('[data-step-uid]')?.getAttribute('data-step-uid'));
     expect(keys[0]).toBe(ahead);
     expect(new Set(keys).size).toBe(2);
+  });
+
+  it('one kept by a console that knew fewer fields of a step still opens (GO19b)', async () => {
+    const { caller } = http({ get_workspace: WORKSPACE('p-me') });
+    const first = render(<ProcedureEditor http={caller} onProposed={vi.fn()} onDone={vi.fn()} />);
+    await waitFor(() => expect(caller.call).toHaveBeenCalledWith('get_workspace', undefined));
+    fireEvent.change(screen.getByLabelText(/^名称/), { target: { value: 'Deploy' } });
+    fireEvent.click(screen.getByTestId('procedure-add-step'));
+    fireEvent.change(screen.getByLabelText(/^要问什么/), { target: { value: 'ops signs off' } });
+    const scope = draftScope('p-me', 'procedure:new');
+    await waitFor(() => expect(JSON.stringify(loadDraftValue(scope))).toContain('ops signs off'));
+    first.unmount();
+    const kept = loadDraftValue(scope) as { steps: Record<string, unknown>[] };
+    saveDraftValue(scope, {
+      ...kept,
+      steps: kept.steps.map(({ paramsText, kept: _kept, decider, ...step }) => step),
+    });
+    render(<ProcedureEditor http={caller} onProposed={vi.fn()} onDone={vi.fn()} />);
+    await screen.findByTestId('restored-draft');
+    expect((screen.getByLabelText(/^要问什么/) as HTMLTextAreaElement).value).toBe('ops signs off');
+    expect(
+      (screen.getByTestId('procedure-step-checkpoint-by-gate') as HTMLInputElement).checked,
+    ).toBe(false);
   });
 
   it('another caller gets an empty form, and 取消 drops the draft', async () => {

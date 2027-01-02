@@ -45,10 +45,9 @@ import { OUTPUT_MAX_CHARS, StepOutputSchemaSchema, isOutputJsonValue } from './o
  * platform makes). All optional: a Procedure without them makes a plan of its `worker` steps, each
  * after the one before ({@link procedureDefaultDependsOn}), and its `verify` steps become checks the
  * requester confirms. GO19 (docs/procedure-steps-in-goals-design-2026-12-22.md §11): an `operation`
- * or `approval` step carries what the same kind of plan step does, all optional too. Nobody can write those fields yet
- * ({@link ProposedProcedureStepSchema}), and no entry makes a plan of such a Procedure yet: both open
- * with GO19b-4. What a Procedure expands to, and what it cannot, is the kernel's
- * `application/goal/from-procedure.ts`.
+ * or `approval` step carries what the same kind of plan step does, all optional too: the action the
+ * platform takes there, or the checkpoint it asks. What a Procedure expands to, and what it cannot, is
+ * the kernel's `application/goal/from-procedure.ts`.
  *
  * Two validation tiers, mirroring `skill.ts`'s own split ("propose is permissive, publish is the
  * gate"): {@link ProposeProcedureContentSchema} accepts any step list (structurally valid, but
@@ -155,20 +154,13 @@ export const ProcedureStepSchema = z.discriminatedUnion('kind', [
 ]);
 export type ProcedureStep = z.infer<typeof ProcedureStepSchema>;
 
-/** GO19: a step as `propose_procedure` takes it — without what an `operation` or `approval` step
- *  would say of a goal's plan, nor (OC-0) a `worker` step's `acceptance`, which this version does not
- *  act on: such a Procedure still makes no plan (the kernel's `from-procedure.ts`).
- *  {@link ProcedureStepSchema} knows those fields, so a Procedure a later version stored still
- *  reads. */
+/** A step as `propose_procedure` takes it — without (OC-0) a `worker` step's `acceptance`, which this
+ *  version does not act on: such a Procedure still makes no plan (the kernel's `from-procedure.ts`).
+ *  {@link ProcedureStepSchema} knows the field, so a Procedure a later version stored still reads. */
 export const ProposedProcedureStepSchema = z.discriminatedUnion('kind', [
-  ProcedureOperationStepSchema.pick({
-    kind: true,
-    gatekeeperId: true,
-    operationName: true,
-    description: true,
-  }),
+  ProcedureOperationStepSchema,
   ProcedureWorkerStepSchema.omit({ acceptance: true }),
-  ProcedureApprovalStepSchema.pick({ kind: true, description: true }),
+  ProcedureApprovalStepSchema,
   ProcedureVerifyStepSchema,
 ]);
 

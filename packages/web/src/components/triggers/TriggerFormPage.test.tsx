@@ -198,7 +198,7 @@ describe('TriggerFormPage (S11 TR2b)', () => {
     expect(onSaved).not.toHaveBeenCalled();
   });
 
-  // A Procedure with an approval step: it makes no goal (#1718 UX P2).
+  // A Procedure with nothing but a question: it makes no goal (#1718 UX P2).
   const manual = () =>
     procedureRow({
       id: '00000000-0000-4000-8000-000000000093',
@@ -214,7 +214,7 @@ describe('TriggerFormPage (S11 TR2b)', () => {
     // Options are looked for in the Procedure list only: a role query over the whole form is slow.
     const procedures = within(await screen.findByTestId('trigger-form-procedure'));
     const option = (await procedures.findByRole('option', {
-      name: '手动巡检 · v2（有门动作或审批步骤，不能定时运行）',
+      name: '手动巡检 · v2（没有运行 Worker 或执行动作的步骤，不能定时运行）',
     })) as HTMLOptionElement;
     expect(option.disabled).toBe(true);
     expect(
@@ -222,8 +222,95 @@ describe('TriggerFormPage (S11 TR2b)', () => {
         .disabled,
     ).toBe(false);
     expect(screen.getByTestId('trigger-form-no-plan-hint').textContent).toMatch(
-      /^灰掉的流程不能定时运行/,
+      /^灰掉的流程现在建不成目标/,
     );
+  });
+
+  // GO19b: a Procedure that acts by itself, with a checkpoint one of its actions does not wait for.
+  const GATE = '00000000-0000-4000-8000-0000000000aa';
+  const acting = (overrides: Parameters<typeof procedureRow>[0] = {}) => {
+    const act = { kind: 'operation', gatekeeperId: GATE, operationName: 'svc.restart' } as const;
+    return procedureRow({
+      steps: [
+        { kind: 'approval', description: '现在重启吗？', key: 'ask', timeoutSeconds: 7200 },
+        { ...act, key: 'act', params: { site: 'east' } },
+        { ...act, key: 'again', dependsOn: [] },
+      ],
+      operations: [
+        { stepIndex: 1, operationVersion: 1, acts: true },
+        { stepIndex: 2, operationVersion: 1, acts: true },
+      ],
+      ...overrides,
+    });
+  };
+  const withActing = (extra: Record<string, (params: unknown) => unknown> = {}) =>
+    scriptedHttp(
+      handlers(asCreator, {
+        list_procedures: () => ({ items: [acting()] }),
+        list_gatekeepers: () => ({ items: [{ id: GATE, name: 'web-gate' }] }),
+        ...extra,
+      }),
+    );
+
+  it('GO19b: says what each run does by itself, and that its checkpoints may outwait a run', async () => {
+    renderForm(withActing({ get_trigger: () => triggerDetail() }), TRIGGER_ID);
+    const runs = await screen.findByTestId('trigger-form-runs');
+    await waitFor(() => expect(runs.textContent).toContain('web-gate'));
+    expect(
+      within(within(runs).getByTestId('trigger-form-runs-actions'))
+        .getAllByRole('listitem')
+        .map((item) => item.textContent),
+    ).toEqual([
+      expect.stringMatching(/^第 2 步：在门「web-gate」上执行 svc\.restart，参数 .*east/),
+      '第 3 步：在门「web-gate」上执行 svc.restart，不带参数',
+    ]);
+    expect(within(runs).getByTestId('trigger-form-runs-unheld').textContent).toMatch(
+      /^步骤 again 不等检查点 ask/,
+    );
+    expect(within(runs).getByTestId('trigger-form-runs-waits').textContent).toMatch(
+      /^它有 1 个检查点要等人回答。.*下一次到点会跳过。$/,
+    );
+
+    // Two hours for the answer, an hour for the run: raised, both fit.
+    expect(screen.getByTestId('trigger-form-wait-over').textContent).toMatch(
+      /检查点最多会等 2 小时/,
+    );
+    fireEvent.click(screen.getByTestId('trigger-form-raise-wall-clock'));
+    expect(screen.queryByTestId('trigger-form-wait-over')).toBeNull();
+    const limit = document.activeElement as HTMLInputElement;
+    expect(limit.value).toBe('180');
+  });
+
+  it('GO19b: runs that only read cannot use a Procedure that acts: said before it is sent', async () => {
+    const http = withActing({ get_trigger: () => triggerDetail({ readOnly: false }) });
+    renderForm(http, TRIGGER_ID);
+    await screen.findByTestId('trigger-form-runs');
+    expect(screen.queryByTestId('trigger-form-read-only-acts')).toBeNull();
+    fireEvent.click(screen.getByTestId('trigger-form-read-only'));
+    expect(screen.getByTestId('trigger-form-read-only-acts').textContent).toMatch(
+      /^这个流程会执行动作/,
+    );
+    expect(screen.getByTestId('trigger-form-missing').textContent).toContain(
+      '取消勾选「每次运行只读」，或者换一个流程',
+    );
+    expect((screen.getByTestId('trigger-form-submit') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId('trigger-form-read-only'));
+    expect((screen.getByTestId('trigger-form-submit') as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('GO19b: a Procedure that only runs Workers says nothing of this', async () => {
+    renderForm(
+      scriptedHttp(handlers(asCreator, { get_trigger: () => triggerDetail() })),
+      TRIGGER_ID,
+    );
+    await screen.findByTestId('trigger-form-name');
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId('trigger-form-procedure')).getAllByRole('option').length,
+      ).toBeGreaterThan(1),
+    );
+    expect(screen.queryByTestId('trigger-form-runs')).toBeNull();
+    expect(screen.queryByTestId('trigger-form-wait-over')).toBeNull();
   });
 
   it('one it runs already (made before this was checked) stays chosen, and says why it cannot save (#1718 UX P2)', async () => {
@@ -245,7 +332,7 @@ describe('TriggerFormPage (S11 TR2b)', () => {
     );
     renderForm(pinnedToManual, TRIGGER_ID);
     expect((await screen.findByTestId('trigger-form-no-plan')).textContent).toMatch(
-      /有门动作或审批步骤.*换一个流程才能保存/,
+      /没有运行 Worker 或执行动作的步骤.*换一个流程才能保存/,
     );
     expect(
       (
@@ -265,7 +352,7 @@ describe('TriggerFormPage (S11 TR2b)', () => {
             problems: [
               'schedule.expression: this expression matches no date (like 30 February)',
               'budget: above the workspace limit',
-              'Procedure step 2 is an operation step — the plan a Procedure makes runs Workers and checks their work, so a Procedure with an operation step makes no plan',
+              'Procedure step 2 calls "svc.status", which is observe-class — an operation step acts; what only looks is the check of a verify step, or a worker step\'s',
               'something the form does not place',
             ],
           });
@@ -285,7 +372,7 @@ describe('TriggerFormPage (S11 TR2b)', () => {
         .getAllByRole('listitem')
         .map((item) => item.firstChild?.textContent),
     ).toEqual([
-      '这个流程的第 2 步是门动作步骤：这种流程只能由人照着做，建不成目标，不能定时运行',
+      '不能用这个版本生成目标：第 2 步（svc.status）只查看，不改动系统，而目标里的动作步骤是要动手的。要查看，改用「验证」步骤的检查，或者交给 Worker 步骤。',
       '这个流程现在建不成目标',
     ]);
     expect(within(rest).getByTestId('trigger-form-problem-detail').textContent).toBe(

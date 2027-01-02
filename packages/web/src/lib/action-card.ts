@@ -1,4 +1,4 @@
-import type { BlastRadius } from '@nexttime/shared';
+import type { ActionRequestWire, BlastRadius } from '@nexttime/shared';
 import type { PublishedDefinition } from './always-allow.js';
 import { humanizeKind } from './format.js';
 import type { ChatMessage } from './ws-client.js';
@@ -69,6 +69,9 @@ export interface ActionRequestRowLike {
    *  account on the gate, when it is a gate where members do — asked of the gate. Absent when the
    *  gate holds one shared credential, did not answer, or the row is not pending. */
   readonly onBehalfOfAccount?: 'connected' | 'not_connected';
+  /** Where it came from — `lib/governance` `ActionRequestOriginFields`. */
+  readonly fromGoalStep?: ActionRequestWire['fromGoalStep'];
+  readonly fromTrigger?: ActionRequestWire['fromTrigger'];
 }
 
 export interface ActionCardData {
@@ -107,6 +110,9 @@ export interface ActionCardData {
   readonly publishedDefinition?: PublishedDefinition;
   /** Legacy 513: from a `list_pending`/`get_action` row only — see `ActionRequestRowLike`. */
   readonly onBehalfOfAccount?: 'connected' | 'not_connected';
+  /** GO19b: from a `list_pending`/`get_action` row only — see `ActionRequestRowLike`. */
+  readonly fromGoalStep?: ActionRequestWire['fromGoalStep'];
+  readonly fromTrigger?: ActionRequestWire['fromTrigger'];
 }
 
 /** "docker.container_restart" -> "docker container restart" — the kernel's own convention
@@ -211,6 +217,8 @@ export function actionCardFromRow(
       ? { publishedDefinition: row.publishedDefinition }
       : {}),
     ...(row.onBehalfOfAccount !== undefined ? { onBehalfOfAccount: row.onBehalfOfAccount } : {}),
+    ...(row.fromGoalStep !== undefined ? { fromGoalStep: row.fromGoalStep } : {}),
+    ...(row.fromTrigger !== undefined ? { fromTrigger: row.fromTrigger } : {}),
   };
 }
 

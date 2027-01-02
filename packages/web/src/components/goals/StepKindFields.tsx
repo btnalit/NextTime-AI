@@ -76,7 +76,9 @@ function OperationFields({
       {bindings ? (
         <ul className="stack-s wrap-anywhere text-small text-3">
           {bindings.map((binding, index) => (
-            <li key={`${binding.from}-${binding.path}-${index}`}>{bindingSentence(binding, t)}</li>
+            <li key={`${binding.from}-${binding.path}-${index}`}>
+              {bindingSentence(binding, t, 'params')}
+            </li>
           ))}
         </ul>
       ) : null}

@@ -478,6 +478,41 @@ describe('goal operations on the goal page (S11 GO6)', () => {
     expect(screen.queryByText('直接执行，不再问人')).toBeNull();
   });
 
+  it('GO19b: the refusal is said even when the page cannot be read again in time', async () => {
+    const base = goalDetail();
+    const detail = goalDetail({
+      status: 'proposed',
+      currentRevision: null,
+      confirmedAt: null,
+      steps: [],
+      planRevision: { ...base.planRevision, status: 'proposed' },
+    });
+    let refused = false;
+    renderPage(
+      scriptedHttp({
+        ...handlers(detail, workspace('p-alice', 'member'), {
+          confirm_goal: () => {
+            refused = true;
+            throw new HttpError('capability_error', 'the plan no longer passes', 'invalid_params');
+          },
+        }),
+        get_goal: () => (refused ? new Promise(() => {}) : detail),
+      }),
+    );
+    fireEvent.click(await screen.findByTestId('goal-op-confirm'));
+    const confirm = await screen.findByTestId('goal-op-confirm-confirm');
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.click(within(confirm).getByTestId('confirm-button'));
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(confirm.textContent).not.toContain('计划复查没通过');
+      await vi.advanceTimersByTimeAsync(1_500);
+      await waitFor(() => expect(confirm.textContent).toContain('计划复查没通过'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('S11 GO8a: confirming a proposal whose model the catalog dropped since says it can be confirmed once offered again (UX on #853)', async () => {
     const base = goalDetail();
     const detail = goalDetail({
@@ -772,6 +807,26 @@ describe('goal operations on the goal page (S11 GO6)', () => {
       goalDetail({
         status: 'paused',
         pauseReason: 'requested',
+        // One asked for before the pause: nothing of it is set going again.
+        steps: [
+          stepRun({ status: 'succeeded' }),
+          stepRun({
+            id: 'sr-drain',
+            stepKey: 'drain',
+            kind: 'operation',
+            status: 'waiting',
+            attempts: [],
+            actions: [
+              {
+                actionRequestId: 'ar-1',
+                status: 'pending_approval',
+                failureKind: null,
+                failureCode: null,
+                reconciliation: null,
+              },
+            ],
+          }),
+        ],
         confirmedAt: new Date(Date.now() - 60_000).toISOString(),
         planRevision: {
           ...base.planRevision,
@@ -807,6 +862,8 @@ describe('goal operations on the goal page (S11 GO6)', () => {
     expect(lines[0]?.getAttribute('data-tone')).toBe('warn');
     expect(lines[1]?.textContent).toContain('web.reload');
     expect(lines[1]?.getAttribute('data-tone')).toBe('warn');
+    expect(lines[2]?.textContent).toBe('另有 1 个动作已经发起，还在等审批');
+    expect(lines[2]?.getAttribute('data-tone')).not.toBe('warn');
   });
 
   it('the requester’s resume on a held goal waits, and says why', async () => {

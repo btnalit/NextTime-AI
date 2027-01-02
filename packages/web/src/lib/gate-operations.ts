@@ -22,6 +22,9 @@ export interface OperationChoice {
   readonly name: string;
   /** The Operation's declared blast radius; `null` when the gates that publish this name disagree. */
   readonly blastRadius: BlastRadius | null;
+  /** GO19b: whether no gate that publishes this name changes anything by it (an observe-class
+   *  Operation). */
+  readonly looks: boolean;
   readonly description?: string;
   readonly gateCount: number;
   /** The published version — what an "always allow" rule on one gate names (legacy 218, the
@@ -38,6 +41,7 @@ export function operationChoices(items: readonly OperationSummaryWire[]): Operat
     string,
     {
       blastRadius: BlastRadius | null;
+      looks: boolean;
       description?: string;
       gates: Set<string>;
       version: number | null;
@@ -50,6 +54,7 @@ export function operationChoices(items: readonly OperationSummaryWire[]): Operat
     if (existing === undefined) {
       byName.set(item.name, {
         blastRadius: item.blastRadius,
+        looks: item.mode === 'observe',
         ...(item.description ? { description: item.description } : {}),
         gates: new Set([item.gatekeeperId]),
         version: item.version,
@@ -59,6 +64,7 @@ export function operationChoices(items: readonly OperationSummaryWire[]): Operat
     }
     existing.gates.add(item.gatekeeperId);
     existing.version = null;
+    existing.looks &&= item.mode === 'observe';
     existing.params = undefined;
     if (existing.blastRadius !== item.blastRadius) existing.blastRadius = null;
     if (existing.description === undefined && item.description) {
@@ -69,6 +75,7 @@ export function operationChoices(items: readonly OperationSummaryWire[]): Operat
     .map(([name, entry]) => ({
       name,
       blastRadius: entry.blastRadius,
+      looks: entry.looks,
       ...(entry.description !== undefined ? { description: entry.description } : {}),
       gateCount: entry.gates.size,
       version: entry.version,

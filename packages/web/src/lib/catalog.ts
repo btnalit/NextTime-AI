@@ -9,6 +9,7 @@ import {
   type ProposeSkillContent,
   ProposeSkillContentSchema,
   PublishedSkillNameSchema,
+  StepApproverSchema,
   StepOutputSchemaSchema,
   WORKER_DERIVATION_CAPABILITY_NAMES,
   type WorkerDefinitionKind,
@@ -23,6 +24,12 @@ import {
   factCheckDraftProblems,
   factCheckFromDraft,
 } from './fact-check-draft.js';
+import {
+  type CheckpointDecider,
+  EMPTY_CHECKPOINT_DECIDER,
+  checkpointApproverOf,
+  checkpointDeciderOf,
+} from './goal-checkpoint-draft.js';
 import { deliverableFields } from './goal-deliverable.js';
 import type { CapabilityNameRow } from './governance.js';
 import type { Translate } from './i18n.js';
@@ -347,9 +354,9 @@ export const PROCEDURE_STEP_KINDS: readonly ProcedureStepKind[] = [
   'verify',
 ];
 
-/** A binding of a `worker` step as the form edits it (S11 GO5d-2 `ProcedureBindingSchema`; legacy
- *  453): where in the input (`to`), from what (an earlier step's key, or
- *  {@link PROCEDURE_PARAMS_SOURCE}), read with `path`. */
+/** A binding of a `worker` or `operation` step as the form edits it (S11 GO5d-2
+ *  `ProcedureBindingSchema`; legacy 453): where in the input or the params (`to`), from what (an
+ *  earlier step's key, or {@link PROCEDURE_PARAMS_SOURCE}), read with `path`. */
 export interface ProcedureBindingForm {
   /** React key; never sent. */
   readonly uid: string;
@@ -382,16 +389,25 @@ export interface ProcedureStepForm {
   readonly definitionId: string;
   readonly version: string;
   readonly description: string;
-  // S11 GO5d-2 / legacy 453: what a `worker` step says of the plan step it becomes.
+  // S11 GO5d-2 / legacy 453, GO19b: what a `worker`, `operation` or `approval` step says of the plan
+  // step it becomes.
   /** Its key in the plan; `''`: `step-<n>` ({@link procedurePlanKey}). */
   readonly stepKey: string;
-  /** The steps it waits for; `null`: the `worker` step before it and the earlier ones it takes from. */
+  /** The steps it waits for; `null`: the plan step before it and the earlier ones it takes from. */
   readonly dependsOn: readonly string[] | null;
-  /** `''`: the platform's default. */
+  /** `''`: the platform's default. Not an `approval` step's. */
   readonly maxAttempts: string;
-  /** The input as JSON text; `''`: none. */
+  /** A `worker` step's input as JSON text; `''`: none. */
   readonly inputText: string;
+  /** An `operation` step's params as JSON text; `''`: none. */
+  readonly paramsText: string;
+  /** What fills the input, or the params. Not an `approval` step's. */
   readonly bindings: readonly ProcedureBindingForm[];
+  /** What an `operation` step says that the form shows no fields for (`reconcile`, `acceptance`), as
+   *  it came. */
+  readonly kept: Readonly<Record<string, unknown>>;
+  /** Who decides an `approval` step, and how long it waits. */
+  readonly decider: CheckpointDecider;
   /** `null`: no output contract. */
   readonly outputSchema: SchemaDraft | null;
   /** A3: the field of its output that is the goal's deliverable, `{ field }` — as read until the
@@ -439,7 +455,10 @@ export const EMPTY_STEP: ProcedureStepForm = {
   dependsOn: null,
   maxAttempts: '',
   inputText: '',
+  paramsText: '',
   bindings: [],
+  kept: {},
+  decider: EMPTY_CHECKPOINT_DECIDER,
   outputSchema: null,
   checkKind: 'none',
   checkKey: '',
@@ -481,23 +500,30 @@ export function procedureFormFrom(content: {
   };
 }
 
-/** A `worker` step's key in the goal's plan — its own, else `step-<n>` with n its 1-based place
+/** A step's key in the goal's plan — its own, else `step-<n>` with n its 1-based place
  *  among all the Procedure's steps (the kernel's `from-procedure.ts`). */
 export function procedurePlanKey(step: ProcedureStepForm, index: number): string {
   return step.stepKey.trim() || `step-${index + 1}`;
 }
 
-/** The plan keys of the `worker` steps, in order, with each step's index. */
-export function procedureWorkerKeys(
+export type PlanStepKind = Exclude<ProcedureStepKind, 'verify'>;
+
+/** The plan keys of the steps that become one of the plan — every kind but `verify` — in order, with
+ *  each step's index and kind. */
+export function procedurePlanKeys(
   steps: readonly ProcedureStepForm[],
-): readonly { readonly index: number; readonly key: string }[] {
+): readonly { readonly index: number; readonly key: string; readonly kind: PlanStepKind }[] {
   return steps.flatMap((step, index) =>
-    step.kind === 'worker' ? [{ index, key: procedurePlanKey(step, index) }] : [],
+    step.kind === 'verify' ? [] : [{ index, key: procedurePlanKey(step, index), kind: step.kind }],
   );
 }
 
-/** The keys the `worker` step at `index` waits for when it names none (`procedureDefaultDependsOn`):
- *  the `worker` step before it first, then the earlier ones its bindings take from. */
+/** What fills a step's input or params; an `approval` step takes nothing. */
+const bindingsOf = (step: ProcedureStepForm): readonly ProcedureBindingForm[] =>
+  step.kind === 'worker' || step.kind === 'operation' ? step.bindings : [];
+
+/** The keys the step at `index` waits for when it names none (`procedureDefaultDependsOn`): the plan
+ *  step before it first, then the earlier ones its bindings take from. */
 export function procedureDefaultWaits(
   steps: readonly ProcedureStepForm[],
   index: number,
@@ -505,25 +531,25 @@ export function procedureDefaultWaits(
   const step = steps[index];
   if (step === undefined) return [];
   return procedureDefaultDependsOn(
-    { key: procedurePlanKey(step, index), bindings: step.bindings },
-    procedureWorkerKeys(steps.slice(0, index)).map((worker) => worker.key),
+    { key: procedurePlanKey(step, index), bindings: bindingsOf(step) },
+    procedurePlanKeys(steps.slice(0, index)).map((earlier) => earlier.key),
   );
 }
 
-/** UX P2-2 on #738: each `worker` step's plan key → the keys it waits for (its own list, else
+/** UX P2-2 on #738: each plan step's key → the keys it waits for (its own list, else
  *  {@link procedureDefaultWaits}). */
 export function procedureWaits(
   steps: readonly ProcedureStepForm[],
 ): ReadonlyMap<string, readonly string[]> {
   return new Map(
-    procedureWorkerKeys(steps).map(({ index, key }) => [
+    procedurePlanKeys(steps).map(({ index, key }) => [
       key,
       steps[index]?.dependsOn ?? procedureDefaultWaits(steps, index),
     ]),
   );
 }
 
-/** UX P2-2 on #738: the keys of the `worker` steps that wait for `key`, directly or through
+/** UX P2-2 on #738: the keys of the steps that wait for `key`, directly or through
  *  others — a step `key` must not wait for (or take from) any of them: that is a cycle. `key`
  *  itself is among them when it already is in one. */
 export function procedureWaiters(
@@ -549,15 +575,15 @@ export function procedureWaiters(
 function referencedKeys(steps: readonly ProcedureStepForm[]): ReadonlySet<string> {
   const keys = new Set<string>();
   for (const step of steps) {
-    if (step.kind !== 'worker') continue;
+    if (step.kind === 'verify') continue;
     for (const key of step.dependsOn ?? []) keys.add(key);
-    for (const binding of step.bindings) keys.add(binding.from);
+    for (const binding of bindingsOf(step)) keys.add(binding.from);
   }
   return keys;
 }
 
 /**
- * Legacy 453: the steps after a move or a removal, with every `worker` step that is named by its
+ * Legacy 453: the steps after a move or a removal, with every plan step that is named by its
  * default key (`step-<n>`, n its place) keeping the key it had — so a dependency or a binding that
  * named it still names it, and never silently names whichever step now sits at its old place. A
  * step keeps its key only when that key, or the one it would get, is named somewhere: a Procedure
@@ -570,7 +596,7 @@ export function withPlanKeysKept(
   const previous = new Map(before.map((step, index) => [step.key, procedurePlanKey(step, index)]));
   const named = referencedKeys(after);
   return after.map((step, index) => {
-    if (step.kind !== 'worker' || step.stepKey.trim() !== '') return step;
+    if (step.kind === 'verify' || step.stepKey.trim() !== '') return step;
     const was = previous.get(step.key);
     const now = procedurePlanKey(step, index);
     if (was === undefined || was === now || (!named.has(was) && !named.has(now))) return step;
@@ -579,7 +605,7 @@ export function withPlanKeysKept(
 }
 
 /** Legacy 453: the steps with every dependency and binding that named `from` naming `to` instead —
- *  a `worker` step's key renamed in the form. */
+ *  a step's key renamed in the form. */
 export function withPlanKeyRenamed(
   steps: readonly ProcedureStepForm[],
   from: string,
@@ -587,7 +613,7 @@ export function withPlanKeyRenamed(
 ): readonly ProcedureStepForm[] {
   if (from === to) return steps;
   return steps.map((step) =>
-    step.kind !== 'worker'
+    step.kind === 'verify'
       ? step
       : {
           ...step,
@@ -691,34 +717,66 @@ export function procedureStepFromWire(step: unknown): ProcedureStepForm {
     version: typeof record.version === 'number' ? String(record.version) : '1',
     description: str('description'),
   };
-  if (kind === 'worker') {
-    const text = (value: unknown) => (typeof value === 'string' ? value : '');
-    return {
-      ...base,
-      stepKey: str('key'),
-      dependsOn: Array.isArray(record.dependsOn)
-        ? record.dependsOn.filter((key): key is string => typeof key === 'string')
-        : null,
-      maxAttempts: typeof record.maxAttempts === 'number' ? String(record.maxAttempts) : '',
-      inputText: jsonText(record.input),
-      bindings: Array.isArray(record.bindings)
-        ? record.bindings.map((binding) => {
-            const fields = isRecord(binding) ? binding : {};
-            return {
-              ...newProcedureBinding(),
-              to: text(fields.to),
-              from: text(fields.from),
-              path: text(fields.path),
-            };
-          })
-        : [],
-      outputSchema: record.outputSchema === undefined ? null : schemaDraftFrom(record.outputSchema),
-      ...(record.deliverable !== undefined ? { deliverable: record.deliverable } : {}),
-    };
-  }
   if (kind === 'verify') return { ...base, ...checkFormFrom(record.check) };
-  return base;
+  const text = (value: unknown) => (typeof value === 'string' ? value : '');
+  const planned: ProcedureStepForm = {
+    ...base,
+    stepKey: str('key'),
+    dependsOn: Array.isArray(record.dependsOn)
+      ? record.dependsOn.filter((key): key is string => typeof key === 'string')
+      : null,
+    maxAttempts: typeof record.maxAttempts === 'number' ? String(record.maxAttempts) : '',
+    bindings: Array.isArray(record.bindings)
+      ? record.bindings.map((binding) => {
+          const fields = isRecord(binding) ? binding : {};
+          return {
+            ...newProcedureBinding(),
+            to: text(fields.to),
+            from: text(fields.from),
+            path: text(fields.path),
+          };
+        })
+      : [],
+  };
+  switch (kind) {
+    case 'worker':
+      return {
+        ...planned,
+        inputText: jsonText(record.input),
+        outputSchema:
+          record.outputSchema === undefined ? null : schemaDraftFrom(record.outputSchema),
+        ...(record.deliverable !== undefined ? { deliverable: record.deliverable } : {}),
+      };
+    case 'operation':
+      return {
+        ...planned,
+        paramsText: jsonText(record.params),
+        kept: Object.fromEntries(
+          OPERATION_KEPT.flatMap((field) =>
+            record[field] === undefined ? [] : [[field, record[field]]],
+          ),
+        ),
+      };
+    case 'approval': {
+      const approver = StepApproverSchema.optional().safeParse(record.approver);
+      return {
+        ...planned,
+        decider: {
+          // One that does not read as anybody is never read as the requester: a gate still to be
+          // picked, which the form does not send.
+          ...(approver.success
+            ? checkpointDeciderOf(approver.data ?? { kind: 'requester' })
+            : { ...EMPTY_CHECKPOINT_DECIDER, approver: 'gate' }),
+          timeoutSeconds:
+            typeof record.timeoutSeconds === 'number' ? String(record.timeoutSeconds) : '',
+        },
+      };
+    }
+  }
 }
+
+/** What an `operation` step may say that the form shows no fields for. */
+const OPERATION_KEPT = ['reconcile', 'acceptance'] as const;
 
 /** A JSON text as the value it says — or, when it does not parse, the text itself (the JSON view
  *  shows it as typed, and validation says where). */
@@ -790,6 +848,29 @@ function checkToWire(step: ProcedureStepForm): Record<string, unknown> {
   }
 }
 
+/** A step's place in the plan as it is sent: its key and what it waits for, when it says them. */
+const placeToWire = (step: ProcedureStepForm): Record<string, unknown> => ({
+  ...(step.stepKey.trim() !== '' ? { key: step.stepKey.trim() } : {}),
+  ...(step.dependsOn !== null ? { dependsOn: step.dependsOn } : {}),
+});
+
+const bindingsToWire = (step: ProcedureStepForm): Record<string, unknown> =>
+  step.bindings.length === 0
+    ? {}
+    : {
+        bindings: step.bindings.map((binding) => ({
+          to: binding.to.trim(),
+          from: binding.from,
+          path: binding.path.trim(),
+        })),
+      };
+
+function attemptsToWire(step: ProcedureStepForm): Record<string, unknown> {
+  if (step.maxAttempts === '') return {};
+  const attempts = Number(step.maxAttempts);
+  return { maxAttempts: Number.isNaN(attempts) ? step.maxAttempts : attempts };
+}
+
 /** The wire step for a form step — only the fields its `kind` declares (`.strict()` schemas). */
 export function procedureStepToWire(step: ProcedureStepForm): Record<string, unknown> {
   const description = step.description.trim();
@@ -800,38 +881,40 @@ export function procedureStepToWire(step: ProcedureStepForm): Record<string, unk
         gatekeeperId: step.gatekeeperId.trim(),
         operationName: step.operationName.trim(),
         ...(description ? { description } : {}),
+        ...placeToWire(step),
+        ...(step.paramsText.trim() !== '' ? { params: parsedOr(step.paramsText) } : {}),
+        ...bindingsToWire(step),
+        ...step.kept,
+        ...attemptsToWire(step),
       };
     case 'worker': {
       const version = Number.parseInt(step.version, 10);
-      const attempts = Number(step.maxAttempts);
       return {
         kind: 'worker',
         definitionId: step.definitionId.trim(),
         version: Number.isNaN(version) ? step.version : version,
         ...(description ? { description } : {}),
-        ...(step.stepKey.trim() !== '' ? { key: step.stepKey.trim() } : {}),
-        ...(step.dependsOn !== null ? { dependsOn: step.dependsOn } : {}),
+        ...placeToWire(step),
         ...(step.inputText.trim() !== '' ? { input: parsedOr(step.inputText) } : {}),
-        ...(step.bindings.length > 0
-          ? {
-              bindings: step.bindings.map((binding) => ({
-                to: binding.to.trim(),
-                from: binding.from,
-                path: binding.path.trim(),
-              })),
-            }
-          : {}),
+        ...bindingsToWire(step),
         ...(step.outputSchema !== null ? { outputSchema: schemaValue(step.outputSchema) } : {}),
         ...(step.deliverable !== undefined ? { deliverable: step.deliverable } : {}),
-        ...(step.maxAttempts !== ''
-          ? { maxAttempts: Number.isNaN(attempts) ? step.maxAttempts : attempts }
-          : {}),
+        ...attemptsToWire(step),
+      };
+    }
+    case 'approval': {
+      const { approver, timeoutSeconds } = step.decider;
+      return {
+        kind: 'approval',
+        description,
+        ...placeToWire(step),
+        // The requester decides when it names nobody.
+        ...(approver === 'requester' ? {} : { approver: checkpointApproverOf(step.decider) }),
+        ...(timeoutSeconds === '' ? {} : { timeoutSeconds: Number(timeoutSeconds) }),
       };
     }
     case 'verify':
       return { kind: 'verify', description, ...checkToWire(step) };
-    default:
-      return { kind: step.kind, description };
   }
 }
 
@@ -888,7 +971,13 @@ function formProblems(form: ProcedureForm, t: Translate): Record<string, string>
   let delivers: number | null = null;
   for (const [index, step] of form.steps.entries()) {
     const at = `steps.${index}`;
-    if (step.kind === 'worker') {
+    if (step.kind === 'operation') {
+      json(`${at}.params`, step.paramsText);
+    } else if (step.kind === 'approval') {
+      if (step.decider.approver === 'gate' && step.decider.gatekeeperId === '') {
+        problems[`${at}.approver`] = t('选一道门。', 'Pick a gate.');
+      }
+    } else if (step.kind === 'worker') {
       json(`${at}.input`, step.inputText);
       schema(`${at}.outputSchema`, step.outputSchema);
       // A3: a goal has one deliverable (the kernel refuses a second at publish).

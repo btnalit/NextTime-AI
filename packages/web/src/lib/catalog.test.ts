@@ -12,6 +12,7 @@ import {
   parseJsonObject,
   parseMarkdownBlocks,
   procedureContentFromForm,
+  procedurePlanKeys,
   procedureStepFromWire,
   skillContentFromForm,
   skillNamePublishWarning,
@@ -165,6 +166,96 @@ describe('procedure form → propose_procedure{procedure}', () => {
     const refused = validateProcedure({ ...form, steps: [procedureStepFromWire(wrong)] }, zhT);
     expect(refused.ok).toBe(false);
     if (!refused.ok) expect(Object.keys(refused.errors)).toContain('steps.0.deliverable.field');
+  });
+
+  it('GO19b: what an action or a checkpoint says of its plan step goes back as read', () => {
+    const steps = [
+      {
+        kind: 'operation',
+        gatekeeperId: '5f0c1a52-8a2e-4f3b-9c61-0d2b7e4a9f10',
+        operationName: 'svc.restart',
+        key: 'restart',
+        dependsOn: ['ask'],
+        params: { site: 'east' },
+        bindings: [{ to: 'host', from: '$params', path: 'host' }],
+        // No field of the form's own: kept as it came.
+        reconcile: {
+          check: {
+            gatekeeperId: '5f0c1a52-8a2e-4f3b-9c61-0d2b7e4a9f10',
+            operation: 'svc.status',
+            expect: { path: 'state', op: 'eq', value: 'up' },
+          },
+        },
+        maxAttempts: 2,
+      },
+      {
+        kind: 'approval',
+        description: 'Go on?',
+        key: 'ask',
+        dependsOn: [],
+        approver: {
+          kind: 'gate',
+          gatekeeperId: '5f0c1a52-8a2e-4f3b-9c61-0d2b7e4a9f10',
+        },
+        timeoutSeconds: 3600,
+      },
+      {
+        kind: 'approval',
+        description: 'The requester decides, for as long as the platform gives.',
+      },
+    ];
+    const form = { name: 'p', description: 'd', steps: steps.map(procedureStepFromWire) };
+    expect(procedureContentFromForm(form).steps).toEqual(steps);
+    expect(validateProcedure(form, zhT).ok).toBe(true);
+  });
+
+  it('GO19b: refuses params that are no JSON object and a gate that was not picked, each at its own field', () => {
+    const errorsOf = (step: Partial<ProcedureStepForm>) => {
+      const result = validateProcedure(
+        { name: 'p', description: 'd', steps: [{ ...EMPTY_STEP, ...step }] },
+        zhT,
+      );
+      return result.ok ? [] : Object.keys(result.errors);
+    };
+    const action = { kind: 'operation', gatekeeperId: 'gk-1', operationName: 'restart' } as const;
+    expect(errorsOf({ ...action, paramsText: '{"site": "east"}' })).toEqual([]);
+    expect(errorsOf({ ...action, paramsText: '{"site": ' })).toEqual(['steps.0.params']);
+    expect(errorsOf({ ...action, paramsText: '["east"]' })).toEqual(['steps.0.params']);
+    const ask = { kind: 'approval', description: 'Go on?' } as const;
+    expect(
+      errorsOf({ ...ask, decider: { ...EMPTY_STEP.decider, approver: 'gate', gatekeeperId: '' } }),
+    ).toEqual(['steps.0.approver']);
+    // What the form had for another kind is not sent, nor does it stand in the way.
+    expect(errorsOf({ ...ask, paramsText: '{"site": ' })).toEqual([]);
+  });
+
+  it('GO19b: an approver it cannot read is a gate still to pick, never the requester', () => {
+    const step = procedureStepFromWire({
+      kind: 'approval',
+      description: 'Go on?',
+      approver: { kind: 'somebody_new' },
+    });
+    expect(step.decider).toMatchObject({ approver: 'gate', gatekeeperId: '' });
+  });
+
+  it('GO19b: every kind but a verify step has a key in the plan, and keeps it when it is named', () => {
+    const steps = [
+      { ...EMPTY_STEP, key: 'a', kind: 'verify' as const },
+      { ...EMPTY_STEP, key: 'b', kind: 'approval' as const },
+      { ...EMPTY_STEP, key: 'c', kind: 'operation' as const, stepKey: 'act' },
+      { ...EMPTY_STEP, key: 'd', kind: 'worker' as const, dependsOn: ['step-2'] },
+    ];
+    expect(procedurePlanKeys(steps)).toEqual([
+      { index: 1, key: 'step-2', kind: 'approval' },
+      { index: 2, key: 'act', kind: 'operation' },
+      { index: 3, key: 'step-4', kind: 'worker' },
+    ]);
+    // The checkpoint the last one waits for stays it when the step before it is removed.
+    expect(withPlanKeysKept(steps, steps.slice(1)).map((step) => step.stepKey)).toEqual([
+      'step-2',
+      'act',
+      '',
+    ]);
   });
 
   it('a move or a removal keeps the default key of a step something names (legacy 453)', () => {

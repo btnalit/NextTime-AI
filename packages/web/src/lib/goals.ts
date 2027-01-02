@@ -299,14 +299,73 @@ const SEAL_REFUSED_FAILURE: Readonly<
   },
 };
 
+/** GO19b: who said no to an action that did not run — the four ways into `action_refused`. */
+export type ActionNotRun = 'rejected' | 'expired' | 'denied' | 'refused';
+
+const ACTION_NOT_RUN: Readonly<
+  Record<
+    ActionNotRun,
+    { readonly short: readonly [string, string]; readonly detail: readonly [string, string] }
+  >
+> = {
+  rejected: {
+    short: ['动作没有获批', 'Action not approved'],
+    detail: [
+      '审批的人拒绝了它，没有执行；理由在动作的页面上。重试这一步会重新请人审批，也可以先修订计划。',
+      'Whoever decides its approval said no, so it did not run; the reason is on the action’s page. Retrying the step asks for approval again; or revise the plan first.',
+    ],
+  },
+  expired: {
+    short: ['没人及时审批', 'Nobody approved in time'],
+    detail: [
+      '审批过期了，动作没有执行，没有人说不行。重试这一步会重新请人审批；先看看能批的人在不在。',
+      'Its approval expired, so it did not run; nobody said no. Retrying the step asks again — see first that someone who can approve is around.',
+    ],
+  },
+  denied: {
+    short: ['审批规则不允许', 'Not allowed by the rules'],
+    detail: [
+      '审批规则不许这个请求人执行这个动作，没有执行，也没有问人。规则或授权不变，重试还是一样；工作区所有者可以改，或者修订计划。',
+      'The approval rules do not let this requester run it, so it did not run and nobody was asked. Unless the rules or the grant change, a retry ends the same way; a workspace owner can change them, or revise the plan.',
+    ],
+  },
+  refused: {
+    short: ['门拒绝执行', 'Refused by the gate'],
+    detail: [
+      '门或它背后的系统拒绝了这次调用，没有执行；原因写在这个动作后面。原样再试也会得到同样的答复，先按原因处理，或者修订计划。',
+      'The gate, or the system behind it, refused the call, so it did not run; the reason is beside the action. The same call gets the same answer: deal with the reason first, or revise the plan.',
+    ],
+  },
+};
+
+/** How the action a step failed `action_refused` over came not to run: its latest one that ended
+ *  without running. `null` for any other failure, or where no such action is shown. */
+export function actionNotRunOf(
+  run: Pick<StepRunWire, 'failureCategory' | 'actions'>,
+): ActionNotRun | null {
+  if (run.failureCategory !== 'action_refused') return null;
+  for (const { status, failureKind } of [...run.actions].reverse()) {
+    if (status === 'rejected' || status === 'expired' || status === 'denied') return status;
+    if (failureKind === 'refused') return 'refused';
+  }
+  return null;
+}
+
 /** A failed step's category as a short label and one sentence — or, when the evaluation seal
- *  refused its latest attempt's start (`sealRefusedReasonOf`), that refusal's. */
+ *  refused its latest attempt's start (`sealRefusedReasonOf`), that refusal's; or, where it failed
+ *  over an action that did not run, how that came about (`actionNotRunOf`). */
 export function stepFailureText(
   category: StepRunFailureCategory,
   t: Translate,
   sealRefused: SealRefusedReason | null = null,
+  notRun: ActionNotRun | null = null,
 ): { readonly short: string; readonly detail: string } {
-  const entry = sealRefused !== null ? SEAL_REFUSED_FAILURE[sealRefused] : FAILURE[category];
+  const entry =
+    sealRefused !== null
+      ? SEAL_REFUSED_FAILURE[sealRefused]
+      : notRun !== null
+        ? ACTION_NOT_RUN[notRun]
+        : FAILURE[category];
   return { short: t(entry.short[0], entry.short[1]), detail: t(entry.detail[0], entry.detail[1]) };
 }
 
@@ -413,12 +472,19 @@ function requesterNamed(toRequester: boolean): readonly [string, string] {
 // ---------------------------------------------------------------------------------------------
 
 /** 「输入 host 来自步骤 scan 输出的 hosts[0]」 — one of a step's bindings, as a sentence. */
-export function bindingSentence(binding: StepBinding, t: Translate): string {
+export function bindingSentence(
+  binding: StepBinding,
+  t: Translate,
+  fills: BindingFills = 'input',
+): string {
   return t(
-    `输入 ${binding.to} 来自步骤 ${binding.from} 输出的 ${binding.path}`,
-    `Input ${binding.to} comes from ${binding.path} of step ${binding.from}’s output`,
+    `${fills === 'params' ? '参数' : '输入'} ${binding.to} 来自步骤 ${binding.from} 输出的 ${binding.path}`,
+    `${fills === 'params' ? 'Param' : 'Input'} ${binding.to} comes from ${binding.path} of step ${binding.from}’s output`,
   );
 }
+
+/** What a step's bindings fill: a Worker's input, or an action's params (GO19b). */
+export type BindingFills = 'input' | 'params';
 
 /** S11 GO14: the earlier steps whose files a step reads (`filesFrom`) — mounted read-only for
  *  its Worker at `/upstream/<step>`. */
@@ -964,16 +1030,29 @@ interface PlanHintArgs {
   readonly unread: readonly string[];
   /** GO19b: the steps that start whatever an `approval_not_waited_for` checkpoint is answered. */
   readonly unheld: readonly string[];
+  /** GO19b: every step the line is about, `step` first (`sameActionsOnce`), and whether the reader
+   *  is the person the goal runs for. */
+  readonly steps: readonly string[];
+  readonly own: boolean;
 }
 
 /** GO19b: 「步骤「x」要在门「g」上执行 restart」 — what an operation step does, as a hint about it
  *  begins. */
 function stepActs({
   step,
+  steps = [],
   gates,
   operation,
-}: Pick<PlanHintArgs, 'step' | 'gates' | 'operation'>): readonly [string, string] {
+}: Pick<PlanHintArgs, 'step' | 'gates' | 'operation'> &
+  Partial<Pick<PlanHintArgs, 'steps'>>): readonly [string, string] {
   const [zh, en] = namesIn(gates);
+  if (steps.length > 1) {
+    const [stepsZh, stepsEn] = namesIn(steps);
+    return [
+      `步骤${stepsZh}各要在门${zh}上执行一次 ${operation ?? ''}`,
+      `Steps ${stepsEn} each run ${operation ?? ''} once on gate ${en}`,
+    ];
+  }
   return [
     `步骤「${step}」要在门${zh}上执行 ${operation ?? ''}`,
     `Step “${step}” runs ${operation ?? ''} on gate ${en}`,
@@ -981,13 +1060,19 @@ function stepActs({
 }
 
 /** GO19b: who could approve a step's action, as a list: 「所有者 1 人、请求人自己」. */
-function approversOf(deciders: ActionRequestDecidersWire | null): readonly [string, string] {
+function approversOf({
+  deciders,
+  own,
+}: Pick<PlanHintArgs, 'deciders' | 'own'>): readonly [string, string] {
   if (deciders === null) return ['', ''];
   const list = (t: Translate, requester: string, and: string) =>
     [decidersText(deciders, t), deciders.requesterMayDecide ? requester : null]
       .filter((part): part is string => part !== null)
       .join(and);
-  return [list(inZh, '请求人自己', '、'), list(inEn, 'the requester themselves', ', or ')];
+  return [
+    list(inZh, own ? '你自己' : '请求人自己', '、'),
+    list(inEn, own ? 'you' : 'the requester themselves', ', or '),
+  ];
 }
 
 /** Legacy 1216: the reasons a value is held back by the credential review — it was found, and is
@@ -1317,17 +1402,18 @@ const PLAN_HINT: Readonly<
   },
   step_action_needs_approval: (args) => {
     const [zh, en] = stepActs(args);
-    const [whoZh, whoEn] = approversOf(args.deciders);
+    const [whoZh, whoEn] = approversOf(args);
+    const many = args.steps.length > 1;
     return [
-      `${zh}：按现在的规则，执行到这一步会停下来等审批，能批的人：${whoZh}。`,
-      `${en}: by the rules in force now, it stops there and waits for approval. Who may give it: ${whoEn}.`,
+      `${zh}：按现在的规则，${many ? '轮到每一步时都' : '执行到这一步'}会停下来等审批，能批的人：${whoZh}。`,
+      `${en}: by the rules in force now, ${many ? 'each stops' : 'it stops there'} and waits for approval. Who may give it: ${whoEn}.`,
     ];
   },
   step_action_no_other_approver: (args) => {
     const [zh, en] = stepActs(args);
     return [
-      `${zh}：按现在的规则，这个动作要有人批准，但现在没有人能批，请求人自己也不能：执行到这一步会一直等到审批过期，目标停在这里。工作区所有者可以先给另一位运维开通这个门的授权${args.context === 'proposal' ? '，再确认' : ''}。`,
-      `${en}: by the rules in force now, somebody has to approve it and nobody can, the requester included — it would wait until the approval expires, and the goal would pause there. ${args.context === 'proposal' ? 'Before you confirm, a' : 'A'} workspace owner can grant this gate to another operator.`,
+      `${zh}：按现在的规则，这个动作要有人批准，但现在没有人能批，${args.own ? '你' : '请求人'}自己也不能：执行到这一步会一直等到审批过期，目标停在这里。工作区所有者可以先给另一位运维开通这个门的授权${args.context === 'proposal' ? '，再确认' : ''}。`,
+      `${en}: by the rules in force now, somebody has to approve it and nobody can, ${args.own ? 'you' : 'the requester'} included — it would wait until the approval expires, and the goal would pause there. ${args.context === 'proposal' ? 'Before you confirm, a' : 'A'} workspace owner can grant this gate to another operator.`,
     ];
   },
   step_action_unasked: (args) => {
@@ -1335,9 +1421,10 @@ const PLAN_HINT: Readonly<
     const [fromZh, fromEn] = namesIn(args.sources);
     const one = args.sources.length === 1;
     const [unreadZh, unreadEn] = namesIn(args.unread);
+    const many = args.steps.length > 1;
     return [
-      `${zh}：按现在的规则，执行到这一步会直接执行，不再问人。${args.sources.length > 0 ? `它用的参数有的取自步骤${fromZh}的结果，现在还不知道是什么。` : ''}${args.unread.length > 0 ? `取自步骤${unreadZh}的参数，因为整个计划要取的值太多，这里没有读，不知道取不取得到。` : ''}`,
-      `${en}: by the rules in force now, it runs as soon as the plan gets there, and nobody is asked again.${args.sources.length > 0 ? ` Some of its parameters come from what ${one ? 'step' : 'steps'} ${fromEn} will find, not known yet.` : ''}${args.unread.length > 0 ? ` The plan takes too many values to read the ones from ${args.unread.length === 1 ? 'step' : 'steps'} ${unreadEn} here, so they may be missing.` : ''}`,
+      `${zh}：按现在的规则，${many ? '轮到每一步时都' : '执行到这一步'}会直接执行，不再问人。${args.sources.length > 0 ? `它用的参数有的取自步骤${fromZh}的结果，现在还不知道是什么。` : ''}${args.unread.length > 0 ? `取自步骤${unreadZh}的参数，因为整个计划要取的值太多，这里没有读，不知道取不取得到。` : ''}`,
+      `${en}: by the rules in force now, ${many ? 'each' : 'it'} runs as soon as the plan gets there, and nobody is asked again.${args.sources.length > 0 ? ` Some of its parameters come from what ${one ? 'step' : 'steps'} ${fromEn} will find, not known yet.` : ''}${args.unread.length > 0 ? ` The plan takes too many values to read the ones from ${args.unread.length === 1 ? 'step' : 'steps'} ${unreadEn} here, so they may be missing.` : ''}`,
     ];
   },
   approval_not_waited_for: ({ step, unheld, context }) => {
@@ -1434,6 +1521,7 @@ export function planHintText(
   gateNames: ReadonlyMap<string, string> = new Map(),
   context: PlanHintContext = 'proposal',
   retried = false,
+  { steps = [], own = false }: Partial<Pick<PlanHintArgs, 'steps' | 'own'>> = {},
 ): string {
   const entry = PLAN_HINT[hint.code];
   if (!entry) return hint.message;
@@ -1463,6 +1551,8 @@ export function planHintText(
     movable: hint.movableKeys ?? [],
     unread: hint.unreadSourceKeys ?? [],
     unheld: hint.unheldKeys ?? [],
+    steps,
+    own,
   });
   return t(zh, en);
 }
@@ -1474,24 +1564,50 @@ export interface PlanHintLine {
   readonly tone: 'warn' | 'info';
 }
 
+/** GO19b: what the steps that call the same action and come to the same have in common: said once,
+ *  where the first of them stands, with the keys of all (UX on #2066). Any other hint by itself. */
+export function sameActionsOnce(
+  hints: readonly PlanHint[],
+): readonly { readonly hint: PlanHint; readonly steps: readonly string[] }[] {
+  const lines = new Map<string, { readonly hint: PlanHint; readonly steps: string[] }>();
+  for (const hint of hints) {
+    const { code, stepKey, operationName, gatekeeperIds, deciders, sourceKeys } = hint;
+    const merges =
+      (code === 'step_action_needs_approval' || code === 'step_action_unasked') &&
+      hint.unreadSourceKeys === undefined;
+    const key = merges
+      ? JSON.stringify([code, operationName, gatekeeperIds, deciders, sourceKeys])
+      : planHintKey(hint);
+    const line = lines.get(key);
+    if (line === undefined) {
+      lines.set(key, { hint, steps: stepKey === undefined ? [] : [stepKey] });
+    } else if (merges && stepKey !== undefined) line.steps.push(stepKey);
+    else lines.set(`${key}#${lines.size}`, { hint, steps: [] });
+  }
+  return [...lines.values()];
+}
+
 /** The plan hints as lines to show, in their order: each its own (`planHintText`), but the steps a
- *  review cannot see are one line, where the first of them stands (UX on #1956). */
+ *  review cannot see are one line, where the first of them stands (UX on #1956), and so are those
+ *  that call the same action and come to the same (`sameActionsOnce`). `own`: the reader is the
+ *  person the goal runs for. */
 export function planHintLines(
   hints: readonly PlanHint[],
   t: Translate,
   gateNames: ReadonlyMap<string, string>,
   stage: GoalHintStage,
+  own = false,
 ): readonly PlanHintLine[] {
   const unseen = stepKeysOf(hints.filter((hint) => hint.code === 'review_input_unseen'));
   const context = stage === 'proposed' ? 'proposal' : 'revision';
   let said = false;
-  return hints.flatMap((hint): PlanHintLine[] => {
+  return sameActionsOnce(hints).flatMap(({ hint, steps }): PlanHintLine[] => {
     if (hint.code !== 'review_input_unseen') {
       return [
         {
           key: planHintKey(hint),
           code: hint.code,
-          text: planHintText(hint, t, gateNames, context),
+          text: planHintText(hint, t, gateNames, context, false, { steps, own }),
           tone: stepHintTone(hint),
         },
       ];
@@ -1569,7 +1685,7 @@ export function planActionSentence(
   const { gatekeeperId, name } = step.operation;
   const gate = gateNames.get(gatekeeperId) ?? shortId(gatekeeperId);
   const params = observeParamsText(step);
-  const taken = (step.bindings ?? []).map((binding) => bindingSentence(binding, t));
+  const taken = (step.bindings ?? []).map((binding) => bindingSentence(binding, t, 'params'));
   const withZh = params === null ? '不带参数' : `参数 ${params}`;
   const withEn = params === null ? 'without params' : `with ${params}`;
   return t(
@@ -2108,7 +2224,7 @@ export function observationSentence(
 
 /** Two checks of one operation differ only in their params, so a sentence names them —
  *  secret-named fields masked, though the kernel has masked them already. */
-function observeParamsText(check: {
+export function observeParamsText(check: {
   readonly params?: Record<string, unknown> | undefined;
 }): string | null {
   return check.params && Object.keys(check.params).length > 0

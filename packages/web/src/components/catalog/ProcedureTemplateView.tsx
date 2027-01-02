@@ -1,5 +1,7 @@
 import {
+  type ProcedureApprovalStep,
   type ProcedureBinding,
+  type ProcedureOperationStep,
   type ProcedureStep,
   type ProcedureVerifyStep,
   visibleText,
@@ -7,20 +9,30 @@ import {
 import { checkIntent, checkIntentMeaning, isIntentCheck } from '../../lib/check-baselines.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { actionKindTagText, prettyJsonVisible } from '../../lib/format.js';
+import { useGateOperations } from '../../lib/gate-operations.js';
 import { factCheckObjectIds, planCheckSentence } from '../../lib/goals.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import {
+  type ProcedureOperations,
   type ProcedurePlanPlace,
   parsedProcedureParameters,
   parsedProcedureSteps,
+  pinOf,
+  procedureActions,
   procedureBindingIssue,
   procedureBindingSentence,
   procedureDependencySentence,
   procedureHoldsOnlyText,
   procedureNoPlanReason,
+  procedureNoPlanText,
   procedurePlanPlaces,
+  procedureUnheldSteps,
   procedureWorkersByKey,
+  unheldStepsText,
+  withoutParams,
 } from '../../lib/procedure-template.js';
+import { BLAST_RADIUS_TONES } from '../../lib/status-tone.js';
+import { planApproverPhrase, planWaitText } from '../../lib/step-approvals.js';
 import { useGatekeeperNames } from '../approvals/useDirectoryNames.js';
 import { CheckIntentTag } from '../goals/CheckBaseline.js';
 import { OutputContractExplanation, OutputContractFields } from '../goals/OutputContract.js';
@@ -29,9 +41,9 @@ import { Notice } from '../kit/notice.js';
 import { RefChip } from '../kit/ref-chip.js';
 
 const KIND_LABEL: Readonly<Record<ProcedureStep['kind'], readonly [string, string]>> = {
-  operation: ['门动作', 'Gate action'],
+  operation: ['动作', 'Action'],
   worker: ['Worker', 'Worker'],
-  approval: ['审批', 'Approval'],
+  approval: ['检查点', 'Checkpoint'],
   verify: ['验证', 'Verify'],
 };
 
@@ -39,8 +51,9 @@ const KIND_LABEL: Readonly<Record<ProcedureStep['kind'], readonly [string, strin
  * components/catalog/ProcedureTemplateView (S11 GO5d-2): a Procedure's steps on its catalog page,
  * read as the template a goal's plan is made from (`lib/procedure-template`) — whether it can make
  * one at all, and for each step what it becomes: a `worker` step's place in the plan, what it waits
- * for, where its inputs come from, its output contract and attempts; a `verify` step's check, the
- * platform's or the requester's. Then the parameters a goal made from it asks for. The steps as
+ * for, where its inputs come from, its output contract and attempts; an `operation` step's action, the
+ * version of it this Procedure was published with and its params; an `approval` step's question and who
+ * answers it; a `verify` step's check, the platform's or the requester's. Then the parameters a goal made from it asks for. The steps as
  * JSON stay one click away.
  *
  * UX acceptance of #722: a draft is not yet a template (publishing checks it), so it says so, and
@@ -52,6 +65,7 @@ export function ProcedureTemplateView({
   status,
   steps: rawSteps,
   parameters: rawParameters,
+  operations,
   inUseVersion,
 }: {
   readonly http: CapabilityCaller;
@@ -59,6 +73,9 @@ export function ProcedureTemplateView({
   readonly status: string;
   readonly steps: readonly unknown[];
   readonly parameters: unknown;
+  /** GO19b: what each of its actions was published with, as `list_procedures` tells of a published
+   *  version that has any. */
+  readonly operations?: ProcedureOperations;
   /** On a draft, the family's published version in use, if any (UX acceptance of #764, P3-2): a
    *  draft binding problem is then fixed as that version's next one, not by copying the draft into
    *  a new Procedure. */
@@ -66,7 +83,7 @@ export function ProcedureTemplateView({
 }) {
   const t = useT();
   const steps = parsedProcedureSteps(rawSteps);
-  const noPlan = procedureNoPlanReason(steps);
+  const noPlan = procedureNoPlanReason(steps, operations);
   const places: ReadonlyMap<number, ProcedurePlanPlace> =
     noPlan === null ? procedurePlanPlaces(steps) : new Map();
   const workers = procedureWorkersByKey(steps, places);
@@ -75,40 +92,57 @@ export function ProcedureTemplateView({
     procedureBindingIssue(binding, place, workers, parameters, t);
   const hasIssue = [...places].some(([index, place]) => {
     const step = steps[index];
-    return step?.kind === 'worker' && (step.bindings ?? []).some((b) => issueOf(b, place) !== null);
+    return (
+      (step?.kind === 'worker' || step?.kind === 'operation') &&
+      (step.bindings ?? []).some((b) => issueOf(b, place) !== null)
+    );
   });
+  const acts = noPlan === null && procedureActions(steps).length > 0;
+  const unheld = procedureUnheldSteps(steps, places);
   const draft = status === 'draft';
   const holdsOnly = procedureHoldsOnlyText(steps, t);
   return (
     <div className="stack-s procedure-template" data-testid="procedure-template">
       <span className="section-title">{t('步骤', 'Steps')}</span>
-      {noPlan === 'manual_step' ? (
+      {noPlan !== null ? (
         <Notice testId="procedure-template-manual">
-          {t(
-            '这个流程有门动作或审批步骤，只能照着手动执行，不能用来生成目标的计划：目标的步骤只运行 Worker。',
-            'This Procedure has an action or approval step, so it is followed by hand and makes no goal plan: a goal’s steps only run Workers.',
-          )}
-        </Notice>
-      ) : noPlan === 'no_worker' ? (
-        <Notice testId="procedure-template-manual">
-          {t(
-            '这个流程没有 Worker 步骤，不能用来生成目标的计划。',
-            'This Procedure has no Worker step, so it makes no goal plan.',
-          )}
+          {procedureNoPlanText(noPlan, t)}{' '}
+          {t('它仍然可以照着手工执行。', 'It can still be followed by hand.')}
         </Notice>
       ) : (
         <span className="text-small text-3" data-testid="procedure-template-summary">
           {draft
             ? t(
-                '发布后可以用这个流程生成目标（发布时平台会检查它生成的计划）：Worker 步骤成为计划的步骤，验证步骤成为目标的验收，带检查的由平台检查，其余由请求人确认。',
-                'Once published, a goal can be made from this Procedure (publishing checks the plan it makes): its Worker steps become the plan’s steps, and its verify steps the goal’s acceptance — the platform makes the checks they carry, and the requester confirms the rest.',
+                '发布后可以用这个流程生成目标（发布时平台会检查它生成的计划）：验证步骤成为目标的验收，带检查的由平台检查，其余由请求人确认；别的步骤成为计划的步骤。',
+                'Once published, a goal can be made from this Procedure (publishing checks the plan it makes): its verify steps become the goal’s acceptance — the platform makes the checks they carry, and the requester confirms the rest — and its other steps the plan’s steps.',
               )
             : t(
-                '可以用这个流程生成目标：Worker 步骤成为计划的步骤，验证步骤成为目标的验收，带检查的由平台检查，其余由请求人确认。',
-                'A goal can be made from this Procedure: its Worker steps become the plan’s steps, and its verify steps the goal’s acceptance — the platform makes the checks they carry, and the requester confirms the rest.',
+                '可以用这个流程生成目标：验证步骤成为目标的验收，带检查的由平台检查，其余由请求人确认；别的步骤成为计划的步骤。',
+                'A goal can be made from this Procedure: its verify steps become the goal’s acceptance — the platform makes the checks they carry, and the requester confirms the rest — and its other steps the plan’s steps.',
               )}
         </span>
       )}
+      {acts ? (
+        <span className="text-small text-3" data-testid="procedure-template-acts">
+          {t(
+            '动作由平台以请求人的授权发起；要不要人审批，按轮到它时门上的规则决定。',
+            'The platform asks for its actions with the requester’s authority; the gate’s rules when their turn comes decide whether somebody has to approve them.',
+          )}
+        </span>
+      ) : null}
+      {unheld.length > 0 ? (
+        <Notice tone="warn" testId="procedure-unheld-steps">
+          <ul className="stack-s">
+            {unheld.map((found) => (
+              <li key={found.checkpoint}>{unheldStepsText(found, t)}</li>
+            ))}
+          </ul>
+          {t(
+            '要让检查点把关，提一个新版本，让那一步等它。',
+            'To have a checkpoint hold a step back, propose a new version in which that step waits for it.',
+          )}
+        </Notice>
+      ) : null}
       {holdsOnly !== null ? (
         <Notice tone="warn" testId="procedure-holds-only">
           {holdsOnly}
@@ -146,6 +180,7 @@ export function ProcedureTemplateView({
                 step={step}
                 index={index}
                 place={places.get(index) ?? null}
+                pin={pinOf(operations, index)}
                 issueOf={issueOf}
                 t={t}
               />
@@ -163,8 +198,8 @@ export function ProcedureTemplateView({
           <span className="section-title">{t('启动参数', 'Parameters')}</span>
           <span className="text-small text-3">
             {t(
-              '用这个流程生成目标时要填写这些参数；步骤的输入可以从中取值。',
-              'A goal made from this Procedure is proposed with these parameters; its steps’ inputs can take values from them.',
+              '用这个流程生成目标时要填写这些参数；Worker 步骤的输入和动作的参数可以从中取值。',
+              'A goal made from this Procedure is proposed with these parameters; the input of a Worker step and the params of an action can take values from them.',
             )}
           </span>
           <OutputContractFields schema={parameters} t={t} explain={false} />
@@ -187,14 +222,17 @@ function StepBody({
   step,
   index,
   place,
+  pin,
   issueOf,
   t,
 }: {
   readonly http: CapabilityCaller;
   readonly step: ProcedureStep;
   readonly index: number;
-  /** `null`: not a step of a plan (not a `worker` step, or the Procedure makes none). */
+  /** `null`: not a step of a plan (a `verify` step, or the Procedure makes none). */
   readonly place: ProcedurePlanPlace | null;
+  /** What an `operation` step was published with, when that is known. */
+  readonly pin: ReturnType<typeof pinOf>;
   readonly issueOf: (binding: ProcedureBinding, place: ProcedurePlanPlace) => string | null;
   readonly t: Translate;
 }) {
@@ -221,16 +259,28 @@ function StepBody({
           </span>
         ) : null}
       </span>
-      {step.description ? <span>{step.description}</span> : null}
-      {step.kind === 'worker' && place ? (
+      {step.description ? (
+        <span className={step.kind === 'approval' ? 'pre-wrap' : undefined}>
+          {step.description}
+        </span>
+      ) : null}
+      {step.kind !== 'verify' && place ? (
         <ul className="stack-s text-small" data-testid="procedure-template-step-lines">
           <li>{procedureDependencySentence(place, t)}</li>
-          {(step.bindings ?? []).map((binding) => {
+          {step.kind === 'approval' ? <DeciderLine http={http} step={step} t={t} /> : null}
+          {step.kind === 'operation' ? (
+            <ActionLine http={http} step={step} pin={pin} t={t} />
+          ) : null}
+          {(step.kind === 'approval' ? [] : (step.bindings ?? [])).map((binding) => {
             const issue = issueOf(binding, place);
             return (
               <li key={`${binding.from}:${binding.to}`} className="stack-s">
                 <span data-testid="procedure-template-binding">
-                  {procedureBindingSentence(binding, t)}
+                  {procedureBindingSentence(
+                    binding,
+                    step.kind === 'operation' ? 'params' : 'input',
+                    t,
+                  )}
                 </span>
                 {issue ? (
                   <span className="text-warn" data-testid="procedure-template-binding-issue">
@@ -240,10 +290,10 @@ function StepBody({
               </li>
             );
           })}
-          {step.maxAttempts !== undefined ? (
+          {step.kind !== 'approval' && step.maxAttempts !== undefined ? (
             <li>{t(`最多尝试 ${step.maxAttempts} 次`, `At most ${step.maxAttempts} attempts`)}</li>
           ) : null}
-          {step.deliverable !== undefined ? (
+          {step.kind === 'worker' && step.deliverable !== undefined ? (
             <li data-testid="procedure-template-deliverable">
               {t(
                 `它输出里的 ${visibleText(step.deliverable.field)} 是目标的交付物`,
@@ -258,6 +308,14 @@ function StepBody({
           <summary>{t('写定的输入', 'Its fixed input')}</summary>
           <div className="disclosure-body">
             <pre className="code-block">{prettyJsonVisible(step.input)}</pre>
+          </div>
+        </details>
+      ) : null}
+      {step.kind === 'operation' && Object.keys(step.params ?? {}).length > 0 ? (
+        <details className="disclosure" data-testid="procedure-template-params">
+          <summary>{t('写定的参数', 'Its fixed params')}</summary>
+          <div className="disclosure-body">
+            <pre className="code-block">{prettyJsonVisible(step.params)}</pre>
           </div>
         </details>
       ) : null}
@@ -278,6 +336,79 @@ function StepBody({
             {t('在目标里由请求人确认这一条。', 'In a goal, the requester confirms this.')}
           </span>
         )
+      ) : null}
+    </>
+  );
+}
+
+/** Who answers a checkpoint and how long it waits. */
+function DeciderLine({
+  http,
+  step,
+  t,
+}: {
+  readonly http: CapabilityCaller;
+  readonly step: ProcedureApprovalStep;
+  readonly t: Translate;
+}) {
+  const gateNames = useGatekeeperNames(http);
+  const who = planApproverPhrase(step.approver ?? { kind: 'requester' }, gateNames, t);
+  const wait = planWaitText(step, t);
+  return (
+    <li data-testid="procedure-template-decider">
+      {t(
+        `由${who}决定，最多等 ${wait}；不批准任何动作`,
+        `Decided by ${who}, within ${wait}; it approves no action`,
+      )}
+    </li>
+  );
+}
+
+/** What an action step calls: how far its effect reaches, the version this Procedure was published
+ *  with — a goal made from it calls that definition or none — and whether it is called with nothing. */
+function ActionLine({
+  http,
+  step,
+  pin,
+  t,
+}: {
+  readonly http: CapabilityCaller;
+  readonly step: ProcedureOperationStep;
+  readonly pin: ReturnType<typeof pinOf>;
+  readonly t: Translate;
+}) {
+  const { state } = useGateOperations(http, { gatekeeperId: step.gatekeeperId });
+  const published =
+    state.status === 'ready'
+      ? state.choices.find((choice) => choice.name === step.operationName)
+      : undefined;
+  const reach = published?.blastRadius ? BLAST_RADIUS_TONES[published.blastRadius].label : null;
+  const now = published?.version ?? null;
+  return (
+    <>
+      {reach === null ? null : (
+        <li data-testid="procedure-template-action-reach">
+          {typeof reach === 'string' ? reach : t(reach.zh, reach.en)}
+        </li>
+      )}
+      {pin === undefined ? null : (
+        <li data-testid="procedure-template-action-version">
+          {t(
+            `流程发布时，这个动作是 v${pin.operationVersion} 版`,
+            `Published with v${pin.operationVersion} of this action`,
+          )}
+          {now !== null && now !== pin.operationVersion
+            ? t(
+                `，现在发布的是 v${now}：如果动作的定义变了，要先发布这个流程的新版本，才能再用它生成目标`,
+                `; v${now} is published now: if the action’s definition changed, this Procedure needs a new version before a goal can be made from it again`,
+              )
+            : null}
+        </li>
+      )}
+      {withoutParams(step) ? (
+        <li data-testid="procedure-template-action-bare">
+          {t('不带参数执行', 'Runs without params')}
+        </li>
       ) : null}
     </>
   );

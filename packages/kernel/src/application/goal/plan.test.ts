@@ -21,6 +21,7 @@ import {
   MAX_PLAN_STEPS,
   MAX_STEP_ACCEPTANCE_CHECKS,
   MAX_STEP_ATTEMPTS,
+  foreignOperationProblems,
   nestedProblem,
   parsePlan,
   planAsRead,
@@ -413,6 +414,32 @@ describe('a plan with steps that are not a Worker’s (GO19)', () => {
     expect(planStep(stored, 'act')).toEqual(act);
     expect(storedStepKind(stored, 'a')).toBe('worker');
     expect(storedStepKind(stored, 'go')).toBe('approval');
+  });
+});
+
+describe('foreignOperationProblems (GO19b)', () => {
+  it('a planner’s action calls a gate and an Operation that one step of the plan calls: the pair, not each alone', () => {
+    const act = (key: string, gatekeeperId: string, name: string) => ({
+      key,
+      kind: 'operation',
+      operation: { gatekeeperId, name },
+    });
+    const [A, B] = [randomUUID(), randomUUID()];
+    const planned = (...steps: readonly object[]) => ({ steps }) as unknown as GoalPlan;
+    const base = planned(act('one', A, 'restart'), act('two', B, 'stop'));
+    expect(
+      foreignOperationProblems(base, planned(act('one', B, 'stop'), act('more', A, 'restart'))),
+    ).toEqual([]);
+    for (const [gate, name] of [
+      [B, 'restart'],
+      [A, 'stop'],
+      [A, 'erase'],
+      [randomUUID(), 'restart'],
+    ] as const) {
+      expect(foreignOperationProblems(base, planned(act('one', gate, name))), name).toEqual([
+        expect.stringMatching(/^step "one": calls an operation no step of the plan in force calls/),
+      ]);
+    }
   });
 });
 

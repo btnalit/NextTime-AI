@@ -9,8 +9,10 @@ import { HttpError } from '../../lib/http-client.js';
 import {
   CREATOR,
   OWNER,
+  PROCEDURE_ID,
   TRIGGER_ID,
   pendingChangeDetail,
+  procedureRow,
   proposedTriggerDetail,
   workspaceAs,
 } from '../../lib/trigger-fixtures.test-helpers.js';
@@ -257,6 +259,59 @@ describe('TriggerProposalCard (S11 TR3c)', () => {
     expect(within(card).getByTestId('trigger-proposal-decided').textContent).toMatch(
       /^这份提议作废了/,
     );
+  });
+
+  // GO19b: nobody looks at the plan of each run, so what the Procedure does is told here.
+  const PROCEDURE_ACTION = {
+    kind: 'procedure',
+    procedureId: PROCEDURE_ID,
+    procedureName: '巡检',
+    version: 2,
+    parameters: null,
+  } as const;
+  const acting = (version: number) =>
+    procedureRow({
+      version,
+      steps: [
+        {
+          kind: 'operation',
+          gatekeeperId: '00000000-0000-4000-8000-0000000000aa',
+          operationName: 'svc.restart',
+        },
+      ],
+      operations: [{ stepIndex: 0, operationVersion: 1, acts: true }],
+    });
+
+  it('GO19b: a proposal to run a Procedure lists the actions each run takes', async () => {
+    const http = scriptedHttp(
+      handlers(asCreator, () => proposedTriggerDetail({ action: PROCEDURE_ACTION }), {
+        list_procedures: () => ({ items: [acting(2)] }),
+        list_gatekeepers: () => ({
+          items: [{ id: '00000000-0000-4000-8000-0000000000aa', name: 'web-gate' }],
+        }),
+      }),
+    );
+    renderCard(http);
+    const runs = await screen.findByTestId('trigger-proposal-runs');
+    await waitFor(() =>
+      expect(within(runs).getByRole('listitem').textContent).toBe(
+        '第 1 步：在门「web-gate」上执行 svc.restart，不带参数',
+      ),
+    );
+    expect(screen.queryByTestId('trigger-proposal-procedure-unseen')).toBeNull();
+  });
+
+  it('GO19b: one that names a version no longer listed says that what it does is not shown', async () => {
+    const http = scriptedHttp(
+      handlers(asCreator, () => proposedTriggerDetail({ action: PROCEDURE_ACTION }), {
+        list_procedures: () => ({ items: [acting(3)] }),
+      }),
+    );
+    renderCard(http);
+    expect((await screen.findByTestId('trigger-proposal-procedure-unseen')).textContent).toMatch(
+      /^它用的是 v2，已经不是这个流程最新发布的版本/,
+    );
+    expect(screen.queryByTestId('trigger-proposal-runs')).toBeNull();
   });
 
   it('follows its Trigger: a trigger.updated push reads it again', async () => {

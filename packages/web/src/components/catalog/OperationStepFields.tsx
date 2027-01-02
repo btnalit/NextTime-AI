@@ -23,8 +23,14 @@ import { Select } from '../kit/select.js';
 /** GO19b: what an operation step of a plan may call (`application/goal/plan.ts` `pinnedOperation`). */
 const acts = (row: OperationSummaryWire): boolean => row.mode === 'execute';
 
-/** The note beside an Operation in the picker: its declared blast radius. */
-function operationSecondary(choice: OperationChoice, t: Translate): string | undefined {
+/** The note beside an Operation in the picker: its declared blast radius — or, where that matters
+ *  (`marksLooks`), that it only looks. */
+function operationSecondary(
+  choice: OperationChoice,
+  marksLooks: boolean,
+  t: Translate,
+): string | undefined {
+  if (marksLooks && choice.looks) return t('只查看', 'Only looks');
   if (choice.blastRadius === null) return undefined;
   const label = BLAST_RADIUS_TONES[choice.blastRadius].label;
   return typeof label === 'string' ? label : t(label.zh, label.en);
@@ -51,6 +57,7 @@ export function OperationStepFields({
   operationError,
   absence = false,
   inPlan = false,
+  marksLooks = false,
   renderParams,
   onChange,
 }: {
@@ -72,10 +79,16 @@ export function OperationStepFields({
   /** GO19b: an action of a goal's plan — only Operations that act are offered, and a plan naming
    *  another is refused when it is sent, not when a Procedure is published. */
   readonly inPlan?: boolean;
+  /** GO19b: a step of a Procedure — an Operation that only looks may be chosen (the Procedure is
+   *  then followed by hand) and is marked as one, since no goal is made from such a step. */
+  readonly marksLooks?: boolean;
   /** Legacy 775: what goes under the Operation, given its params (legacy 465) — `undefined` when
    *  they are not known (no gate from the directory, an Operation not on its list, an older
-   *  kernel). */
-  readonly renderParams?: (params: readonly OperationParamSummaryWire[] | undefined) => ReactNode;
+   *  kernel) — and whether it is known to only look. */
+  readonly renderParams?: (
+    params: readonly OperationParamSummaryWire[] | undefined,
+    looks: boolean,
+  ) => ReactNode;
   readonly onChange: (patch: {
     readonly gatekeeperId?: string;
     readonly operationName?: string;
@@ -107,8 +120,7 @@ export function OperationStepFields({
     name !== '' &&
     !choices.some((choice) => choice.name === name);
   const manual = !hasDirectory || manualChosen || listUnavailable || notOnList;
-  const chosenParams =
-    gate !== undefined ? choices.find((choice) => choice.name === name)?.params : undefined;
+  const chosen = gate !== undefined ? choices.find((choice) => choice.name === name) : undefined;
   // #780 UX P3-3: an absence check on a gate that offers no Operation able to confirm "not there"
   // — any name typed would fail at publish, so nothing is typed; the note below says what to do.
   const noAbsenceChoice =
@@ -215,7 +227,7 @@ export function OperationStepFields({
               options={choices.map((choice) => ({
                 value: choice.name,
                 label: actionKindTagText(choice.name),
-                secondary: operationSecondary(choice, t),
+                secondary: operationSecondary(choice, marksLooks, t),
               }))}
               value={operationName}
               onChange={(operationName) => onChange({ operationName })}
@@ -326,7 +338,15 @@ export function OperationStepFields({
           </Button>
         </div>
       ) : null}
-      {renderParams?.(chosenParams)}
+      {marksLooks && chosen?.looks === true ? (
+        <Notice tone="warn" testId={`${testPrefix}-operation-looks`}>
+          {t(
+            `「${actionKindTagText(name)}」只查看，不改动系统，所以带着这一步的流程只能照着手工走，生成不了目标。要在目标里查看，用「验证」步骤的检查，或者交给 Worker 步骤。`,
+            `“${actionKindTagText(name)}” only looks and changes nothing, so a Procedure with this step can only be followed by hand; no goal is made from it. To look at something in a goal, use the check of a Verify step, or leave it to a Worker step.`,
+          )}
+        </Notice>
+      ) : null}
+      {renderParams?.(chosen?.params, chosen?.looks === true)}
     </div>
   );
 }

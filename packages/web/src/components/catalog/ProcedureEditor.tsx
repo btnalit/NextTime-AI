@@ -1,4 +1,8 @@
-import { NAME_MAX_LENGTH, type OutputSchema } from '@nexttime/shared';
+import {
+  NAME_MAX_LENGTH,
+  type OperationParamSummaryWire,
+  type OutputSchema,
+} from '@nexttime/shared';
 import { type FormEvent, useMemo, useRef, useState } from 'react';
 import { byData, firstProblem, useFocusAfterRender } from '../../hooks/useFocusAfterRender.js';
 import { useFocusWhenLost } from '../../hooks/useFocusWhenLost.js';
@@ -8,6 +12,7 @@ import { useRoleCan } from '../../hooks/useRoleCan.js';
 import { useWorkspaceIdentity } from '../../hooks/useWorkspaceIdentity.js';
 import {
   EMPTY_PROCEDURE_FORM,
+  EMPTY_STEP,
   type FieldErrors,
   PROCEDURE_STEP_KINDS,
   type ProcedureForm,
@@ -26,6 +31,7 @@ import {
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { reviewFieldNames } from '../../lib/credential-review.js';
 import { describeError, isForbiddenError } from '../../lib/errors.js';
+import { actionParams } from '../../lib/goal-action-draft.js';
 import type { GatekeeperListRow, ProcedureRow } from '../../lib/governance.js';
 import { type Translate, useT } from '../../lib/i18n.js';
 import { nameOverflow, nameTooLongText } from '../../lib/name-input.js';
@@ -35,6 +41,8 @@ import {
   parsedProcedureSteps,
   procedureHoldsOnlyText,
   procedurePlanPlaces,
+  procedureUnheldSteps,
+  unheldStepsText,
 } from '../../lib/procedure-template.js';
 import { hrefs } from '../../lib/router.js';
 import { emptySchemaDraft } from '../../lib/schema-fields.js';
@@ -51,6 +59,7 @@ import {
   versionOptionText,
   workerDefinitionChoices,
 } from '../../lib/tasks.js';
+import { CheckpointDeciderFields } from '../goals/CheckpointFields.js';
 import { useGuardedClose } from '../kit/discard-guard.js';
 import { RestoredDraftNotice } from '../kit/restored-draft-notice.js';
 import { Button } from '../ui/Button.js';
@@ -60,11 +69,13 @@ import { Notice } from '../ui/Notice.js';
 import { Tabs } from '../ui/Tabs.js';
 import { DraftProposed, type ProposedDraft } from './DraftProposed.js';
 import { JsonEditor } from './JsonEditor.js';
+import { OperationParamsField } from './OperationParamsField.js';
 import { OperationStepFields } from './OperationStepFields.js';
 import {
+  PLAN_STEP_FIELDS,
+  PlanStepFields,
   type ProcedurePlanContext,
   VerifyCheckFields,
-  WorkerPlanFields,
 } from './ProcedurePlanFields.js';
 import { SchemaFieldsEditor } from './SchemaFieldsEditor.js';
 import { catalogEditorDraftTarget } from './useEditorReopen.js';
@@ -95,9 +106,9 @@ type View = 'form' | 'json';
 const STEP_KIND_LABEL: Readonly<
   Record<ProcedureStepKind, { readonly zh: string; readonly en: string }>
 > = {
-  operation: { zh: '门', en: 'Action' },
+  operation: { zh: '动作', en: 'Action' },
   worker: { zh: 'Worker', en: 'Worker' },
-  approval: { zh: '审批', en: 'Approval' },
+  approval: { zh: '检查点', en: 'Checkpoint' },
   verify: { zh: '验证', en: 'Verify' },
 };
 
@@ -139,8 +150,9 @@ export function ProcedureEditor({
       ? 0
       : nameOverflow(form.name, NAME_MAX_LENGTH);
   const nameTooLong = nameTooLongText(nameOver, NAME_MAX_LENGTH, t);
-  // #1296 UX P2-1 (legacy 775): by step key, its check's params fields that cannot be sent as
-  // they are — not form data (nothing to keep or send), but the form refuses to submit over them.
+  // #1296 UX P2-1 (legacy 775): by step key, its check's or its action's params fields that cannot be
+  // sent as they are — not form data (nothing to keep or send), but the form refuses to submit over
+  // them.
   const [paramProblems, setParamProblems] = useState<
     Readonly<Record<string, Readonly<Record<string, ParamProblem>>>>
   >({});
@@ -191,6 +203,7 @@ export function ProcedureEditor({
     };
   }, [content]);
   const holdsOnly = procedureHoldsOnlyText(context.parsed, t);
+  const unheld = procedureUnheldSteps(context.parsed, context.places);
 
   function updateStep(index: number, patch: Partial<ProcedureStepForm>): void {
     setForm((prev) => ({
@@ -235,11 +248,9 @@ export function ProcedureEditor({
       'definitionId',
       'version',
       'description',
-      ...(kind === 'worker'
-        ? ['key', 'dependsOn', 'maxAttempts', 'input', 'bindings', 'outputSchema', 'deliverable']
-        : kind === 'verify'
-          ? ['check']
-          : []),
+      ...(kind === 'verify' ? ['check'] : PLAN_STEP_FIELDS[kind]),
+      ...(kind === 'operation' ? ['params'] : []),
+      ...(kind === 'approval' ? ['approver', 'timeoutSeconds'] : []),
     ];
     return errorsUnder(errors, `steps.${index}`).filter(
       (problem) =>
@@ -260,10 +271,13 @@ export function ProcedureEditor({
     const validated = validateProcedure(form, t);
     const fieldProblems: Record<string, string> = {};
     for (const [index, step] of form.steps.entries()) {
-      if (step.kind !== 'verify') continue;
-      if (step.checkKind !== 'observe_predicate' && step.checkKind !== 'observe_absent') continue;
+      const observes =
+        step.kind === 'verify' &&
+        (step.checkKind === 'observe_predicate' || step.checkKind === 'observe_absent');
+      if (!observes && step.kind !== 'operation') continue;
+      const at = observes ? 'check.check.params' : 'params';
       for (const [name, problem] of Object.entries(paramProblems[step.key] ?? {})) {
-        fieldProblems[`steps.${index}.check.check.params.${name}`] = paramProblemText(problem, t);
+        fieldProblems[`steps.${index}.${at}.${name}`] = paramProblemText(problem, t);
       }
     }
     const blocked = Object.keys(fieldProblems).length > 0;
@@ -477,6 +491,40 @@ export function ProcedureEditor({
                   ? entryStepText(t)
                   : null);
               const versionError = fieldError('version');
+              const onParamProblems = (problems: Readonly<Record<string, ParamProblem>>) =>
+                setParamProblems((prev) =>
+                  JSON.stringify(prev[step.key] ?? {}) === JSON.stringify(problems)
+                    ? prev
+                    : { ...prev, [step.key]: problems },
+                );
+              const planFields = (operationParams?: readonly OperationParamSummaryWire[]) =>
+                step.kind === 'verify' ? null : (
+                  <PlanStepFields
+                    // Of another kind it is another step: what was open or focused is not kept.
+                    key={step.kind}
+                    index={index}
+                    kind={step.kind}
+                    step={step}
+                    steps={form.steps}
+                    parameters={form.parameters ?? null}
+                    context={context}
+                    workerOutputSchema={workerOutputSchemaOf(
+                      workerDefinitions,
+                      step.definitionId,
+                      step.version,
+                    )}
+                    operationParams={operationParams}
+                    errors={errors}
+                    busy={busy}
+                    onChange={(patch) => updateStep(index, patch)}
+                    onKeyRenamed={(from, to) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        steps: withPlanKeyRenamed(prev.steps, from, to),
+                      }))
+                    }
+                  />
+                );
               return (
                 <div
                   className="card card-padded stack-s"
@@ -564,6 +612,21 @@ export function ProcedureEditor({
                       busy={busy}
                       gateError={fieldError('gatekeeperId')}
                       operationError={fieldError('operationName')}
+                      marksLooks
+                      renderParams={(params, looks) => (
+                        <>
+                          <ActionParams
+                            step={step}
+                            params={params}
+                            looks={looks}
+                            errors={errorsUnder(errors, `${prefix}.params`)}
+                            busy={busy}
+                            onChange={(paramsText) => updateStep(index, { paramsText })}
+                            onProblems={onParamProblems}
+                          />
+                          {planFields(params)}
+                        </>
+                      )}
                       onChange={(patch) => updateStep(index, patch)}
                     />
                   ) : step.kind === 'worker' ? (
@@ -708,42 +771,68 @@ export function ProcedureEditor({
                       </Field>
                     </div>
                   ) : null}
-                  {step.kind === 'worker' ? (
-                    <WorkerPlanFields
-                      index={index}
-                      step={step}
-                      steps={form.steps}
-                      parameters={form.parameters ?? null}
-                      context={context}
-                      workerOutputSchema={workerOutputSchemaOf(
-                        workerDefinitions,
-                        step.definitionId,
-                        step.version,
-                      )}
-                      errors={errors}
-                      busy={busy}
-                      onChange={(patch) => updateStep(index, patch)}
-                      onKeyRenamed={(from, to) =>
-                        setForm((prev) => ({
-                          ...prev,
-                          steps: withPlanKeyRenamed(prev.steps, from, to),
-                        }))
-                      }
-                    />
-                  ) : null}
-                  <Field
-                    id={`${prefix}-description`}
-                    label={t('说明', 'Description')}
-                    required={step.kind === 'approval' || step.kind === 'verify'}
-                    error={fieldError('description')}
-                  >
-                    <Input
+                  {step.kind === 'worker' ? planFields() : null}
+                  {step.kind === 'approval' ? (
+                    <>
+                      <Field
+                        id={`${prefix}-description`}
+                        label={t('要问什么', 'What is asked')}
+                        required
+                        hint={t(
+                          '原样显示给决定的人。对方不一定看得到前面步骤的结果，要判断的内容请写进问题里。不要写凭据的值。',
+                          'Shown as it is to whoever decides, who may not see what the steps before it reported: write what they have to judge into the question. Never a credential’s value.',
+                        )}
+                        error={fieldError('description')}
+                      >
+                        <Textarea
+                          id={`${prefix}-description`}
+                          value={step.description}
+                          onChange={(event) =>
+                            updateStep(index, { description: event.target.value })
+                          }
+                          rows={2}
+                          disabled={busy}
+                          invalid={fieldError('description') !== null}
+                          aria-describedby={describedBy(
+                            `${prefix}-description`,
+                            true,
+                            fieldError('description') !== null,
+                          )}
+                        />
+                      </Field>
+                      <CheckpointDeciderFields
+                        id={prefix}
+                        testPrefix="procedure-step-checkpoint"
+                        decider={step.decider}
+                        gates={gatekeepers ?? []}
+                        error={
+                          errorsUnder(errors, `${prefix}.approver`)
+                            .map((problem) => problem.message)
+                            .join(t('；', '; ')) || null
+                        }
+                        template
+                        busy={busy}
+                        onChange={(patch) =>
+                          updateStep(index, { decider: { ...step.decider, ...patch } })
+                        }
+                      />
+                      {planFields()}
+                    </>
+                  ) : (
+                    <Field
                       id={`${prefix}-description`}
-                      value={step.description}
-                      onChange={(event) => updateStep(index, { description: event.target.value })}
-                      disabled={busy}
-                    />
-                  </Field>
+                      label={t('说明', 'Description')}
+                      required={step.kind === 'verify'}
+                      error={fieldError('description')}
+                    >
+                      <Input
+                        id={`${prefix}-description`}
+                        value={step.description}
+                        onChange={(event) => updateStep(index, { description: event.target.value })}
+                        disabled={busy}
+                      />
+                    </Field>
+                  )}
                   {step.kind === 'verify' ? (
                     <VerifyCheckFields
                       http={http}
@@ -754,13 +843,7 @@ export function ProcedureEditor({
                       errors={errors}
                       busy={busy}
                       onChange={(patch) => updateStep(index, patch)}
-                      onParamProblems={(problems) =>
-                        setParamProblems((prev) =>
-                          JSON.stringify(prev[step.key] ?? {}) === JSON.stringify(problems)
-                            ? prev
-                            : { ...prev, [step.key]: problems },
-                        )
-                      }
+                      onParamProblems={onParamProblems}
                     />
                   ) : null}
                   {leftover(index, step.kind).length > 0 ? (
@@ -782,6 +865,19 @@ export function ProcedureEditor({
               );
             })}
           </div>
+          {unheld.length > 0 ? (
+            <Notice tone="warn" testId="procedure-unheld-steps">
+              <div className="stack-s">
+                {unheld.map((found) => (
+                  <span key={found.checkpoint}>{unheldStepsText(found, t)}</span>
+                ))}
+              </div>
+              {t(
+                '要让检查点把关，在那一步的「什么时候开始」里选上它。',
+                'To have a checkpoint hold a step back, tick it under “When it starts” of that step.',
+              )}
+            </Notice>
+          ) : null}
           {holdsOnly !== null ? (
             <Notice tone="warn" testId="procedure-holds-only">
               {holdsOnly}
@@ -792,8 +888,8 @@ export function ProcedureEditor({
               id="procedure-parameters"
               legend={t('启动参数', 'Parameters')}
               explanation={t(
-                '用这个流程生成目标时要填写这些参数；Worker 步骤的输入绑定可以从中取值。',
-                'A goal made from this Procedure is proposed with these parameters; Worker steps’ input bindings can take values from them.',
+                '用这个流程生成目标时要填写这些参数；Worker 步骤的输入和动作的参数可以从中取值。',
+                'A goal made from this Procedure is proposed with these parameters; the input of a Worker step and the params of an action can take values from them.',
               )}
               draft={form.parameters}
               errors={errorsUnder(errors, 'parameters')}
@@ -883,7 +979,109 @@ export function ProcedureEditor({
   );
 }
 
-/** Legacy 485: why a step cannot name an entry definition. */
+/** GO19b: what an action step calls its action with. A Procedure can also be followed by hand, so a
+ *  required param left out does not stop it from being saved: it is said, with what comes of it. An
+ *  action that only looks is no step of a goal, and has no params to fill in here — unless the step
+ *  has some already. */
+function ActionParams({
+  step,
+  params,
+  looks,
+  errors,
+  busy,
+  onChange,
+  onProblems,
+}: {
+  readonly step: ProcedureStepForm;
+  readonly params: readonly OperationParamSummaryWire[] | undefined;
+  readonly looks: boolean;
+  readonly errors: readonly { readonly path: string; readonly message: string }[];
+  readonly busy: boolean;
+  readonly onChange: (text: string) => void;
+  readonly onProblems: (problems: Readonly<Record<string, ParamProblem>>) => void;
+}) {
+  const t = useT();
+  if (step.operationName.trim() === '' || (looks && step.paramsText.trim() === '')) return null;
+  const written = paramsWritten(step);
+  const missing = looks || written === null ? [] : requiredParamsLeftOut(step, written, params);
+  // A param bound below has no field to fill in — but one that says a value already keeps it, or
+  // there would be nowhere to take that value out.
+  const bound = step.bindings
+    .map((binding) => binding.to.trim())
+    .filter((to, at, all) => all.indexOf(to) === at && params?.some(({ name }) => name === to));
+  const both = bound.filter((name) => written !== null && Object.hasOwn(written, name));
+  return (
+    <>
+      <OperationParamsField
+        // The fields start from the JSON once: again for another action, and once its params are known.
+        key={`${step.gatekeeperId}\u0000${step.operationName}\u0000${params !== undefined}`}
+        id={`procedure-step-${step.key}-params`}
+        testPrefix="procedure-step-params"
+        params={params?.map((param) => ({ ...param, required: false }))}
+        text={step.paramsText}
+        hint={t(
+          '写定的参数。要在提目标时才定，或取自前面步骤的，在下面「用流程生成目标时」里绑定。不要写凭据的值：门用它自己配置的凭证。',
+          'The params that are fixed. Those decided when a goal is proposed, or taken from a step before, are bound below, under “In a goal made from the Procedure”. Never a credential’s value: the gate uses the credentials configured on it.',
+        )}
+        errors={errors}
+        busy={busy}
+        taken={bound
+          .filter((name) => !both.includes(name))
+          .map((to) => ({
+            to,
+            said: (
+              <span className="text-small">
+                {t(
+                  '下面绑定了它的取值，这里不用填。',
+                  'Its value is bound below; nothing to fill in here.',
+                )}
+              </span>
+            ),
+          }))}
+        onChange={onChange}
+        onProblems={onProblems}
+      />
+      {both.length > 0 ? (
+        <span className="text-small text-warn" data-testid="procedure-step-params-both">
+          {t(
+            `${both.join('、')} 这里写定了值，下面又绑定了取值：清空这里的值，或者去掉那条绑定。`,
+            `${both.join(', ')}: a value is fixed here and another bound below. Empty the one here, or remove that binding.`,
+          )}
+        </span>
+      ) : null}
+      {missing.length > 0 ? (
+        <span className="text-small text-warn" data-testid="procedure-step-params-missing">
+          {t(
+            `这个动作必须有 ${missing.join('、')}，这里没有写定，也没有绑定：照着手工走时当场填就行，用流程生成的目标会停在这一步。`,
+            `The action requires ${missing.join(', ')}, neither fixed nor bound here. Followed by hand, they are filled in on the spot; a goal made from the Procedure stops at this step.`,
+          )}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+/** The params the step fixes, by name; `null` while its JSON is no object (that is said already). */
+function paramsWritten(step: ProcedureStepForm): Readonly<Record<string, unknown>> | null {
+  const parsed = actionParams(step.paramsText);
+  return parsed === null ? null : (parsed.params ?? {});
+}
+
+/** The params the action requires that the step neither fixes nor binds. */
+function requiredParamsLeftOut(
+  step: ProcedureStepForm,
+  written: Readonly<Record<string, unknown>>,
+  params: readonly OperationParamSummaryWire[] = [],
+): readonly string[] {
+  const given = new Set([
+    ...Object.keys(written),
+    ...step.bindings.map((binding) => binding.to.trim().split('.')[0]),
+  ]);
+  return params
+    .filter((param) => param.required && param.gateOwned !== true && !given.has(param.name))
+    .map((param) => param.name);
+}
+
 /** S11 GO13: the output contract a step's picked Worker version declares — `undefined` when the
  *  version is not among those read, or declares none. */
 function workerOutputSchemaOf(
@@ -900,6 +1098,7 @@ function workerOutputSchemaOf(
   return row ? workerContractOf(row.definition).outputSchema : undefined;
 }
 
+/** Legacy 485: why a step cannot name an entry definition. */
 function entryStepText(t: Translate): string {
   return t(
     '入口定义不能作为流程步骤：流程的步骤只能交给 Worker 执行，请换一个 Worker 定义。',
@@ -934,7 +1133,11 @@ function parseProcedureForm(raw: unknown): ProcedureForm | null {
     !value.steps.every((step) => step && typeof step === 'object' && typeof step.key === 'string')
   )
     return null;
-  const form = raw as ProcedureForm;
+  // One kept by a console that knew fewer fields of a step still opens.
+  const form: ProcedureForm = {
+    ...(raw as ProcedureForm),
+    steps: (raw as ProcedureForm).steps.map((step) => ({ ...EMPTY_STEP, ...step })),
+  };
   try {
     procedureContentFromForm(form);
   } catch {

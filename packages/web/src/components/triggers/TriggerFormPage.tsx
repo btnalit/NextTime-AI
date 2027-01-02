@@ -22,9 +22,16 @@ import { useRoleCan } from '../../hooks/useRoleCan.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { cn } from '../../lib/cn.js';
 import { describeError } from '../../lib/errors.js';
+import { durationText } from '../../lib/goals.js';
 import { HttpError } from '../../lib/http-client.js';
 import { useT } from '../../lib/i18n.js';
 import { breadcrumbFor } from '../../lib/nav.js';
+import {
+  procedureActions,
+  procedureCheckpointWait,
+  procedureNoPlanText,
+  procedurePlanPlaces,
+} from '../../lib/procedure-template.js';
 import { hrefs } from '../../lib/router.js';
 import {
   type ProcedureChoice,
@@ -71,6 +78,7 @@ import { Select } from '../kit/select.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { StillNeeded } from '../kit/still-needed.js';
 import { Textarea } from '../kit/textarea.js';
+import { ProcedureRuns } from './ProcedureRuns.js';
 import { useTriggerReader } from './useTriggerReader.js';
 
 export interface TriggerFormPageProps {
@@ -389,6 +397,7 @@ function TriggerForm({
           version: pinned.version,
           parameters: null,
           noPlan: null,
+          steps: [],
           stepNumbers: new Map(),
         } satisfies ProcedureChoice,
         ...listed,
@@ -405,6 +414,15 @@ function TriggerForm({
     chosen.version > pinned.version
       ? chosen.version
       : null;
+
+  // GO19b: its steps as they run — those of the version the task keeps are not listed once a later one
+  // is published.
+  const runs =
+    chosen !== null && (newerVersion === null || moveToLatest) && chosen.noPlan === null
+      ? chosen.steps
+      : [];
+  // A read-only run takes no action (the kernel refuses to make one of such a Procedure).
+  const readOnlyClash = !prompt && values.readOnly && procedureActions(runs).length > 0;
 
   // The platform's budget for a sentence (its default and ceiling) as the last preview said it —
   // members cannot read the platform settings — kept while a schedule being typed cannot be
@@ -583,8 +601,22 @@ function TriggerForm({
     ? values.expression.trim()
     : CUSTOM;
   const timeZones = useMemo(() => knownTimeZones(), []);
-  const missing = [...read.missing];
-  const ready = read.definition !== null;
+  const missing = [
+    ...read.missing,
+    ...(readOnlyClash
+      ? [
+          t(
+            '取消勾选「每次运行只读」，或者换一个流程',
+            'untick “Each run only reads”, or choose another Procedure',
+          ),
+        ]
+      : []),
+  ];
+  const ready = read.definition !== null && !readOnlyClash;
+  // GO19b: a checkpoint may wait longer than a run may take.
+  const wait = prompt ? 0 : procedureCheckpointWait(runs, procedurePlanPlaces(runs));
+  const wallClock = Number(values.maxWallClockMinutes) * 60;
+  const raised = wallClock > 0 && wait > wallClock ? Math.ceil((wallClock + wait) / 60) : null;
   const budgetFields = [
     { key: 'maxTokens', label: 'Token', min: 1, step: 1 },
     { key: 'maxSteps', label: t('步骤尝试', 'Step attempts'), min: 1, step: 1 },
@@ -739,24 +771,29 @@ function TriggerForm({
                 </Field>
                 {chosen?.noPlan ? (
                   <Notice tone="warn" testId="trigger-form-no-plan">
-                    {chosen.noPlan === 'manual_step'
-                      ? t(
-                          '这个流程有门动作或审批步骤，只能由人照着做，建不成目标，所以不能定时运行。换一个流程才能保存。',
-                          'This Procedure has an action or approval step: it is followed by hand and makes no goal, so it cannot run on a schedule. Choose another Procedure to save.',
-                        )
-                      : t(
-                          '这个流程没有 Worker 步骤，建不成目标，所以不能定时运行。换一个流程才能保存。',
-                          'This Procedure has no Worker step and makes no goal, so it cannot run on a schedule. Choose another Procedure to save.',
-                        )}
+                    {procedureNoPlanText(chosen.noPlan, t)}{' '}
+                    {t(
+                      '所以它也不能定时运行：换一个流程才能保存。',
+                      'So it cannot run on a schedule either: choose another Procedure to save.',
+                    )}
                   </Notice>
                 ) : choices.some((choice) => choice.noPlan !== null) ? (
                   <p className="text-small text-3" data-testid="trigger-form-no-plan-hint">
                     {t(
-                      '灰掉的流程不能定时运行：有门动作或审批步骤的只能由人照着做，没有 Worker 步骤的建不成目标。',
-                      'The greyed-out Procedures cannot run on a schedule: one with an action or approval step is followed by hand, and one with no Worker step makes no goal.',
+                      '灰掉的流程现在建不成目标，所以不能定时运行，原因写在名字后面。',
+                      'No goal can be made now from the greyed-out Procedures, so they cannot run on a schedule; the reason stands after the name.',
                     )}
                   </p>
                 ) : null}
+                {readOnlyClash ? (
+                  <Notice tone="warn" testId="trigger-form-read-only-acts">
+                    {t(
+                      '这个流程会执行动作，「每次运行只读」的定时任务不能用它：在下面取消勾选，或者换一个流程。',
+                      'This Procedure takes an action, so a scheduled task whose runs only read cannot use it: untick “Each run only reads” below, or choose another Procedure.',
+                    )}
+                  </Notice>
+                ) : null}
+                <ProcedureRuns http={http} steps={runs} testId="trigger-form-runs" />
                 {procedures.state.status === 'error' ? (
                   <ErrorBanner
                     error={procedures.state.error}
@@ -1130,6 +1167,31 @@ function TriggerForm({
                     'Each run’s goal is held to these; when any is spent, that goal stops.',
                   )}
                 </p>
+              )}
+              {raised === null ? null : (
+                <Notice tone="warn" testId="trigger-form-wait-over">
+                  <div className="row-wrap">
+                    <span>
+                      {t(
+                        `检查点最多会等 ${durationText(wait, t)}，等待也算用时，超过了每次运行的用时上限 ${durationText(wallClock, t)}：没等到人回答，那次的目标就停下了。`,
+                        `Its checkpoints may wait up to ${durationText(wait, t)}, which counts as time and is more than the ${durationText(wallClock, t)} a run may take: that run’s goal would stop before anybody answered.`,
+                      )}
+                    </span>
+                    <Button
+                      variant="secondary"
+                      size="s"
+                      disabled={submitting}
+                      onClick={() => {
+                        set('maxWallClockMinutes', String(raised));
+                        // The button goes away with the notice: the keyboard goes on from the limit.
+                        document.getElementById(`${id}-maxWallClockMinutes`)?.focus();
+                      }}
+                      data-testid="trigger-form-raise-wall-clock"
+                    >
+                      {t(`把用时上限加到 ${raised} 分钟`, `Raise the limit to ${raised} minutes`)}
+                    </Button>
+                  </div>
+                </Notice>
               )}
             </fieldset>
 

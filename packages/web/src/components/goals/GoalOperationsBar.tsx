@@ -29,6 +29,7 @@ import {
   verificationRoundOnResume,
 } from '../../lib/goal-actions.js';
 import { deliverableName } from '../../lib/goal-deliverable.js';
+import { liveRuns } from '../../lib/goal-plan-draft.js';
 import {
   mayDecidePlannerProposal,
   pendingPlannerProposal,
@@ -88,6 +89,9 @@ export interface GoalOperationsBarProps {
   /** A dialog closed whose button is no longer offered, so there is nothing to give focus back to. */
   readonly onButtonGone?: () => void;
 }
+
+/** How long a refusal waits for the page to be read again: after that it is said all the same. */
+const REREAD_WAIT_MS = 5_000;
 
 type OpenOp =
   | 'confirm'
@@ -227,7 +231,10 @@ export function GoalOperationsBar({
     try {
       return await http.call<GoalOperationResultWire>('confirm_goal', params);
     } catch (error) {
-      if (error instanceof HttpError && error.code === 'invalid_params') await onReread();
+      if (error instanceof HttpError && error.code === 'invalid_params') {
+        const waited = new Promise<void>((done) => setTimeout(done, REREAD_WAIT_MS));
+        await Promise.race([onReread(), waited]);
+      }
       throw error;
     }
   };
@@ -269,7 +276,7 @@ export function GoalOperationsBar({
       step.kind === 'approval' ? [step] : [],
     );
     const actions = planActionsSentence(goal.planRevision.plan, goal.planRevision.hints, t);
-    const hintLines = planHintLines(goal.planRevision.hints, t, gateNames, 'proposed');
+    const hintLines = planHintLines(goal.planRevision.hints, t, gateNames, 'proposed', true);
     const note = (text: string) => `${t('注意：', 'Note: ')}${text}`;
     // Legacy 454: a plan made from a Procedure — what it was started with, and which acceptance
     // check will come back to the requester and why.
@@ -1108,9 +1115,24 @@ function ResumeConfirm({
   const verification = verificationRoundOnResume(goal);
   const filesStep = stepFilesPauseStep(goal);
   const bindingStep = bindingPauseStep(goal);
+  const starts = revisionActionLines(goal.planRevision, gateNames, t);
+  const asked = [...liveRuns(goal).values()].filter(
+    (step) =>
+      step.kind === 'operation' &&
+      step.actions.some((action) => action.status === 'pending_approval'),
+  ).length;
   const impact: ImpactLine[] = [
     // GO19b: pressing this is what sets the plan's actions going.
-    ...revisionActionLines(goal.planRevision, gateNames, t),
+    ...starts,
+    // One asked for before the pause is not among those: resuming changes nothing of it.
+    ...(asked > 0
+      ? [
+          t(
+            `${starts.length > 0 ? '另有' : '有'} ${asked} 个动作已经发起，还在等审批`,
+            `${asked} ${starts.length > 0 ? 'more ' : ''}${asked === 1 ? 'action has' : 'actions have'} been asked for and still ${asked === 1 ? 'waits' : 'wait'} for approval`,
+          ),
+        ]
+      : []),
     ...(verification !== null
       ? [
           t(

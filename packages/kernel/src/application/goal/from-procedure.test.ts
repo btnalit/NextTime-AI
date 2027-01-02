@@ -354,27 +354,14 @@ describe('expandProcedure (S11 GO5d-2)', () => {
     expect(procedureTemplateProblems(template([worker({ acceptance: [served] })]))).toHaveLength(1);
   });
 
-  it('makes no plan of an operation or approval step, nor of no worker step', () => {
-    expect(
-      problemsOf(() =>
-        expandProcedure(
-          template([
-            worker(),
-            { kind: 'approval', description: 'Finance approves.' },
-            { kind: 'operation', gatekeeperId: GATE, operationName: 'cert.replace' },
-          ]),
-          undefined,
-        ),
-      ),
-    ).toEqual([
-      expect.stringMatching(/^Procedure step 2 is an approval step — /),
-      expect.stringMatching(/^Procedure step 3 is an operation step — /),
-    ]);
+  it('makes no plan of checks alone', () => {
     expect(
       problemsOf(() =>
         expandProcedure(template([{ kind: 'verify', description: 'Done.' }]), undefined),
       ),
-    ).toEqual(["the Procedure has no worker step — a goal's plan runs at least one Worker"]);
+    ).toEqual([
+      "the Procedure has no step that runs a Worker or takes an action — a goal's plan has at least one",
+    ]);
   });
 });
 
@@ -390,7 +377,7 @@ describe('procedureTemplateProblems (S11 GO5d-2)', () => {
               bindings: [{ to: 'site', from: '$params', path: 'site' }],
             }),
             worker({ bindings: [{ to: 'hosts', from: 'fetch', path: 'hosts' }] }),
-            { kind: 'approval', description: 'Kept for following by hand.' },
+            { kind: 'approval', description: 'Go on?' },
           ],
           SITE,
         ),
@@ -447,7 +434,7 @@ describe('procedureTemplateProblems (S11 GO5d-2)', () => {
     ]);
     // No step at all: the making's problem alone, not the plan's restatement of it.
     expect(procedureTemplateProblems(template([{ kind: 'verify', description: 'ok' }]))).toEqual([
-      "the Procedure has no worker step — a goal's plan runs at least one Worker",
+      "the Procedure has no step that runs a Worker or takes an action — a goal's plan has at least one",
     ]);
   });
 
@@ -523,6 +510,7 @@ describe('procedureMakesGoal (legacy 1175)', () => {
   it.each([
     ['worker steps', template([worker(), worker()]), undefined],
     ['worker and verify steps', template([worker(), verify]), undefined],
+    ['a worker step and a checkpoint', template([worker(), approval]), undefined],
     ['a step that takes a parameter', template([taking], SITE), { site: 'main' }],
   ])('is true for %s, which expandProcedure makes a plan of', (_name, made, parameters) => {
     expect(procedureMakesGoal(made)).toBe(true);
@@ -530,9 +518,8 @@ describe('procedureMakesGoal (legacy 1175)', () => {
   });
 
   it.each([
-    ['an approval step', template([worker(), approval])],
-    ['an operation step', template([operation, worker()])],
-    ['no worker step', template([verify])],
+    ['an operation step whose definition is not recorded', template([operation, worker()])],
+    ['checks alone', template([verify])],
   ])('is false for one with %s, which expandProcedure refuses', (_name, made) => {
     expect(procedureMakesGoal(made)).toBe(false);
     expect(problemsOf(() => expandProcedure(made, undefined))).not.toEqual([]);

@@ -46,7 +46,7 @@ export function usePushToasts(
                   `Approval needed: ${event.actionKind.label}`,
                 ),
               description: event.awaitDecision
-                ? t('有一个 Worker 在等你决定。', 'A Worker is blocked until you decide.')
+                ? t('决定之前，这一步不会往下走。', 'Its step goes no further until you decide.')
                 : undefined,
               action: {
                 label: t('去审批', 'Review'),

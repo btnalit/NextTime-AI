@@ -334,7 +334,27 @@ describe('ActionRequestCard', () => {
   it('applies the blocking style and notice when awaitDecision is true and still pending', () => {
     renderCard({ card: baseCard({ awaitDecision: true }) });
     expect(document.querySelector('.action-card-blocking')).toBeTruthy();
-    expect(screen.getByText(/等待你的决定/)).toBeTruthy();
+    expect(screen.getByText('等待你的决定，Worker 已阻塞。')).toBeTruthy();
+    expect(screen.queryByTestId('action-card-planned')).toBeNull();
+  });
+
+  it('GO19b: an operation step’s action says what was confirmed, and that the goal waits, not a Worker', () => {
+    renderCard({
+      card: baseCard({
+        awaitDecision: true,
+        fromGoalStep: {
+          goalRunId: 'goal-1',
+          statement: '给主站换证书',
+          statementTruncated: false,
+          stepKey: 'renew',
+          planned: { confirmedAt: '2026-10-20T00:01:00.000Z', settledSince: [] },
+        },
+      }),
+    });
+    expect(screen.getByTestId('action-card-planned').textContent).toContain(
+      '确认计划不等于批准这个动作',
+    );
+    expect(screen.getByText('等待你的决定，目标停在这一步。')).toBeTruthy();
   });
 
   it('calls onApprove with the trimmed reason and alwaysAllow: false', async () => {

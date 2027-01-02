@@ -2,22 +2,27 @@ import {
   type OutputSchema,
   PROCEDURE_PARAMS_SOURCE,
   type ProcedureBinding,
+  type ProcedureOperationStep,
   type ProcedureStep,
   ProcedureStepSchema,
+  type ProcedureSummaryWire,
   type StepBinding,
   StepOutputSchemaSchema,
+  longestApprovalWait,
   procedureDefaultDependsOn,
 } from '@nexttime/shared';
 import { checkIntent } from './check-baselines.js';
-import { bindingSentence } from './goals.js';
+import { actionKindTagText, shortId } from './format.js';
+import { type BindingFills, bindingSentence, observeParamsText } from './goals.js';
 import type { Translate } from './i18n.js';
 
 /**
  * lib/procedure-template (S11 GO5d-2): a Procedure as the template a goal's plan is made from
  * (`propose_goal`'s `fromProcedure`; the kernel's `application/goal/from-procedure.ts`), in the
  * sentences the catalog's Procedure page shows — which step of the plan each step becomes and what
- * it waits for, where its inputs come from (an earlier step's output, or the parameters the goal is
- * proposed with), and who checks each `verify` step. The defaults are the kernel's: a plan step's
+ * it waits for, where its inputs or params come from (an earlier step's output, or the parameters the
+ * goal is proposed with), which steps do not wait for a checkpoint written before them, and who checks
+ * each `verify` step. The defaults are the kernel's: a plan step's
  * key is `step-<n>` (n its place among all the Procedure's steps), and it waits for the plan step
  * before it — a Worker's, an action or a checkpoint — and the earlier ones it takes from.
  */
@@ -94,30 +99,225 @@ export function defaultWaitText(dependsOn: readonly string[], t: Translate): str
   const list = taken.join(t('、', ', '));
   return t(
     `上一步 ${previous} 和它取值的步骤 ${list} `,
-    `the step before it, ${previous}, and ${list}, which it takes values from, are`,
+    `${previous} (the step before it) and ${list} (which it takes values from) are`,
   );
 }
 
-/** 「输入 site 来自启动参数的 site」, or a plan binding's sentence. */
-export function procedureBindingSentence(binding: ProcedureBinding, t: Translate): string {
+/** 「输入 site 来自启动参数的 site」 — an action's: 「参数 site …」 — or a plan binding's sentence. */
+export function procedureBindingSentence(
+  binding: ProcedureBinding,
+  fills: BindingFills,
+  t: Translate,
+): string {
   if (binding.from === PROCEDURE_PARAMS_SOURCE) {
-    return t(
-      `输入 ${binding.to} 来自启动参数的 ${binding.path}`,
-      `Input ${binding.to} comes from ${binding.path} of the parameters`,
-    );
+    return fills === 'params'
+      ? t(
+          `参数 ${binding.to} 来自启动参数的 ${binding.path}`,
+          `Param ${binding.to} comes from ${binding.path} of the parameters`,
+        )
+      : t(
+          `输入 ${binding.to} 来自启动参数的 ${binding.path}`,
+          `Input ${binding.to} comes from ${binding.path} of the parameters`,
+        );
   }
-  return bindingSentence(binding as StepBinding, t);
+  return bindingSentence(binding as StepBinding, t, fills);
 }
 
-/** Why the Procedure makes no goal plan — a step the kernel cannot make a goal step of, or no
- *  `worker` step — or `null` when it makes one (subject to the plan's checks then). */
+/** What each `operation` step of a published version was published with (`list_procedures`):
+ *  `undefined` when the version has none, or is not published; `null` when it was not recorded. */
+export type ProcedureOperations = ProcedureSummaryWire['operations'];
+
+/**
+ * Why no goal is made from a Procedure — the kernel's `placeInPlan` and `buildPlan`
+ * (`goal/from-procedure.ts`) — with the steps it is about:
+ *   - `not_recorded`: published before it was recorded which definition each action has;
+ *   - `unreadable`: the action's definition could not be read when this version was published;
+ *   - `only_looks`: the step's action changes nothing;
+ *   - `no_step`: nothing in it runs a Worker or takes an action.
+ */
+export interface ProcedureNoPlan {
+  readonly reason: 'not_recorded' | 'unreadable' | 'only_looks' | 'no_step';
+  /** By place among all the Procedure's steps, counted from 1. */
+  readonly steps: readonly { readonly n: number; readonly action: string }[];
+}
+
+/** {@link ProcedureNoPlan}, or `null` when it makes a plan (subject to the plan's checks then) —
+ *  and when nothing says what its actions are, as of a draft. */
 export function procedureNoPlanReason(
   steps: readonly (ProcedureStep | null)[],
-): 'manual_step' | 'no_worker' | null {
-  if (steps.some((step) => step?.kind === 'operation' || step?.kind === 'approval')) {
-    return 'manual_step';
+  operations?: ProcedureOperations,
+): ProcedureNoPlan | null {
+  const actions = steps.flatMap((step, index) =>
+    step?.kind === 'operation'
+      ? [{ n: index + 1, action: step.operationName, pin: pinOf(operations, index) }]
+      : [],
+  );
+  const about = (reason: ProcedureNoPlan['reason'], found: typeof actions): ProcedureNoPlan => ({
+    reason,
+    steps: found.map(({ n, action }) => ({ n, action })),
+  });
+  if (actions.length > 0 && operations === null) return about('not_recorded', actions);
+  const unreadable = actions.filter(({ pin }) => operations !== undefined && pin === undefined);
+  if (unreadable.length > 0) return about('unreadable', unreadable);
+  const looking = actions.filter(({ pin }) => pin?.acts === false);
+  if (looking.length > 0) return about('only_looks', looking);
+  if (actions.length > 0 || steps.some((step) => step?.kind === 'worker')) return null;
+  return { reason: 'no_step', steps: [] };
+}
+
+/** The version of its Operation the step at `index` was published with. */
+export function pinOf(
+  operations: ProcedureOperations,
+  index: number,
+): NonNullable<NonNullable<ProcedureOperations>[number]> | undefined {
+  return operations?.find((pin) => pin.stepIndex === index);
+}
+
+/** Why a Procedure makes no goal and what to do about it, in whole sentences. */
+export function procedureNoPlanText(noPlan: ProcedureNoPlan, t: Translate): string {
+  const [zh, en] = actionSteps(noPlan.steps);
+  const one = noPlan.steps.length === 1;
+  switch (noPlan.reason) {
+    case 'not_recorded':
+      return t(
+        `不能用这个版本生成目标：它发布时还没有记录${zh}用的是动作的哪个定义。发布一个新版本就会记下来。`,
+        `No goal is made from this version: when it was published, which definition of the action ${en} ${one ? 'uses' : 'use'} was not recorded yet. Publishing a new version records it.`,
+      );
+    case 'unreadable':
+      return t(
+        `不能用这个版本生成目标：它发布的时候，${zh}的动作定义读不出来。先到能力目录发布改正后的动作，再发布这个流程的新版本。`,
+        `No goal is made from this version: when it was published, the definition of the action of ${en} could not be read. Publish a corrected action in the Catalog first, then a new version of this Procedure.`,
+      );
+    case 'only_looks':
+      return t(
+        `不能用这个版本生成目标：${zh}只查看，不改动系统，而目标里的动作步骤是要动手的。要查看，改用「验证」步骤的检查，或者交给 Worker 步骤。`,
+        `No goal is made from this version: ${en} only ${one ? 'looks' : 'look'} and ${one ? 'changes' : 'change'} nothing, while an action step of a goal acts. To look at something, use the check of a Verify step, or leave it to a Worker step.`,
+      );
+    case 'no_step':
+      return t(
+        '不能用这个流程生成目标：它没有运行 Worker 或执行动作的步骤。',
+        'No goal is made from this Procedure: no step of it runs a Worker or takes an action.',
+      );
   }
-  return steps.some((step) => step?.kind === 'worker') ? null : 'no_worker';
+}
+
+/** 「第 2 步（restart）和第 4 步（stop）」. */
+function actionSteps(steps: ProcedureNoPlan['steps']): readonly [string, string] {
+  return [
+    steps.map(({ n, action }) => `第 ${n} 步（${actionKindTagText(action)}）`).join('、'),
+    `${steps.length === 1 ? 'step' : 'steps'} ${steps
+      .map(({ n, action }) => `${n} (${actionKindTagText(action)})`)
+      .join(', ')}`,
+  ];
+}
+
+/** The `operation` steps of a Procedure: what it does by itself when a goal is made from it. */
+export function procedureActions(
+  steps: readonly (ProcedureStep | null)[],
+): readonly { readonly index: number; readonly step: ProcedureOperationStep }[] {
+  return steps.flatMap((step, index) => (step?.kind === 'operation' ? [{ index, step }] : []));
+}
+
+/** An action of a Procedure in one line: where it acts and what with. */
+export function procedureActionSentence(
+  index: number,
+  step: ProcedureOperationStep,
+  gateNames: ReadonlyMap<string, string>,
+  t: Translate,
+): string {
+  const gate = gateNames.get(step.gatekeeperId) ?? shortId(step.gatekeeperId);
+  const name = actionKindTagText(step.operationName);
+  const fixed = observeParamsText(step);
+  const taken = (step.bindings ?? []).map((b) => procedureBindingSentence(b, 'params', t));
+  const withWhat = (bare: string, params: string) =>
+    [...(fixed === null ? (taken.length === 0 ? [bare] : []) : [params]), ...taken].join(
+      t('；', '; '),
+    );
+  return t(
+    `第 ${index + 1} 步：在门「${gate}」上执行 ${name}，${withWhat('不带参数', `参数 ${fixed}`)}`,
+    `Step ${index + 1}: runs ${name} on gate “${gate}”, ${withWhat('without params', `with ${fixed}`)}`,
+  );
+}
+
+/** How long the people its checkpoints ask may take in all, in seconds, as the kernel adds them up for
+ *  a goal's plan (`approval_outlasts_budget`). Whether somebody has to approve an action is for the
+ *  gate's rules to say when its turn comes, so that wait is not in it. */
+export function procedureCheckpointWait(
+  steps: readonly (ProcedureStep | null)[],
+  places: ReadonlyMap<number, ProcedurePlanPlace>,
+): number {
+  const planned = [...places].map(([index, { key, dependsOn }]) => {
+    const step = steps[index];
+    return step?.kind === 'approval'
+      ? { key, dependsOn, kind: step.kind, timeoutSeconds: step.timeoutSeconds }
+      : { key, dependsOn };
+  });
+  return longestApprovalWait(
+    planned,
+    new Set(planned.flatMap((step) => ('kind' in step ? [step.key] : []))),
+  );
+}
+
+/** Whether `step` calls its action with nothing at all. */
+export function withoutParams(step: ProcedureOperationStep): boolean {
+  return Object.keys(step.params ?? {}).length === 0 && (step.bindings ?? []).length === 0;
+}
+
+/** The steps that start whatever a checkpoint written in the Procedure is answered, though they read
+ *  as if they waited — by the checkpoint's key. */
+export interface UnheldSteps {
+  readonly checkpoint: string;
+  readonly steps: readonly string[];
+}
+
+/**
+ * As the kernel tells of a goal's plan (`approval_not_waited_for`, `goal/approval-hints.ts`): each step
+ * written after a checkpoint that does not wait for it, directly or through others, and — when no step
+ * waits for it at all — also each written before it that it does not wait for. While actions and
+ * checkpoints were closed, a step that named what it waits for could not name the checkpoint.
+ */
+export function procedureUnheldSteps(
+  steps: readonly (ProcedureStep | null)[],
+  places: ReadonlyMap<number, ProcedurePlanPlace>,
+): readonly UnheldSteps[] {
+  const waits = new Map([...places.values()].map((place) => [place.key, place.dependsOn]));
+  const before = (key: string): ReadonlySet<string> => {
+    const found = new Set<string>();
+    const open = [key];
+    for (let at = open.pop(); at !== undefined; at = open.pop()) {
+      for (const dep of waits.get(at) ?? []) {
+        if (found.has(dep)) continue;
+        found.add(dep);
+        open.push(dep);
+      }
+    }
+    return found;
+  };
+  const planned = [...places].map(([index, place]) => ({ index, key: place.key }));
+  return [...places].flatMap(([at, { key }]) => {
+    if (steps[at]?.kind !== 'approval') return [];
+    const holdsNothing = !planned.some((other) => before(other.key).has(key));
+    const ahead = before(key);
+    const unheld = planned.filter(
+      (other) =>
+        other.key !== key &&
+        (holdsNothing || other.index > at) &&
+        !ahead.has(other.key) &&
+        !before(other.key).has(key),
+    );
+    return unheld.length === 0
+      ? []
+      : [{ checkpoint: key, steps: unheld.map((other) => other.key) }];
+  });
+}
+
+/** What {@link procedureUnheldSteps} found, one sentence a checkpoint. */
+export function unheldStepsText({ checkpoint, steps }: UnheldSteps, t: Translate): string {
+  const one = steps.length === 1;
+  return t(
+    `步骤 ${steps.join('、')} 不等检查点 ${checkpoint}：不管它怎么回答，${one ? '这一步' : '这些步骤'}都会照常开始。`,
+    `${one ? 'Step' : 'Steps'} ${steps.join(', ')} ${one ? 'does' : 'do'} not wait for checkpoint ${checkpoint} and ${one ? 'starts' : 'start'} whatever it is answered.`,
+  );
 }
 
 /** RS2 (I-BL3): what to know of a Procedure that makes a goal plan whose every check the platform
@@ -129,11 +329,18 @@ export function procedureHoldsOnlyText(
   t: Translate,
 ): string | null {
   if (procedureNoPlanReason(steps) !== null || steps.includes(null)) return null;
+  const acts = procedureActions(steps).length > 0;
   const intents = steps.flatMap((step) => {
     const intent = step?.kind === 'verify' && step.check ? checkIntent(step.check) : null;
     return intent === null ? [] : [intent];
   });
   if (intents.length === 0 || intents.includes('change')) return null;
+  if (acts) {
+    return t(
+      '平台做的检查每一条都是「要求保持」，而这个流程会执行动作，做没做成就看不出来：用它提目标会被拒绝。至少要有一条「期望变化」的检查。',
+      'Every check the platform makes says “Must stay so”, while this Procedure takes an action, so nothing would show whether the work was done: making a goal from it is refused. At least one check has to say “Expects a change”.',
+    );
+  }
   return t(
     '平台做的检查每一条都是「要求保持」。有步骤会动手的话，用这个流程提目标会被拒绝，只能给勾选了「每次运行只读」的定时任务用；要能提目标，至少要有一条「期望变化」的检查。',
     'Every check the platform makes says “Must stay so”. If a step can act, making a goal from this Procedure is refused, and only a scheduled task with “Each run only reads” ticked can use it; for a goal, at least one check has to say “Expects a change”.',
@@ -293,11 +500,13 @@ function bindingReasonText(reason: string, t: Translate, raw: string): string | 
     return t(`放到 ${to}，和${whose}放的 ${other} 重叠`, raw);
   }
   const written =
-    /^the input already has a value at "([^"]+)" — take it out of the input, or bind another field$/.exec(
+    /^the (input|params) already ha(?:s|ve) a value at "([^"]+)" — take it out of the \1, or bind another field$/.exec(
       reason,
     );
   if (written) {
-    return t(`写定的输入在 ${written[1]} 已经有值：把它从输入里去掉，或者绑到别的字段`, raw);
+    return written[1] === 'params'
+      ? t(`写定的参数在 ${written[2]} 已经有值：把它从参数里去掉，或者绑到别的参数`, raw)
+      : t(`写定的输入在 ${written[2]} 已经有值：把它从输入里去掉，或者绑到别的字段`, raw);
   }
   return null;
 }
@@ -389,10 +598,35 @@ function templateProblemText(problem: string, t: Translate, raw: string): string
     if (missing) return t(`步骤 ${key}：要等的步骤 ${missing[1]} 不在计划里`, raw);
     return null;
   }
-  if (problem === "the Procedure has no worker step — a goal's plan runs at least one Worker") {
-    return t('这个流程没有 Worker 步骤：目标的计划至少要运行一个 Worker', raw);
-  }
+  const noPlan = noPlanProblem(problem);
+  if (noPlan !== null)
+    return t(
+      procedureNoPlanText(noPlan, (zh) => zh),
+      raw,
+    );
   return deliverableReasonText(problem, t, raw);
+}
+
+/** Why no goal is made from a Procedure, as the kernel words it when one is asked for
+ *  (`goal/from-procedure.ts`) — or `null` for a problem that is about something else. */
+export function noPlanProblem(problem: string): ProcedureNoPlan | null {
+  if (
+    problem ===
+    "the Procedure has no step that runs a Worker or takes an action — a goal's plan has at least one"
+  ) {
+    return { reason: 'no_step', steps: [] };
+  }
+  const called = /^Procedure step (\d+) calls "(.*)", (?:and this version|which is)/s.exec(problem);
+  if (!called) return null;
+  const reason = problem.includes('does not record which definition of it')
+    ? 'not_recorded'
+    : problem.includes('records no definition of it')
+      ? 'unreadable'
+      : problem.includes('-class — an operation step acts')
+        ? 'only_looks'
+        : null;
+  if (reason === null) return null;
+  return { reason, steps: [{ n: Number(called[1]), action: called[2] ?? '' }] };
 }
 
 /**

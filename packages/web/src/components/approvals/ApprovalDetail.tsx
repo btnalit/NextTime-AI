@@ -31,6 +31,7 @@ import { type Translate, useT } from '../../lib/i18n.js';
 import { infoTip } from '../../lib/info-tips.js';
 import { actorRuntimeLabel, policyDecisionLabel } from '../../lib/labels.js';
 import { approvalNudgeText, approvalPageUrl } from '../../lib/nudge.js';
+import { plannedActionText } from '../../lib/planned-action.js';
 import {
   actionTargetHoldsText,
   actionTargetOrSystemText,
@@ -173,6 +174,8 @@ export function ApprovalDetail({
     before === 'waiting' ? decisionRef.current : submitErrorRef.current,
   );
   const blocking = row.awaitDecision && decidable;
+  // GO19b: an action of the goal's plan, asked for by the platform: no Worker waits for the answer.
+  const planned = row.fromGoalStep?.planned !== undefined;
   // Dead-end sweep of #592: the kernel refuses both decisions from the requester themselves when
   // the policy says requesters may not approve (`requesterCanApprove === false`; a high blast
   // radius by default) — the owner is not exempt. Say whose decision it is instead of offering
@@ -304,6 +307,11 @@ export function ApprovalDetail({
     ) : null;
   const definitionIsCurrent = row.publishedDefinition?.requestIsCurrent === true;
 
+  const plannedText = plannedActionText(
+    row,
+    callerPrincipalId != null && row.onBehalfOf === callerPrincipalId,
+    t,
+  );
   const actingTip = infoTip('approvalOnBehalfOf', t);
   const requestItems: KeyValueItem[] = [
     {
@@ -347,6 +355,11 @@ export function ApprovalDetail({
                 row.onBehalfOf === callerPrincipalId)
             }
           />
+          {plannedText !== null ? (
+            <span className="text-2" data-testid="approval-planned">
+              {plannedText}
+            </span>
+          ) : null}
         </span>
       ),
     },
@@ -616,10 +629,15 @@ export function ApprovalDetail({
 
       {blocking && !ownRequestLocked ? (
         <Notice tone="warn" icon={<Icon name="clock" size="s" />} testId="approval-blocking">
-          {t(
-            'Worker 已暂停，等待你的决定。批准后由门执行，智能体拿不到系统的凭证。',
-            'The Worker is blocked until you decide. Once approved the gate runs it; the agent never gets the system’s credential.',
-          )}
+          {planned
+            ? t(
+                '目标停在这一步，等待你的决定。批准后由门执行，没有智能体经手，也没有谁拿到系统的凭证。',
+                'The goal is stopped at this step until you decide. Once approved the gate runs it; no agent is involved, and nobody gets the system’s credential.',
+              )
+            : t(
+                'Worker 已暂停，等待你的决定。批准后由门执行，智能体拿不到系统的凭证。',
+                'The Worker is blocked until you decide. Once approved the gate runs it; the agent never gets the system’s credential.',
+              )}
         </Notice>
       ) : null}
 
@@ -748,7 +766,7 @@ export function ApprovalDetail({
           </div>
         ) : null}
         {hasParams ? (
-          <ApprovalParams params={row.params} />
+          <ApprovalParams params={row.params} planned={row.fromGoalStep?.planned} />
         ) : (
           <p className="text-small text-3 m-0">{t('没有参数。', 'No parameters.')}</p>
         )}
@@ -967,10 +985,15 @@ export function ApprovalDetail({
           }
           description={
             pending?.kind === 'reject'
-              ? t(
-                  '拒绝后 Worker 不会执行该动作；请求进入历史，理由写入审计。',
-                  'The Worker will not run this action; the request moves to History and the reason is audited.',
-                )
+              ? planned
+                ? t(
+                    '拒绝后这个动作不会执行，目标停在这一步，由请求人决定怎么继续；请求进入历史，理由写入审计。',
+                    'The action will not run, and the goal stops at this step for its requester to decide how to go on; the request moves to History and the reason is audited.',
+                  )
+                : t(
+                    '拒绝后 Worker 不会执行该动作；请求进入历史，理由写入审计。',
+                    'The Worker will not run this action; the request moves to History and the reason is audited.',
+                  )
               : pending?.alwaysAllow
                 ? t(
                     `批准后门立即执行这次请求，并写入一条自动批准规则：今后门「${gateName}」上的 ${actionKindTagText(row.actionKindTag)} 不论谁发起都直接执行，不再进入审批队列。规则只对这次请求所依据的定义${coveredVersion !== null ? `（v${coveredVersion}）` : ''}有效，以后发布新版本会重新走审批；其他门上的同名动作不受影响。规则可在「模型与配额 → 审批策略」中关闭。`,
@@ -1166,10 +1189,15 @@ function confirmImpact(
     );
   }
   if (row.awaitDecision) {
+    const approved = pending.kind === 'approve';
     lines.push(
-      pending.kind === 'approve'
-        ? t('被阻塞的 Worker 将继续运行', 'The blocked Worker resumes')
-        : t('被阻塞的 Worker 将收到拒绝', 'The blocked Worker is told no'),
+      row.fromGoalStep?.planned !== undefined
+        ? approved
+          ? t('执行完，目标接着往下走', 'Once it has run, the goal goes on')
+          : t('目标停在这一步', 'The goal stops at this step')
+        : approved
+          ? t('被阻塞的 Worker 将继续运行', 'The blocked Worker resumes')
+          : t('被阻塞的 Worker 将收到拒绝', 'The blocked Worker is told no'),
     );
   }
   return lines;

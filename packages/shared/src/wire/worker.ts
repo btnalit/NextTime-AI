@@ -193,6 +193,15 @@ export const SkillPublishResultWireSchema = SkillSummaryWireSchema.pick({
   status: true,
 });
 
+/** Which version of its Operation an operation step of a Procedure was published with (GO19b). */
+const ProcedurePinWireSchema = z
+  .object({
+    /** The step, counted from 0, as `invalid_step_reference`'s `details` name one. */
+    stepIndex: z.number().int().nonnegative(),
+    operationVersion: z.number().int().positive(),
+  })
+  .strict();
+
 /** `list_procedures` item shape (skill-procedure-handlers.ts's `listProceduresHandler`).
  *  `proposedBy`: as on `SkillSummaryWireSchema`. */
 const ProcedureSummaryBaseWireSchema = z
@@ -210,6 +219,19 @@ const ProcedureSummaryBaseWireSchema = z
     origin: DraftOriginSchema.optional(),
     /** Review #493 on #764 (F1): as `SkillSummaryWire.draftDigest`, for `publish_procedure`. */
     draftDigest: z.string().optional(),
+    /** GO19b (I-G13), on a published version with an operation step (absent otherwise): what each such
+     *  step was published with, which is what a goal made from it calls. `null`: published before that
+     *  was recorded; a step not listed: its definition could not be read then. No goal is made from
+     *  either until a new version is published. */
+    operations: z
+      .array(
+        ProcedurePinWireSchema.extend({
+          /** Whether the Operation acts. One that only looks is no step of a goal. */
+          acts: z.boolean(),
+        }).strict(),
+      )
+      .nullable()
+      .optional(),
   })
   .strict();
 
@@ -235,17 +257,7 @@ export const ProcedurePublishResultWireSchema = ProcedureSummaryWireSchema.pick(
   version: true,
   status: true,
 }).extend({
-  operations: z
-    .array(
-      z
-        .object({
-          /** The step, counted from 0, as `invalid_step_reference`'s `details` name one. */
-          stepIndex: z.number().int().nonnegative(),
-          operationVersion: z.number().int().positive(),
-        })
-        .strict(),
-    )
-    .optional(),
+  operations: z.array(ProcedurePinWireSchema).optional(),
 });
 
 /** `discard_draft`'s result (S8 W3 K2, leftover 82): echoes back what was deleted — never a
