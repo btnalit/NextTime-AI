@@ -18,6 +18,7 @@ import { GoalPlanValidationError, parsePlan } from './plan.js';
 
 /** Synthetic — `.gitleaks.toml` allows fixtures spelled out from the alphabet. */
 const FAKE = 'abcdefghijklmnopqrstuvwxyz0123';
+const TOKEN = `ghp_${FAKE}456789`;
 const DEF = randomUUID();
 const GATE = randomUUID();
 
@@ -30,6 +31,8 @@ const SITE: OutputSchema = {
   required: ['site'],
   additionalProperties: false,
 };
+/** {@link SITE}, taking other parameters too. */
+const OPEN: OutputSchema = { type: 'object', properties: { site: { type: 'string' } } };
 const HOSTS: OutputSchema = {
   type: 'object',
   properties: { hosts: { type: 'array', items: { type: 'string' } } },
@@ -482,6 +485,124 @@ describe('procedureTemplateProblems (S11 GO5d-2)', () => {
       expect(problems).toHaveLength(1);
       expect(problems.join()).not.toContain(FAKE);
     }
+  });
+
+  it.each([
+    ['worker', { input: { [TOKEN]: 1 } }, 'input already has'],
+    ['operation', { params: { [TOKEN]: 1 } }, 'params already have'],
+  ] as const)(
+    'does not copy the draft into the problem text of a %s step (legacy 1202)',
+    (kind, passed, already) => {
+      const step = (bindings: unknown, fields: Record<string, unknown> = {}) =>
+        ({
+          ...(kind === 'worker'
+            ? worker()
+            : { kind, gatekeeperId: GATE, operationName: 'cert.replace' }),
+          bindings,
+          ...fields,
+        }) as ProcedureStep;
+      const made = (from: ProcedureStep): ProcedureTemplate => ({
+        ...template([worker({ key: 'fetch', outputSchema: HOSTS }), from], SITE),
+        pinnedOperations: [
+          { stepIndex: 1, version: 4, mode: 'execute', digest: `sha256:${'ab'.repeat(32)}` },
+        ],
+      });
+      const unquoted =
+        'step "step-2": bindings[0]: its path cannot be used, and is not quoted: it carries a suspected credential';
+      const site = { to: 'site', from: '$params', path: 'site' };
+      const cases: [ProcedureStep, string][] = [
+        [step([{ ...site, path: `Bearer ${TOKEN}` }]), unquoted],
+        [step([{ ...site, path: TOKEN }]), unquoted],
+        [
+          step([{ ...site, to: TOKEN }], passed),
+          `step "step-2": bindings[0]: the ${already} a value at "[redacted]" — take it out of the ${kind === 'worker' ? 'input' : 'params'}, or bind another field`,
+        ],
+        [
+          step([
+            { ...site, to: TOKEN },
+            { ...site, to: `${TOKEN}.site` },
+          ]),
+          'step "step-2": bindings[1]: puts its value at "[redacted].site", where bindings[0] puts its own at "[redacted]"',
+        ],
+        [
+          step([
+            { ...site, to: TOKEN },
+            { to: TOKEN, from: 'fetch', path: 'hosts' },
+          ]),
+          'step "step-2": bindings[0]: puts its value at "[redacted]", where the binding from step "fetch" puts its own at "[redacted]"',
+        ],
+        [
+          step([{ ...site, path: 'region' }], { key: TOKEN }),
+          'step "[redacted]": bindings[0]: path "region": the parameters schema does not declare "region" in the parameters',
+        ],
+      ];
+      for (const [draft, problem] of cases) {
+        for (const problems of [
+          procedureTemplateProblems(made(draft)),
+          problemsOf(() => expandProcedure(made(draft), { site: 'main' })),
+        ]) {
+          expect(problems[0]).toBe(problem);
+          expect(problems.join()).not.toContain(FAKE);
+        }
+      }
+      // A path the parameters may answer: what a proposal is refused for does not copy it either.
+      const open = { ...made(step([{ ...site, path: `"${TOKEN}"` }])), parameters: OPEN };
+      expect(problemsOf(() => expandProcedure(open, { site: 'main' }))).toEqual([
+        'step "step-2": bindings[0]: selects nothing of fromProcedure.parameters',
+      ]);
+    },
+  );
+
+  it('does not copy the draft where a problem names a step, or part of a field (legacy 1202)', () => {
+    const site = { to: 'site', from: '$params', path: 'site' };
+    const jwt = ['eyJhbGciOiJIUzI1NiJ9', `eyJzdWIiOiJ${FAKE}9`, `c2lnbmF0dXJl${FAKE}`] as const;
+    const first = worker({ key: TOKEN, outputSchema: HOSTS, deliverable: { field: 'hosts' } });
+    const cases: [ProcedureStep[], string][] = [
+      [
+        [first, worker({ bindings: [site, { to: 'site', from: TOKEN, path: 'hosts' }] })],
+        'step "step-2": bindings[0]: puts its value at "site", where the binding from step "[redacted]" puts its own at "site"',
+      ],
+      [
+        [first, worker({ deliverable: { field: 'hosts' } })],
+        'Procedure step 2 says the goal\'s deliverable is its own, and so does step "[redacted]" — a goal has one',
+      ],
+      [
+        [worker({ key: TOKEN, acceptance: [] })],
+        'step "[redacted]": acceptance: this version makes no plan of a Procedure whose worker step says its own',
+      ],
+      [
+        [worker({ key: TOKEN, input: 'all', bindings: [site] })],
+        'step "[redacted]": the input must be an object when the step has bindings — a binding fills a field of it',
+      ],
+      [
+        [
+          worker({
+            input: { [jwt[0]]: { [jwt[1]]: 1 } },
+            bindings: [{ ...site, to: jwt.join('.') }],
+          }),
+        ],
+        'step "step-1": bindings[0]: the input already has a value at "[redacted]" — take it out of the input, or bind another field',
+      ],
+      [
+        [worker({ input: { a: 1 }, bindings: [{ ...site, to: `a.${TOKEN}` }] })],
+        'step "step-1": bindings[0]: the input already has a value at "a" — take it out of the input, or bind another field',
+      ],
+    ];
+    for (const [steps, problem] of cases) {
+      const problems = procedureTemplateProblems(template(steps, SITE));
+      expect(problems[0]).toBe(problem);
+      expect(problems.join()).not.toContain(FAKE);
+    }
+  });
+
+  it('still quotes a field whose name only names a secret (legacy 1202)', () => {
+    expect(
+      procedureTemplateProblems(
+        template([worker({ bindings: [{ to: 'a', from: '$params', path: 'password' }] })], SITE),
+      ),
+    ).toEqual([
+      'step "step-1": bindings[0]: path "password": the parameters schema does not declare "password" in the parameters',
+    ]);
   });
 
   it('refuses a template whose plan would carry a credential or a [redacted] mark', () => {
