@@ -6,12 +6,14 @@ import {
   type HandleClaims,
   type LlmUsageRefusalScope,
   type LlmUsageStatus,
+  MODEL_CALL_PURPOSE_HEADER,
   SOURCE_BOUND_CAPABILITY_HANDLE,
   UNBOUND_SOURCE_CODE,
   UNBOUND_SOURCE_MESSAGE,
   handleAllowsModel,
   handleHolderOf,
   isRedirectStatus,
+  modelCallPurpose,
   resolveCorrelationId,
 } from '@nexttime/shared';
 import type { CryptoKey } from 'jose';
@@ -96,6 +98,10 @@ import {
  * a minted one — echoed back, written into each log line and the usage line, and **stripped**
  * before anything goes upstream (an internal id never reaches a third-party provider). `GET
  * /internal/metrics` (metrics.ts) is answered before any provider routing, internal-token guarded.
+ *
+ * E4-1b: a request may say what it is for (`MODEL_CALL_PURPOSE_HEADER`: the entry agent's background
+ * memory learning). That goes into the call's usage record and nowhere else: nothing here decides by
+ * it, and like every other agent-chosen header it never reaches the provider.
  */
 
 /**
@@ -639,6 +645,9 @@ export function createProxyServer(options: ProxyServerOptions): http.Server {
     }
     observed.model = modelId;
 
+    // E4-1b: for the usage record only, a refused call's included (see the module doc comment).
+    const purpose = modelCallPurpose(req.headers[MODEL_CALL_PURPOSE_HEADER]);
+
     /** Legacy 589: records a call refused before anything was forwarded — no tokens, no cost —
      *  and waits for the kernel to hold the record before the refusal is answered: a Worker
      *  reports as soon as it sees the refusal, and the kernel judges the report by these records
@@ -660,6 +669,7 @@ export function createProxyServer(options: ProxyServerOptions): http.Server {
         finishedAt: new Date().toISOString(),
         status: 'refused',
         refusalScope: scope,
+        ...(purpose !== undefined ? { purpose } : {}),
         requestId: randomUUID(),
       };
       if (!options.reporter.deliver) {
@@ -1103,6 +1113,7 @@ export function createProxyServer(options: ProxyServerOptions): http.Server {
         startedAt: startedAt.toISOString(),
         finishedAt: finishedAt.toISOString(),
         status: usageStatus,
+        ...(purpose !== undefined ? { purpose } : {}),
         requestId,
       },
       { correlationId },

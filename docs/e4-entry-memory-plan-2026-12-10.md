@@ -218,6 +218,19 @@ createMemoryEvolution({
 额度、模型白名单与每日上限的判断与没带头时完全一样（凭据席位评审 E4-1b 时查这一点）。只对入口会话采信这个头（内核入库时按 `sessions.kind` 判断），
 Worker 与管理员 agent 带了也当没带，不然它们的花费会从自己名下挪走。llm-proxy 发往模型供应商的请求头是白名单，这个头不会带出去。
 
+**实现（E4-1b）**：
+
+- 头名与认得的值在 `packages/shared/src/model-call-purpose.ts`（`MODEL_CALL_PURPOSE_HEADER`、`modelCallPurpose`），E4-1a 的 `requestHeaders` 从这里取头名。
+  值只认 `memory` 这一个写法，其余（空、大小写不同、重复的头）当没带。
+- llm-proxy 把它抄进用量记录的 `purpose`，被拒的那条也抄；不据它做任何判断。
+- 内核入库（`recordUsage`）查 `sessions.kind`：是 `entry` 才存 `llm_usage.purpose`，并且不去找 Turn；其余会话不存，照旧归到 Turn。
+  迁移 llm-usage/0006 的约束 `llm_usage_purpose` 保证有 `purpose` 的行 `turn_id` 一定为空。
+  附带的结果：记忆的调用答了或被拒，都不影响「这一轮的模型调用是不是全被预算拒绝」的判断。
+- 「单列」是从合计里再分出来，不是另记一份：`get_llm_usage_daily`、`platform_llm_usage_daily` 每一天、每一组都带 `memoryCalls` 与 `memoryCostUsd`，已包含在 `calls` 与 `costUsd` 里。
+  控制台「用量趋势」在有记忆学习的调用时多一个数「其中记忆学习」和一句说明，「每天的数字」多一列；没有时什么都不提。`scripts/report-usage.sh --by turn` 写作 `(memory)`，`--summary` 的每轮平均不算它。
+- 留给 E4-1a：有了部署开关以后，开关关着时内核不采信这个标签（凭证席位评审 E4-1b 时建议）。在那之前，没打开记忆的入口自己带上它，也会记成 `memory`。
+- 内核的用量 schema 是严格的，旧内核不认识 `purpose`：回退时 llm-proxy 与内核一起回退（两者本来同版）。
+
 ### 5.4 人物画像：第二档（协调线程 2026-12-23 定，可撤回）
 
 第一档不带画像。2026-12-23 定的时候的理由（第一条已由上游 0.14.0 解决，后两条仍然成立）：

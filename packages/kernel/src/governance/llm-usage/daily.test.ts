@@ -15,6 +15,8 @@ function counts(costMicroUsd: number, calls = 1): DailyUsageCounts {
     outputTokens: calls * 2,
     costMicroUsd,
     unpricedCalls: 0,
+    memoryCalls: 0,
+    memoryCostMicroUsd: 0,
   };
 }
 
@@ -36,6 +38,8 @@ function sum(list: readonly DailyUsageCounts[]): DailyUsageCounts {
       outputTokens: a.outputTokens + b.outputTokens,
       costMicroUsd: a.costMicroUsd + b.costMicroUsd,
       unpricedCalls: a.unpricedCalls + b.unpricedCalls,
+      memoryCalls: a.memoryCalls + b.memoryCalls,
+      memoryCostMicroUsd: a.memoryCostMicroUsd + b.memoryCostMicroUsd,
     }),
     counts(0, 0),
   );
@@ -65,6 +69,39 @@ describe('assembleDailyUsage', () => {
     expect(out.days[2]?.totals).toEqual(counts(5, 2));
     expect(out.days.every((day) => day.groups.length === 0)).toBe(true);
     expect(out.groups).toEqual([]);
+  });
+
+  it('keeps memory learning apart inside each total, the added-up rest included', () => {
+    const learning = (
+      day: string,
+      key: string,
+      micro: number,
+    ): DailyUsageCell<{ name: string }> => {
+      const entry = cell(day, key, micro);
+      return {
+        ...entry,
+        counts: { ...entry.counts, memoryCalls: 1, memoryCostMicroUsd: micro },
+      };
+    };
+    const out = assembleDailyUsage(
+      WINDOW,
+      [
+        cell('2026-03-01', 'a', 500),
+        learning('2026-03-01', 'b', 30),
+        learning('2026-03-02', 'c', 20),
+      ],
+      1,
+    );
+    expect(out.days[2]?.totals).toMatchObject({
+      calls: 2,
+      costMicroUsd: 530,
+      memoryCalls: 1,
+      memoryCostMicroUsd: 30,
+    });
+    expect(out.groups.at(-1)).toMatchObject({
+      kind: 'others',
+      totals: { calls: 2, costMicroUsd: 50, memoryCalls: 2, memoryCostMicroUsd: 50 },
+    });
   });
 
   it('names the groups that cost most, then made most calls, then by key; the rest are one group', () => {

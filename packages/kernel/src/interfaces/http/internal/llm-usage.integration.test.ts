@@ -255,6 +255,75 @@ describe.runIf(DATABASE_URL !== undefined)(
       expect(await end(second)).toMatchObject({ status: 'failed' });
     });
 
+    // E4-1b: the entry agent's memory learns in the background, often while a Turn runs.
+    it('credits the memory’s calls to no Turn, and neither its answers nor its refusals say how a Turn went', async () => {
+      const workspaceId = await adminInsertWorkspace('llm-usage-route-memory-test');
+      const principalId = await adminInsertPrincipal(workspaceId);
+      const sessionId = await insertSession(workspaceId, principalId);
+      const jti = await issueTestHandle(workspaceId, principalId, sessionId);
+      app = Fastify();
+      await registerLlmUsageRoutes(app, { pool });
+      const report = async (overrides: Partial<LlmUsageRecord>) => {
+        const res = await app?.inject({
+          method: 'POST',
+          url: '/internal/llm-usage',
+          payload: [
+            {
+              workspaceId,
+              sessionId,
+              jti,
+              requestId: randomUUID(),
+              provider: 'example-provider',
+              model: 'example-model',
+              inputTokens: 100,
+              outputTokens: 50,
+              startedAt: new Date().toISOString(),
+              status: 'completed',
+              ...overrides,
+            } satisfies LlmUsageRecord,
+          ],
+        });
+        expect(res?.json()).toMatchObject({ ok: true, result: { inserted: 1 } });
+      };
+      const refused = {
+        status: 'refused',
+        refusalScope: 'workspace_daily_cost',
+        inputTokens: 0,
+        outputTokens: 0,
+      } as const;
+      const end = (turnId: string) =>
+        withWorkspace(pool, { workspaceId, principalId }, (client) =>
+          endTurn(client, workspaceId, turnId, 'completed'),
+        );
+      const pause = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+      // The Turn's only call is refused; the memory's, begun before the budget ran out, answers.
+      const first = await startRunningTurn(workspaceId, principalId);
+      await pause();
+      await report(refused);
+      await report({ purpose: 'memory' });
+      expect(await end(first)).toMatchObject({ status: 'failed' });
+
+      // The memory's calls are refused; the Turn made none of its own.
+      const second = await startRunningTurn(workspaceId, principalId);
+      await pause();
+      await report({ ...refused, purpose: 'memory' });
+      expect(await end(second)).toMatchObject({ status: 'completed' });
+
+      const rows = await withWorkspace(pool, { workspaceId, principalId }, (client) =>
+        client.query<{ turn_id: string | null; status: string; purpose: string | null }>(
+          `select turn_id, status, purpose from llm_usage where workspace_id = $1
+            order by started_at, purpose nulls first`,
+          [workspaceId],
+        ),
+      );
+      expect(rows.rows).toEqual([
+        { turn_id: first, status: 'refused', purpose: null },
+        { turn_id: null, status: 'completed', purpose: 'memory' },
+        { turn_id: null, status: 'refused', purpose: 'memory' },
+      ]);
+    });
+
     // R-68 (L1-11): usage still queued in llm-proxy for a workspace that has since been purged
     // used to fail the whole POST with a foreign-key error (23503) — forever, for every workspace
     // in the batch. Now that group is acknowledged as rejected and the others are recorded.

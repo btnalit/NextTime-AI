@@ -598,7 +598,7 @@ flowchart TB
 | host-bridge | `AgentRuntime` 接口（`start / prompt / stop` + 平台事件词表）与 agent-host 的内部 RPC；把 pi 事件翻译为平台事件后发布 | 无 |
 | connections | `request_connection` 卡片、门实例注册、清单导入草稿、`connect_gatekeeper` 授权；写平台元本体 | Gatekeeper 实例、连接请求 |
 | gatekeeper-registry | `describe_operations` 缓存；健康 | 元数据 |
-| llm-usage | 接收 `llm-proxy` 上报的用量，按 Task / Turn 记账；配额判定（I18）；provider 配置的发布 | LlmUsage / Quota |
+| llm-usage | 接收 `llm-proxy` 上报的用量，按 Task / Turn 记账（入口 agent 后台的记忆学习不归 Turn，以 `purpose` 单列，照常计入每日上限）；配额判定（I18）；provider 配置的发布 | LlmUsage / Quota |
 | mcp | MCP TS SDK；工具 = capability 投影；Semantica 工具名契约 | 无 |
 | explorer-contract | 实现 Semantica Explorer 的 Graph / Decision / Lineage 端点（§9.5） | 无 |
 | audit | append-only；`reconstruct`；PROV-O 导出 | AuditRecord |
