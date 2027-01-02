@@ -1475,6 +1475,8 @@
 - **E4-1a 第一片**（#2056）：平台凭据规则在 `@nexttime/shared/redaction`，内核从 `substrate/redaction`、`governance/redaction` 照旧引用；第二片等上游 0.16.2。
 - **GO19b-2 第一片**（#2052，goal 0031、governance 0052）：平台来源的动作请求由数据库把关，计划里的操作步由内核钉住定义摘要；推进器还不执行，第二片要和它随同一版发出。
 - **GO19b-2 第二片**（#2058）：推进器执行目标里的操作步（平台替请求人提出动作，无 Worker），重做已跑过的动作只重新验收；入口等 GO19b-4 打开。
+- **GO19b-3**（#2061，worker 0018、goal 0032）：实际做成的样子见 `docs/procedure-steps-in-goals-design-2026-12-22.md` §12 末尾；这两个迁移之前发布的流程版本没有记下定义，要发布新版本才能生成带操作步的目标。没写 `dependsOn` 时等哪些步骤，内核和控制台同用 `@nexttime/shared` 的 `procedureDefaultDependsOn`（GO19b-4 第一片，#2064）。
+- **遗留 1281 运行层的两个代理**（#2063）：worker-supervisor 或 agent-host 多发一种 docker 请求时，规则文件、请求表（`requests.txt`）和守卫的表要一起加。
 - **E4-1b**（#2046，llm-usage 0006）：头名从 `@nexttime/shared` 的 `MODEL_CALL_PURPOSE_HEADER` 取，E4-1a 不另写一份；E4-3 打开 staging 的记忆时，`scripts/staging-rehearsal.sh` 的真实用量统计要排除 `purpose = 'memory'` 的行。
 - **遗留 1164 片 2**（#2060，core 0076）：平台服务的日志要平台管理员在门实例上点名才读得到，默认都不给；门的心跳里 `logScope` 被旧内核回 400 时只去掉这一项重发一次。
 - **GO19b-1**（#2047）：操作步与 `request_action` 共用的受治理请求函数已抽出（`raiseGovernedRequest`），平台来源还没有调用方；参数带遮蔽标记时不建请求。
