@@ -11,10 +11,9 @@ import {
   type TriggerRunSkipReason,
   type TriggerSchedule,
   type TriggerWire,
-  visibleText,
 } from '@nexttime/shared';
 import type { ErrorOverrides } from './errors.js';
-import { clipMiddle, formatDateTime, redactSensitive } from './format.js';
+import { formatDateTime, redactSensitive } from './format.js';
 import { parameterRows, planSourceParameterText } from './goals.js';
 import type { Translate } from './i18n.js';
 import type { ChatMessage } from './ws-client.js';
