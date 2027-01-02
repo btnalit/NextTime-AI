@@ -35,6 +35,7 @@ import {
   repeatedTopics,
   reviewNoteTopics,
   reviewRounds,
+  saveReadings,
   saveActs,
   softJobRun,
   softJobsFailed,
@@ -61,6 +62,7 @@ const cfg = {
   },
   docBudgets: { 'docs/STATUS.md': { ceiling: 1000, target: 500 } },
   goals: { speedDays: 7, qualityDays: 14 },
+  usage: { contextLine: 150_000, overLineHours: 20, loopSharePercentMax: 5, itemOverMedianPercent: null, residentRoles: ['seat:pi'], allocation: {} },
   legacy: { tierRequiredFromId: 821, foundRequiredFromId: 1189, inStageWipCap: 2, weeklyNewP3Soft: 2, parkedExpiryDays: 30, grandfathered: {} },
 };
 const NOW = Date.parse('2026-11-27T06:00:00Z');
@@ -1454,9 +1456,12 @@ test('loop-changes: a reading that was not read is no conclusion', () => {
   }
 });
 
+const USAGE = ['2026-11-24', '2026-11-25', '2026-11-26']
+  .map((day, i) => JSON.stringify({ at: `${day}T10:00Z`, role: 'seat:pi', session: 's1', since: '2026-11-23T10:00Z', model: 'm', effort: 'high', cache_read: 1000 * (i + 1), cache_write: 0, input: 0, output: 0, context_used: 5 }))
+  .join('\n');
 test('loop-changes: every reading a row can name is one this report gives numbers for', () => {
   const found = '| 1190 | x（发现于 主机 2026-11-25） | P2 | lane | 开放 |';
-  const findings = withChanges([CHANGE], { ciMinutes: [60, 50], legacy: rows(found) });
+  const findings = withChanges([CHANGE], { ciMinutes: [60, 50], legacy: rows(found), usageSnapshots: USAGE, verdictTimes: [{ seat: 'pi', at: '2026-11-25T12:00:00Z' }] });
   const given = (reading) => findings.find((f) => f.key === reading)?.values ?? {};
   for (const [reading, fields] of Object.entries(READINGS).filter(([r]) => r !== 'loop-changes')) {
     assert.deepEqual(Object.keys(given(reading)).sort(), [...Object.keys(fields), 'samples'].sort(), reading);
@@ -1534,4 +1539,41 @@ test('ci-minutes: how long the jobs ran that CI can leave out; the others, skipp
   assert.deepEqual(line({ ciMinutes: [] }).values, { samples: 0, 'per-pull': undefined });
   assert.equal(line({ ciMinutesUnread: true }).level, 'no-sample');
   assert.equal(line({}), undefined);
+});
+
+test('usage: what was merged and judged between the two snapshots is what the tokens are divided by', () => {
+  const verdictTimes = ['2026-11-24T10:00:00Z', '2026-11-24T10:01:00Z', '2026-11-26T10:00:00Z', '2026-11-26T10:01:00Z'].map((at) => ({ seat: 'pi', at }));
+  const of = (key, over) => find(withChanges([CHANGE], { usageSnapshots: USAGE, verdictTimes, ...over }), key);
+  assert.deepEqual(of('usage-verdict').values, { samples: 2, tokens: 1000 });
+  assert.equal(of('usage-verdict', { noteTopicsTruncated: true }).level, 'no-sample');
+  assert.equal(of('usage-item', { mergedPulls: undefined }).level, 'no-sample');
+  assert.equal(of('usage-item', { mergedPullsReach: Date.parse('2026-11-26T00:00:00Z') }).level, 'no-sample'); // the list begins after the first snapshot
+  assert.equal(of('usage', { usageSnapshots: null }).level, 'no-sample');
+  assert.equal(of('usage-item', { usageSnapshots: undefined }), undefined); // not asked for
+});
+
+test('stage-scope: work that comes back claims its standing id', () => {
+  const pull = (number, body) => ({ number, title: 'fix(ci): x', body, user: { type: 'User' } });
+  const open = [pull(70, '认领：weekly-maintenance'), pull(71, '认领：deps-security'), pull(72, '认领：something-else')];
+  const of = (standingWork) => assess(quiet({ openPulls: open, cfg: { ...cfg, standingWork } })).filter((f) => f.key.startsWith('stage-scope:')).map((f) => f.key);
+  assert.deepEqual(of(['weekly-maintenance', 'deps-security']), ['stage-scope:72']);
+  assert.deepEqual(of(undefined), ['stage-scope:70', 'stage-scope:71', 'stage-scope:72']);
+});
+
+test('saveReadings: a day has one entry, the days stay in order, and a file that is something else is left alone', () => {
+  const file = path.join(mkdtempSync(path.join(tmpdir(), 'readings-')), 'readings.json');
+  const findings = (samples) => [{ key: 'goal-speed', values: { samples, minutes: undefined } }, { key: 'merged-without-review-gate:9', values: { pulls: 1 } }, { key: 'docs' }];
+  saveReadings(file, '2026-11-27', findings(1));
+  saveReadings(file, '2026-11-26', findings(2));
+  saveReadings(file, '2026-11-27', findings(3));
+  const read = () => JSON.parse(readFileSync(file, 'utf8'));
+  assert.deepEqual(read(), [
+    { day: '2026-11-26', readings: { 'goal-speed': { samples: 2 }, 'merged-without-review-gate': { pulls: 1 } } },
+    { day: '2026-11-27', readings: { 'goal-speed': { samples: 3 }, 'merged-without-review-gate': { pulls: 1 } } },
+  ]);
+  for (const other of ['{"acts":{}}', '[1]', 'not json']) {
+    writeFileSync(file, other);
+    assert.throws(() => saveReadings(file, '2026-11-28', findings(1)));
+    assert.equal(readFileSync(file, 'utf8'), other);
+  }
 });

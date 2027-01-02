@@ -1,4 +1,8 @@
-import { LLM_USAGE_DAILY_MAX_GROUPS, type LlmUsageFiguresWire } from '@nexttime/shared';
+import {
+  LLM_USAGE_DAILY_MAX_GROUPS,
+  type LlmUsageFiguresWire,
+  type LlmUsagePurpose,
+} from '@nexttime/shared';
 import type { PoolClient } from 'pg';
 import { REFUSED_USAGE_STATUS } from './service.js';
 
@@ -16,6 +20,8 @@ import { REFUSED_USAGE_STATUS } from './service.js';
  * integers, so a day's groups add up to the day exactly; `toFigures` turns them into dollars.
  */
 
+const MEMORY_PURPOSE = 'memory' satisfies LlmUsagePurpose;
+
 /** What one read splits a workspace's days by: the person each call was made for (its Handle's
  *  `on_behalf_of`, which governance 0001 keeps from changing), provider and model, the scheduled
  *  task whose run started the goal the call worked for (C-006 TR4c), or nothing. */
@@ -29,6 +35,10 @@ export interface DailyUsageCounts {
   readonly outputTokens: number;
   readonly costMicroUsd: number;
   readonly unpricedCalls: number;
+  /** E4-1b: how much of `calls` and `costMicroUsd` was the entry agents' background memory
+   *  learning (`llm_usage.purpose`). */
+  readonly memoryCalls: number;
+  readonly memoryCostMicroUsd: number;
 }
 
 /** One `(day, group)` cell as `readDailyUsageRows` reads it. The identity columns are those of
@@ -58,6 +68,8 @@ interface DailyUsageSqlRow {
   output_tokens: string;
   cost_micro_usd: string;
   unpriced_calls: string;
+  memory_calls: string;
+  memory_cost_micro_usd: string;
 }
 
 /** The window's first and last UTC day for `days` days ending today, by the database's clock
@@ -146,14 +158,17 @@ export async function readDailyUsageRows(
             coalesce(sum(u.input_tokens), 0)::text as input_tokens,
             coalesce(sum(u.output_tokens), 0)::text as output_tokens,
             coalesce(sum(round(u.cost_usd * 1000000)), 0)::bigint::text as cost_micro_usd,
-            count(*) filter (where u.status <> $4 and u.cost_usd is null)::text as unpriced_calls
+            count(*) filter (where u.status <> $4 and u.cost_usd is null)::text as unpriced_calls,
+            count(*) filter (where u.status <> $4 and u.purpose = $5)::text as memory_calls,
+            coalesce(sum(round(u.cost_usd * 1000000)) filter (where u.purpose = $5), 0)::bigint::text
+              as memory_cost_micro_usd
        from llm_usage u
        ${columns.joins}
       where u.workspace_id = $1
         and u.started_at >= ($2::date)::timestamp at time zone 'utc'
         and u.started_at < ($3::date + 1)::timestamp at time zone 'utc'
       group by 1${columns.group}`,
-    [workspaceId, window.from, window.to, REFUSED_USAGE_STATUS],
+    [workspaceId, window.from, window.to, REFUSED_USAGE_STATUS, MEMORY_PURPOSE],
   );
   return result.rows.map((row) => ({
     day: row.day,
@@ -169,6 +184,8 @@ export async function readDailyUsageRows(
     outputTokens: Number(row.output_tokens),
     costMicroUsd: Number(row.cost_micro_usd),
     unpricedCalls: Number(row.unpriced_calls),
+    memoryCalls: Number(row.memory_calls),
+    memoryCostMicroUsd: Number(row.memory_cost_micro_usd),
   }));
 }
 
@@ -192,6 +209,8 @@ const ZERO: DailyUsageCounts = {
   outputTokens: 0,
   costMicroUsd: 0,
   unpricedCalls: 0,
+  memoryCalls: 0,
+  memoryCostMicroUsd: 0,
 };
 
 function add(a: DailyUsageCounts, b: DailyUsageCounts): DailyUsageCounts {
@@ -202,6 +221,8 @@ function add(a: DailyUsageCounts, b: DailyUsageCounts): DailyUsageCounts {
     outputTokens: a.outputTokens + b.outputTokens,
     costMicroUsd: a.costMicroUsd + b.costMicroUsd,
     unpricedCalls: a.unpricedCalls + b.unpricedCalls,
+    memoryCalls: a.memoryCalls + b.memoryCalls,
+    memoryCostMicroUsd: a.memoryCostMicroUsd + b.memoryCostMicroUsd,
   };
 }
 
@@ -213,6 +234,8 @@ export function toFigures(counts: DailyUsageCounts): LlmUsageFiguresWire {
     outputTokens: counts.outputTokens,
     costUsd: counts.costMicroUsd / 1_000_000,
     unpricedCalls: counts.unpricedCalls,
+    memoryCalls: counts.memoryCalls,
+    memoryCostUsd: counts.memoryCostMicroUsd / 1_000_000,
   };
 }
 

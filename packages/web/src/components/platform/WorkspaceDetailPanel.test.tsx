@@ -296,6 +296,8 @@ describe('WorkspaceDetailPanel', () => {
       costUsd: 1.5,
       calls: 1200,
       unpricedCalls: 0,
+      memoryCalls: 0,
+      memoryCostUsd: 0,
     };
     const shown = async (answer: () => unknown, text: string) => {
       const { unmount } = renderPanel(

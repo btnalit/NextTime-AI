@@ -19,6 +19,8 @@ function figures(overrides: Partial<LlmUsageFiguresWire> = {}): LlmUsageFiguresW
     outputTokens: 0,
     costUsd: 0,
     unpricedCalls: 0,
+    memoryCalls: 0,
+    memoryCostUsd: 0,
     ...overrides,
   };
 }
@@ -115,6 +117,46 @@ describe('UsageTrend', () => {
 
     fireEvent.mouseLeave(bars[1] as HTMLElement);
     expect(screen.getByTestId('usage-figures-cost').textContent).toBe('$3.75');
+  });
+
+  // E4-1b: the entry agents' background memory learning, out of the figures it is part of.
+  it('names memory learning apart where there was any, in the readout and the table of days', async () => {
+    const learned = [
+      { memoryCalls: 1, memoryCostUsd: 0.1 },
+      {},
+      { memoryCalls: 2, memoryCostUsd: 0.2 },
+    ];
+    const http = scripted(() =>
+      workspaceRead({
+        days: workspaceRead().days.map((day, index) => ({ ...day, ...learned[index] })),
+      }),
+    );
+    render(<UsageTrend http={http} scope="workspace" testId="usage" />);
+    const bars = within(await screen.findByTestId('usage-chart')).getAllByRole('button');
+
+    // Part of the totals, not added to them.
+    expect(screen.getByTestId('usage-figures-cost').textContent).toBe('$3.75');
+    expect(screen.getByTestId('usage-figures-calls').textContent).toBe('10');
+    expect(screen.getByTestId('usage-figures-memory').textContent).toBe('$0.30 · 3 次');
+    fireEvent.mouseEnter(bars[0] as HTMLElement);
+    expect(screen.getByTestId('usage-figures-memory').textContent).toBe('$0.10 · 1 次');
+    fireEvent.mouseLeave(bars[0] as HTMLElement);
+    // A day without any keeps the figure and the line that explains it: the chart under them must not
+    // move while the pointer is on it.
+    fireEvent.mouseEnter(bars[1] as HTMLElement);
+    expect(screen.getByTestId('usage-figures-memory').textContent).toBe('$0.00 · 0 次');
+    expect(screen.getByTestId('usage-memory-note').textContent).toContain('也计入日成本上限');
+
+    const table = screen.getByTestId('usage-table');
+    expect(table.textContent).toContain('其中记忆学习');
+    expect(screen.getByTestId('usage-day-2026-12-11').textContent).toContain('$0.20 · 2 次');
+  });
+
+  it('says nothing of memory learning when there was none', async () => {
+    render(<UsageTrend http={scripted(() => workspaceRead())} scope="workspace" testId="usage" />);
+    await screen.findByTestId('usage-chart');
+    expect(screen.queryByTestId('usage-figures-memory')).toBeNull();
+    expect(screen.getByTestId('usage').textContent).not.toContain('记忆学习');
   });
 
   it('draws calls instead of cost when asked, on the same days', async () => {

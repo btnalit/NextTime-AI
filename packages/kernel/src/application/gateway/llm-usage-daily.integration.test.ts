@@ -85,6 +85,8 @@ interface Call {
   /** USD; `null` for a model without a price. */
   readonly cost?: number | null;
   readonly refused?: boolean;
+  /** E4-1b: the entry agent's memory learning in the background. */
+  readonly memory?: boolean;
 }
 
 describe.runIf(DATABASE_URL !== undefined)('daily LLM usage reads (integration)', () => {
@@ -224,11 +226,11 @@ describe.runIf(DATABASE_URL !== undefined)('daily LLM usage reads (integration)'
           await client.query(
             `insert into llm_usage (
                workspace_id, session_id, jti, provider, model, input_tokens, output_tokens,
-               cost_usd, started_at, finished_at, status, request_id, refusal_scope
+               cost_usd, started_at, finished_at, status, request_id, refusal_scope, purpose
              ) values ($1, $2, $3, $4, $5, $6, $7, $8,
                        ((now() at time zone 'utc')::date + $9::int)::timestamp at time zone 'utc'
                          + make_interval(secs => $10),
-                       now(), $11, $12, $13)`,
+                       now(), $11, $12, $13, $14)`,
             [
               inWorkspace,
               handle.sessionId,
@@ -243,6 +245,7 @@ describe.runIf(DATABASE_URL !== undefined)('daily LLM usage reads (integration)'
               refused ? 'refused' : 'completed',
               randomUUID(),
               refused ? 'workspace_daily_cost' : null,
+              call.memory ? 'memory' : null,
             ],
           );
         }
@@ -273,13 +276,14 @@ describe.runIf(DATABASE_URL !== undefined)('daily LLM usage reads (integration)'
     );
     strangerId = await insertPrincipal(otherWorkspaceId, 'human', 'owner', 'Stranger');
 
-    // Today: alice — two priced calls on model-a, one unpriced on model-b, one refused; the
-    // evaluation account — one priced call on model-b; the owner — one priced call.
+    // Today: alice — two priced calls on model-a, the second her agent's memory learning; one
+    // unpriced on model-b; one refused, for memory too. The evaluation account — one priced call
+    // on model-b; the owner — one priced call.
     await record(workspaceId, aliceId, [
       { day: 0, cost: 0.5, input: 1000, output: 100 },
-      { day: 0, cost: 0.25 },
+      { day: 0, cost: 0.25, memory: true },
       { day: 0, model: 'model-b', cost: null },
-      { day: 0, refused: true },
+      { day: 0, refused: true, memory: true },
     ]);
     await record(workspaceId, evaluationId, [{ day: 0, model: 'model-b', cost: 1.5 }]);
     await record(workspaceId, ownerId, [{ day: 0, cost: 0.125 }]);
@@ -320,10 +324,20 @@ describe.runIf(DATABASE_URL !== undefined)('daily LLM usage reads (integration)'
       outputTokens: 100 + 10 + 10 + 10 + 10,
       costUsd: 0.5 + 0.25 + 1.5 + 0.125,
       unpricedCalls: 1,
+      // Her agent's memory learning, out of the figures above; the refused call is neither.
+      memoryCalls: 1,
+      memoryCostUsd: 0.25,
       groups: [],
     });
     // A day without calls is there, all 0.
-    expect(out.days[0]).toMatchObject({ calls: 0, refusedCalls: 0, costUsd: 0, unpricedCalls: 0 });
+    expect(out.days[0]).toMatchObject({
+      calls: 0,
+      refusedCalls: 0,
+      costUsd: 0,
+      unpricedCalls: 0,
+      memoryCalls: 0,
+      memoryCostUsd: 0,
+    });
     // Nothing from forty days ago or the other workspace.
     const windowCost = out.days.reduce((total, day) => total + day.costUsd, 0);
     expect(windowCost).toBeCloseTo(2.375 + 0.75 + 0.5, 9);
@@ -368,7 +382,10 @@ describe.runIf(DATABASE_URL !== undefined)('daily LLM usage reads (integration)'
       calls: 5,
       refusedCalls: 1,
       unpricedCalls: 1,
+      memoryCalls: 1,
+      memoryCostUsd: 0.25,
     });
+    expect(out.groups[1]).toMatchObject({ memoryCalls: 0, memoryCostUsd: 0 });
     expect(out.groups[0]?.costUsd).toBeCloseTo(0.5 + 0.25 + 0.75 + 0.5, 9);
     expect(out.groups[1]).toMatchObject({
       kind: 'member',
