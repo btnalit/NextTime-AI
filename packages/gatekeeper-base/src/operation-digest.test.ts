@@ -52,6 +52,37 @@ describe('operationDefinitionDigest (legacy K)', () => {
     expect(operationDefinitionDigest(roundTripped)).toBe(digest);
   });
 
+  it('stays the one it is: a published Procedure keeps it for as long as its version lives (GO19b-4)', () => {
+    // Written out, not computed: since GO19b-3 (worker/0018) publishing a Procedure records the
+    // digest of each Operation it calls, and a goal made from it runs only while the published
+    // definition still has that digest. A change to what the digest covers, or how, makes every such
+    // Procedure "changed" on the day it is installed, until somebody publishes each again — and every
+    // approved request and gate that holds an older digest differ too. If one of these has to change,
+    // that is what the release notes must say.
+    expect(operationDefinitionDigest(httpOp())).toBe(
+      'sha256:05cb927fa046bf66a0a279b47bb085bc4aa5ce320c9db791b3dcdd35fad7249d',
+    );
+    expect(
+      operationDefinitionDigest(
+        httpOp({
+          name: 'service.restart',
+          binding: {
+            kind: 'ssh',
+            command_pattern: '^systemctl restart [a-z-]+$',
+            command_template: 'systemctl restart {unit}',
+          },
+          params_schema: {
+            type: 'object',
+            properties: { unit: { type: 'string' } },
+            required: ['unit'],
+          },
+          result_mapping: undefined,
+          reversibility: true,
+        }),
+      ),
+    ).toBe('sha256:019aecfae2089ff476f6293e8b0005309cc9ede166fac36c3f442a4724478772');
+  });
+
   it('ignores the governance-only fields, and keys no schema declares', () => {
     const digest = operationDefinitionDigest(httpOp());
     for (const overrides of [

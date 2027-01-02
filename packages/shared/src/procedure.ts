@@ -43,9 +43,9 @@ import { OUTPUT_MAX_CHARS, StepOutputSchemaSchema, isOutputJsonValue } from './o
  * ({@link PROCEDURE_PARAMS_SOURCE}, declared by the Procedure's `parameters` schema) instead of an
  * earlier step's output; a `verify` step may carry a structured `check` (an acceptance check the
  * platform makes). All optional: a Procedure without them makes a plan of its `worker` steps, each
- * after the one before, and its `verify` steps become checks the requester confirms. GO19 (docs/
- * procedure-steps-in-goals-design-2026-12-22.md §11): an `operation` or `approval` step carries what
- * the same kind of plan step does, all optional too. Nobody can write those fields yet
+ * after the one before ({@link procedureDefaultDependsOn}), and its `verify` steps become checks the
+ * requester confirms. GO19 (docs/procedure-steps-in-goals-design-2026-12-22.md §11): an `operation`
+ * or `approval` step carries what the same kind of plan step does, all optional too. Nobody can write those fields yet
  * ({@link ProposedProcedureStepSchema}), and no entry makes a plan of such a Procedure yet: both open
  * with GO19b-4. What a Procedure expands to, and what it cannot, is the kernel's
  * `application/goal/from-procedure.ts`.
@@ -212,6 +212,25 @@ type FieldsOf<K extends ProcedureStep['kind']> = Exclude<
 export function saysPlanFields(step: ProcedureStep): boolean {
   const fields: readonly string[] = TEMPLATE_FIELDS[step.kind];
   return fields.some((field) => (step as Record<string, unknown>)[field] !== undefined);
+}
+
+/** What the plan step a Procedure step becomes (`key`, with its `bindings`) waits for when the step
+ *  says no `dependsOn`: the plan step before it, then the earlier ones its bindings take from, in
+ *  their order — so a step that takes from one before a checkpoint waits for the checkpoint too,
+ *  without its author writing both. `earlier`: the keys of the plan steps made before it, in order;
+ *  a binding from any other step adds nothing, and the plan's check says what is wrong with it. The
+ *  kernel makes the plan by it, and the console shows it. */
+export function procedureDefaultDependsOn(
+  step: {
+    readonly key: string;
+    readonly bindings?: readonly { readonly from: string }[] | undefined;
+  },
+  earlier: readonly string[],
+): string[] {
+  const from = (step.bindings ?? [])
+    .map((binding) => binding.from)
+    .filter((key) => key !== step.key && earlier.includes(key));
+  return [...new Set([...earlier.slice(-1), ...from])];
 }
 
 /** S11 GO5d-2: whether a Procedure says anything of the goal plan it makes — parameters, or a step

@@ -86,6 +86,9 @@ const SITE: OutputSchema = {
 };
 const HOSTS: OutputSchema = { type: 'object', properties: { host: { type: 'string' } } };
 
+/** Synthetic — `.gitleaks.toml` allows fixtures spelled out from the alphabet. */
+const FAKE = 'abcdefghijklmnopqrstuvwxyz0123';
+
 const REPUBLISH =
   'is no longer published in the definition this version of the Procedure was published with — publish a new version of the Procedure to call the one published now';
 
@@ -504,8 +507,8 @@ describe.runIf(DATABASE_URL !== undefined)(
           [
             work({ key: 'scan', outputSchema: HOSTS }),
             approval,
+            // It names nothing to wait for: the checkpoint, and the step it takes from (GO19b-4).
             act({
-              dependsOn: ['scan', 'step-2'],
               params: undefined,
               bindings: [
                 { to: 'site', from: '$params', path: 'site' },
@@ -527,6 +530,7 @@ describe.runIf(DATABASE_URL !== undefined)(
             kind: 'operation',
             operation: { gatekeeperId, name: replace, digest },
             params: { site: 'main' },
+            dependsOn: ['step-2', 'scan'],
           },
         ]);
         await call('confirm_goal', { goalRunId, revision: 1 });
@@ -626,6 +630,42 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(await makesGoal(made)).toBe(false);
         expect(await problemsOf('propose_goal', proposal(made))).toEqual([
           expect.stringMatching(/does not record which definition .* publish a new version/),
+        ]);
+      });
+
+      it('of a definition that cannot be read is refused until the Operation is published again, then the Procedure (GO19b-4)', async () => {
+        await raw(
+          `update objects set properties = jsonb_set(properties, '{binding}', '{"kind":"gone"}')
+            where workspace_id = $1 and object_type = 'Operation' and identity_key->>'name' = $2`,
+          [workspaceId, replace],
+        );
+        const byHand = [work(), act({ params: undefined })];
+        const made = await procedure(byHand);
+        // Apart from a version published before this was recorded, which has nothing at all.
+        expect((await stored(made)).pinnedOperations).toEqual([]);
+        expect(made.published).toMatchObject({ operations: [] });
+        expect(await makesGoal(made)).toBe(false);
+        const unread = [
+          expect.stringMatching(
+            /since the published one could not be read — publish a corrected definition of the Operation, then a new version of the Procedure$/,
+          ),
+        ];
+        expect(await problemsOf('propose_goal', proposal(made))).toEqual(unread);
+        // The Procedure alone is not what is wrong.
+        const again = await procedure(byHand, { procedureId: made.procedureId });
+        expect(await problemsOf('propose_goal', proposal(again))).toEqual(unread);
+
+        await publish(operation(replace, V2));
+        const next = await procedure(byHand, { procedureId: made.procedureId });
+        await propose(next);
+        // One made before the definition broke: what to do is said the same way.
+        await raw(
+          `update objects set properties = jsonb_set(properties, '{binding}', '{"kind":"gone"}')
+            where workspace_id = $1 and object_type = 'Operation' and identity_key->>'name' = $2`,
+          [workspaceId, replace],
+        );
+        expect(await problemsOf('propose_goal', proposal(next))).toEqual([
+          `step "step-2": operation: the published definition of "${replace}" cannot be read — publish a corrected definition of the Operation`,
         ]);
       });
     });
@@ -734,6 +774,48 @@ describe.runIf(DATABASE_URL !== undefined)(
             [workspaceId, trigger.id],
           ),
         ).toEqual([{ failure: 'plan_refused' }]);
+      });
+
+      it('fails `operation_changed` when one definition changed and another Operation is gone (GO19b-4)', async () => {
+        const gone = `${replace}-gone`;
+        await publish(operation(gone));
+        // The one that is gone comes first: which problem is met first does not decide.
+        const made = await procedure([act({ operationName: gone }), act()]);
+        const trigger = await call<{ id: string; nextRunAt: string }>(
+          'create_trigger',
+          scheduled(made),
+        );
+        await publish(operation(replace, V2));
+        await as(ownerId, (client) =>
+          deprecateOperation(client, workspaceId, { gatekeeperId, name: gone }),
+        );
+        await fireDueTrigger(
+          { pool },
+          { workspaceId, triggerId: trigger.id, createdBy: ownerId },
+          { now: new Date(trigger.nextRunAt) },
+        );
+        expect(
+          await raw(
+            'select failure from trigger_runs where workspace_id = $1 and trigger_id = $2',
+            [workspaceId, trigger.id],
+          ),
+        ).toEqual([{ failure: 'operation_changed' }]);
+      });
+
+      it('is not made when the plan would carry a suspected credential, though the Procedure was published (GO19b-4)', async () => {
+        // Nothing in it speaks of a plan, so publishing asked its reviewer only.
+        const made = await procedure([
+          work(),
+          { kind: 'approval', description: `Go on with Bearer ${FAKE}?` },
+        ]);
+        const count = () =>
+          raw('select count(*)::int as n from triggers where workspace_id = $1', [workspaceId]);
+        const before = await count();
+        const refused = await refusal(call('create_trigger', scheduled(made)));
+        expect(refused).toMatchObject({ status: 400, code: 'credentials_in_text' });
+        expect(JSON.stringify(refused)).toContain('plan.steps.1.prompt');
+        expect(JSON.stringify(refused)).not.toContain(FAKE);
+        expect(await count()).toEqual(before);
       });
     });
 

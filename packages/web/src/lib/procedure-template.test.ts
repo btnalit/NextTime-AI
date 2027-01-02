@@ -4,6 +4,7 @@ import type { Translate } from './i18n.js';
 import {
   parsedProcedureSteps,
   procedureBindingIssue,
+  procedureDependencySentence,
   procedurePlanPlaces,
   procedureTemplateProblemText,
   procedureWorkersByKey,
@@ -29,8 +30,8 @@ describe('procedureTemplateProblemText (UX acceptance of #722, P2-1)', () => {
       /^步骤 scan 的第 1 个绑定：取自启动参数，但这个流程没有声明启动参数$/,
     ],
     [
-      'the plan it makes: step "apply": bindings[1]: takes from step "scan", which this step does not depend on — add it to dependsOn',
-      /^步骤 apply 的第 2 个绑定：取自步骤 scan，但这一步不等它完成：要把它加进「要等的步骤」（JSON 里的 dependsOn）$/,
+      'the plan it makes: step "apply": bindings[1]: takes from step "scan", which this step does not depend on — add it to dependsOn, beside every other step this one has to wait for: a step that says dependsOn waits for those alone',
+      /^步骤 apply 的第 2 个绑定：取自步骤 scan，但这一步不等它完成：要把它加进「要等的步骤」（JSON 里的 dependsOn），连同这一步还要等的其他步骤；写了就只等写上的，不再自动等上一步$/,
     ],
     // Legacy 455: a step the plan does not have, or the step itself, is said first.
     [
@@ -129,6 +130,42 @@ describe('procedureTemplateProblemText (UX acceptance of #722, P2-1)', () => {
   });
 });
 
+describe('procedurePlanPlaces (GO19b-4)', () => {
+  const worker = (key: string, fields: Record<string, unknown> = {}) => ({
+    kind: 'worker',
+    definitionId: 'wd',
+    version: 1,
+    key,
+    ...fields,
+  });
+  const takes = (...from: string[]) => ({
+    bindings: from.map((key, at) => ({ to: `f${at}`, from: key, path: 'x' })),
+  });
+  const sentences = (...raw: unknown[]) =>
+    [...procedurePlanPlaces(parsedProcedureSteps(raw))].map(
+      ([index, place]) => `${index} ${procedureDependencySentence(place, zh)}`,
+    );
+
+  it('a step waits for the plan step before it, whatever its kind, and the earlier ones it takes from', () => {
+    expect(
+      sentences(
+        worker('scan'),
+        { kind: 'verify', description: 'It is up.' },
+        { kind: 'approval', description: 'Go on?' },
+        { kind: 'operation', gatekeeperId: 'g', operationName: 'cert.replace', ...takes('scan') },
+        worker('report', takes('$params', 'step-4', 'scan', 'later', 'report')),
+        worker('later', { dependsOn: ['scan'], ...takes('scan') }),
+      ),
+    ).toEqual([
+      '0 最先开始',
+      '2 等上一步 scan 完成后开始',
+      '3 等上一步 step-3 和它取值的步骤 scan 完成后开始',
+      '4 等上一步 step-4 和它取值的步骤 scan 完成后开始',
+      '5 等步骤 scan 完成后开始',
+    ]);
+  });
+});
+
 describe('procedureBindingIssue (UX acceptance of #722, P3-1)', () => {
   const PARAMETERS: OutputSchema = {
     type: 'object',
@@ -162,8 +199,11 @@ describe('procedureBindingIssue (UX acceptance of #722, P3-1)', () => {
     const self = issue({ to: 'x', from: 'apply', path: 'x' });
     expect(self).toMatch(/取自它自己/);
     expect(self).not.toMatch(/dependsOn/);
-    // apply waits for the step before it (fetch) by default, not for scan.
-    expect(issue({ to: 'x', from: 'scan', path: 'x' })).toMatch(/不等步骤 scan 完成/);
+    // apply, which takes from nothing here, waits for the step before it (fetch) by default, not for
+    // scan: what it is told says that writing dependsOn ends the default.
+    expect(issue({ to: 'x', from: 'scan', path: 'x' })).toMatch(
+      /不等步骤 scan 完成.*只等写上的，不再自动等上一步/,
+    );
     const scanFirst = procedureBindingIssue(
       { to: 'x', from: 'fetch', path: 'x' },
       { key: 'apply', dependsOn: ['fetch', 'scan'], defaulted: false },
