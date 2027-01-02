@@ -33,6 +33,7 @@ import {
   filesFromSentence,
   goalFirstAttemptAt,
   goalSteps,
+  isActionHint,
   isStepAuthorityHint,
   isStepContractHint,
   isTerminalGoalStatus,
@@ -477,7 +478,14 @@ function StepItem({
           : ''}
       </span>
 
-      {planStep ? <StepKindFields step={planStep} gateNames={gateNames} t={t} /> : null}
+      {planStep ? (
+        <StepKindFields
+          step={planStep}
+          gateNames={gateNames}
+          foreseen={hints.some(isActionHint)}
+          t={t}
+        />
+      ) : null}
 
       {workerStep?.spec ? (
         <WorkerSpecFields

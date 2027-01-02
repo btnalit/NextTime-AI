@@ -1999,7 +1999,7 @@ describe('lib/goals', () => {
 
     const unseen = hint('approval_unseen_binding', { approvalKeys: ['go'], sourceKeys: ['scan'] });
     expect(say(unseen)).toBe(
-      '检查点「go」看不到步骤「act」要用的全部参数：有的取自步骤「scan」的结果，检查点没有等它，而这个动作执行时不再问人。可以驳回，让智能体把检查点排在步骤「scan」之后。',
+      '回答检查点「go」的人看不到步骤「act」要用的全部参数：有的取自步骤「scan」的结果，检查点没有等它，而这个动作执行时不再问人。可以驳回，让智能体把检查点排在步骤「scan」之后。',
     );
     expect(say(unseen, 'revision')).toMatch(/可以在「修订计划…」里把检查点排在步骤「scan」之后。$/);
 
@@ -2074,10 +2074,10 @@ describe('lib/goals', () => {
       // About a step counted already.
       about('approval_unseen_binding', 'a'),
     ];
-    expect(planActionsSentence(plan, hints, zh)).toBe(
+    expect(planActionsSentence(plan, hints, zh)?.text).toBe(
       '计划里有 4 个动作：1 个直接执行，不再问人；2 个执行前还要审批；1 个按现在的情况不会开始',
     );
-    expect(planActionsSentence({ steps: [act('a')] }, hints.slice(0, 1), en)).toBe(
+    expect(planActionsSentence({ steps: [act('a')] }, hints.slice(0, 1), en)?.text).toBe(
       'The plan has 1 action: 1 runs without asking anyone',
     );
     expect(planActionsSentence(goalDetail().planRevision.plan, hints, zh)).toBeNull();

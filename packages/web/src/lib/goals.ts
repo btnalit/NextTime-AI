@@ -1347,7 +1347,7 @@ const PLAN_HINT: Readonly<
     const [fromZh, fromEn] = namesIn(sources);
     const one = checkpoints.length === 1;
     return [
-      `检查点${askedZh}看不到步骤「${step}」要用的全部参数：有的取自步骤${fromZh}的结果，检查点没有等${sources.length === 1 ? '它' : '它们'}，而这个动作执行时不再问人。${context === 'proposal' ? '可以驳回，让智能体' : '可以在「修订计划…」里'}把检查点排在步骤${fromZh}之后。`,
+      `回答检查点${askedZh}的人看不到步骤「${step}」要用的全部参数：有的取自步骤${fromZh}的结果，检查点没有等${sources.length === 1 ? '它' : '它们'}，而这个动作执行时不再问人。${context === 'proposal' ? '可以驳回，让智能体' : '可以在「修订计划…」里'}把检查点排在步骤${fromZh}之后。`,
       `Whoever answers ${one ? 'checkpoint' : 'checkpoints'} ${askedEn} does not see every parameter of step “${step}”: some come from ${sources.length === 1 ? 'step' : 'steps'} ${fromEn}, which the ${one ? 'checkpoint does' : 'checkpoints do'} not wait for, and nobody is asked again when the action runs. ${context === 'proposal' ? 'Turn the plan down so the agent puts' : 'Under “Revise plan…”, put'} the checkpoint after ${fromEn}.`,
     ];
   },
@@ -1483,13 +1483,28 @@ export function planHintLines(
   });
 }
 
+/** GO19b: what becomes of an operation step's action as things are: each action of a plan a person
+ *  decides on, or of a paused run, that has not started has one of these. */
+const ACTION_HINTS: ReadonlySet<PlanHint['code']> = new Set([
+  'step_operation_changed',
+  'step_operation_unavailable',
+  'step_action_needs_approval',
+  'step_action_no_other_approver',
+  'step_action_unasked',
+]);
+
+export function isActionHint(hint: PlanHint): boolean {
+  return ACTION_HINTS.has(hint.code);
+}
+
 /** GO19b: 「3 个动作：1 个直接执行，2 个执行前还要审批」 — what the actions of a proposed plan come to
- *  by the rules in force now, from its hints. `null`: no step of it acts itself. */
+ *  by the rules in force now, from its hints, and whether any runs with nobody asked. `null`: no
+ *  step of it acts itself. */
 export function planActionsSentence(
   plan: GoalPlan,
   hints: readonly PlanHint[],
   t: Translate,
-): string | null {
+): { readonly text: string; readonly unasked: boolean } | null {
   const total = plan.steps.filter((step) => step.kind === 'operation').length;
   if (total === 0) return null;
   const count = (...codes: readonly PlanHint['code'][]) =>
@@ -1507,10 +1522,13 @@ export function planActionsSentence(
     ...(asked > 0 ? [`${asked} ${asked === 1 ? 'waits' : 'wait'} for approval first`] : []),
     ...(held > 0 ? [`${held} would not start as things are`] : []),
   ];
-  return t(
-    `计划里有 ${total} 个动作：${zh.join('；')}`,
-    `The plan has ${total} ${total === 1 ? 'action' : 'actions'}: ${en.join('; ')}`,
-  );
+  return {
+    text: t(
+      `计划里有 ${total} 个动作：${zh.join('；')}`,
+      `The plan has ${total} ${total === 1 ? 'action' : 'actions'}: ${en.join('; ')}`,
+    ),
+    unasked: unasked > 0,
+  };
 }
 
 /** S11 GO8a: why confirming a proposal was refused, when its read already said so — a model the

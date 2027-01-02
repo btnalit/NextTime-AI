@@ -447,6 +447,7 @@ export function GoalDetailPage({ http, pushes, goalRunId }: GoalDetailPageProps)
           setRevising(true);
         }}
         onDone={onDone}
+        onReread={detail.reload}
         onButtonGone={() => setFocusDone(true)}
       />
       <output className="stack-s" aria-live="polite" ref={doneRef} tabIndex={-1}>

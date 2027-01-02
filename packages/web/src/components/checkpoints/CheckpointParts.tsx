@@ -255,7 +255,7 @@ export function CheckpointFollowing({ card }: { readonly card: StepApprovalDetai
         <span className="text-small text-3" data-testid="checkpoint-following-elsewhere">
           {t(
             `后面${following.actions.length > 0 ? '还' : ''}有 ${following.elsewhere} 个动作在你不能审批的门上，这里不写是什么；要了解，先问请求人 ${personName(card.requester)}。`,
-            `${following.elsewhere} ${following.actions.length > 0 ? 'more ' : ''}${following.elsewhere === 1 ? 'action waits' : 'actions wait'} for it on gates whose actions you may not approve, so what ${following.elsewhere === 1 ? 'it is' : 'they are'} is not shown; ask the requester, ${personName(card.requester)}, first.`,
+            `${following.elsewhere} ${following.actions.length > 0 ? 'more ' : ''}${following.elsewhere === 1 ? 'action waits' : 'actions wait'} for it on gates whose actions you may not approve, and ${following.elsewhere === 1 ? 'is' : 'are'} not described here; ask the requester, ${personName(card.requester)}, first.`,
           )}
         </span>
       ) : null}

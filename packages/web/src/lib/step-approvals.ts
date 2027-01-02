@@ -405,8 +405,8 @@ export function agreeingLines(
       : {
           key: 'otherwise' as const,
           text: t(
-            '同意只让计划往下走，不批准任何动作；后面需要审批的动作仍然逐个审批',
-            'Agreeing only lets the plan go on. It approves no action: any that needs approval is still approved on its own',
+            '同意只让计划往下走，不批准任何动作；后面的动作要不要审批，按审批规则决定',
+            'Agreeing only lets the plan go on and approves no action; the approval rules decide which of the later actions need approval',
           ),
         },
   ];

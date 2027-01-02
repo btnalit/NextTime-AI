@@ -60,7 +60,7 @@ describe('lib/step-approvals', () => {
     // No action behind it, more on gates the reader may not approve, or answered already.
     for (const following of [{ actions: [], elsewhere: 0 }, { actions: [], elsewhere: 2 }, null]) {
       expect(agreeingLines(following, zh).map(({ text }) => text)).toEqual([
-        '同意只让计划往下走，不批准任何动作；后面需要审批的动作仍然逐个审批',
+        '同意只让计划往下走，不批准任何动作；后面的动作要不要审批，按审批规则决定',
       ]);
     }
     expect(

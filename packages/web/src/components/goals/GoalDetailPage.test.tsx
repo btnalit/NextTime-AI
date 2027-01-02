@@ -2550,7 +2550,7 @@ describe('GoalDetailPage (S11 GO6, read-only)', () => {
     expect(steps[0]?.textContent).not.toContain('尝试');
     expect(steps[1]?.textContent).toContain('尝试 0/3');
     const act = within(steps[1] as HTMLElement).getByTestId('goal-step-operation');
-    expect(act.textContent).toContain('执行 cert.replace；确认计划不等于批准这个动作');
+    expect(act.textContent).toContain('执行 cert.replace。确认计划不等于批准它：');
     expect(act.textContent).toContain('来自步骤 fetch 输出的');
     expect(act.textContent).toContain('结果不明时平台这样核对：');
     expect(act.textContent).toContain('web-1');
