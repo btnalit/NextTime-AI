@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Runs every docker-socket-proxy of docker-compose.yml that has a rule file of its own (legacies
-// 1164, 1281) from the image compose pins, with the settings compose gives it, and sends it requests:
+// Runs every docker-socket-proxy of docker-compose.yml, each under its rule file (legacies 1164,
+// 1281), from the image compose pins, with the settings compose gives it, and sends it requests:
 //
 //   1. in front of a stand-in for the Docker Engine that only records what reaches it: every line of
 //      the requests.txt beside the rule file, and a few that one line cannot say (a second request on
@@ -196,13 +196,14 @@ function linesBefore(text, until) {
 /** What the rule file takes over from the image is what the image has: compare after a new digest. */
 function sameAsImage({ name, service, rules }) {
   const own = linesBefore(readFileSync(path.join(ROOT, rules), 'utf8'), 'frontend dockerfrontend');
+  const events = 'backend docker-events'; // the image's last before its frontend; not every rule file has it
   const theirs = linesBefore(
     docker(['run', '--rm', '--network', 'none', '--entrypoint', 'cat', service.image, TEMPLATE]),
-    'backend docker-events',
+    own.includes(events) ? 'frontend dockerfrontend' : events,
   );
   check(
     own.length > 0 && own.join('\n') === theirs.join('\n'),
-    `${name}: global, defaults and backend dockerbackend of ${rules} are not the image's own; the image has:\n${theirs.join('\n')}`,
+    `${name}: what ${rules} has before its frontend is not the image's own; the image has:\n${theirs.join('\n')}`,
   );
 }
 
@@ -254,10 +255,10 @@ async function againstStandIn(proxy) {
     // What a line of the table cannot say, with one request that passes and ones that do not.
     const ping = 'GET /_ping';
     const refused = 'GET /version';
-    const create = 'POST /containers/create';
+    const build = 'POST /build';
     const change = table.find((row) => row.word === 'allow' && row.method === 'POST');
     const pass = change ? `${change.method} ${change.target}` : ping;
-    const inside = requestText(create);
+    const inside = requestText(build);
     const statuses = (text) => async () =>
       [...(await exchange(port, text)).toString('latin1').matchAll(/HTTP\/1\.[01] (\d{3}) /g)].map(
         (m) => Number(m[1]),
@@ -271,7 +272,7 @@ async function againstStandIn(proxy) {
     await expect('a body that holds another request', status(pass, { body: inside }), 200, [pass]);
     await expect(
       'a refused request with a body',
-      status(create, { body: '{"Image":"x"}' }),
+      status(build, { body: '{"Image":"x"}' }),
       403,
       [],
     );
@@ -291,7 +292,7 @@ async function againstStandIn(proxy) {
       200,
       [pass],
     );
-    await expect('HTTP/2', () => sendHttp2(port, [ping, refused, create]), [200, 403, 403], [ping]);
+    await expect('HTTP/2', () => sendHttp2(port, [ping, refused, build]), [200, 403, 403], [ping]);
     for (const to of ['h2c', 'tcp', 'websocket']) {
       const headers = [
         'Connection: Upgrade',
@@ -429,7 +430,149 @@ async function collectorOnEngine(port, image) {
   return 'its name, and the lists of containers, images, networks and volumes, each with the one it has to hold';
 }
 
+/** Part 2, the one agent-host and worker-supervisor share: the life of a container as they ask it. */
+async function runtimeOnEngine(port, image) {
+  const label = `nexttime.docker-proxy-check=${NAME}`;
+  const target = `${NAME}-target`;
+  started.add(target);
+  const json = async (request, expected = 200, body) => {
+    const headers = body === undefined ? [] : ['Content-Type: application/json'];
+    const answer = await send(port, request, { headers, body });
+    return answer.status === expected
+      ? JSON.parse(answer.body.toString('utf8'))
+      : `status ${answer.status}: ${answer.body}`;
+  };
+  const answers = async (request, expected) => {
+    const { status } = await send(port, request);
+    check(status === expected, `${request}: answered ${status}, expected ${expected}`);
+  };
+  const filters = (given) => encodeURIComponent(JSON.stringify(given));
+  // Two subscriptions, as worker-supervisor's: the events of one label. One is read to its end, the
+  // other dropped, as a supervisor that goes away drops it.
+  const since = Math.floor(Date.now() / 1000);
+  const events = `GET /events?filters=${filters({ type: ['container'], event: ['die', 'destroy'], label: [label] })}`;
+  const stream = net.connect(port, '127.0.0.1', () =>
+    stream.write(requestText(events, { headers: ['Connection: keep-alive'] })),
+  );
+  let heard = '';
+  stream.on('data', (chunk) => {
+    heard += chunk.toString('utf8');
+  });
+  stream.on('error', (error) => check(false, `the stream of events broke: ${error.message}`));
+
+  const [key, value] = label.split('=');
+  const made = await json(
+    `POST /containers/create?name=${target}`,
+    201,
+    JSON.stringify({
+      Image: image,
+      Entrypoint: ['cat'],
+      Cmd: [],
+      Labels: { [key]: value },
+      OpenStdin: true,
+      HostConfig: { NetworkMode: 'none' },
+    }),
+  );
+  const id = made.Id;
+  if (!check(typeof id === 'string', `the container was not made: ${made}`)) return '';
+  await answers(`POST /containers/${id}/start`, 204);
+  check((await json(`GET /containers/${target}/json`)).State?.Running === true, 'it does not run');
+  const list = await json(`GET /containers/json?all=true&filters=${filters({ label: [label] })}`);
+  check(
+    Array.isArray(list) && list.length === 1 && list[0].Id === id,
+    'the list of containers does not hold the one asked for',
+  );
+  const networks = await json('GET /networks');
+  const none = docker(['network', 'inspect', '-f', '{{.Id}}', 'none']);
+  check(
+    Array.isArray(networks) && networks.some((n) => n.Id === none),
+    'the list of networks does not hold the one asked for',
+  );
+
+  // agent-host's attach: the connection turns into the container's stdin and output. `cat` sends back
+  // each line, framed: a byte for the stream, three zeros, four for the length.
+  const line = 'one line in, one line out\n';
+  const frame = Buffer.concat([Buffer.from([1, 0, 0, 0, 0, 0, 0, line.length]), Buffer.from(line)]);
+  const attached = await new Promise((resolve) => {
+    const chunks = [];
+    const socket = net.connect(port, '127.0.0.1', () =>
+      socket.write(
+        requestText(
+          `POST /containers/${id}/attach?stream=true&stdin=true&stdout=true&stderr=true&hijack=true`,
+          { headers: ['Connection: Upgrade', 'Upgrade: tcp'] },
+        ),
+      ),
+    );
+    const done = (what) => {
+      socket.destroy();
+      resolve({ what, got: Buffer.concat(chunks) });
+    };
+    socket.setTimeout(WAIT_MS, () => done('nothing more came'));
+    socket.on('error', (error) => done(error.message));
+    socket.on('end', () => done('it ended'));
+    let open = false;
+    socket.on('data', (chunk) => {
+      chunks.push(chunk);
+      const got = Buffer.concat(chunks);
+      if (!open && got.includes('\r\n\r\n')) {
+        open = true;
+        socket.write(line);
+      } else if (got.includes(frame)) done('answered');
+    });
+  });
+  check(
+    attached.what === 'answered' && /^HTTP\/1\.1 101 /.test(attached.got.toString('latin1')),
+    `attach: ${attached.what}: ${JSON.stringify(attached.got.toString('latin1'))}`,
+  );
+
+  const logs = await send(port, `GET /containers/${id}/logs?stdout=true&stderr=true&tail=10`);
+  check(
+    logs.status === 200 && logs.body.equals(frame),
+    `the log came back as ${logs.status} ${JSON.stringify(logs.body.toString('latin1'))}`,
+  );
+  await answers(`POST /containers/${target}/stop?t=1`, 204);
+  await answers(`POST /containers/${target}/stop?t=1`, 304);
+  await answers(`DELETE /containers/${target}?force=true`, 204);
+  await answers(`GET /containers/${target}/json`, 404);
+  for (let i = 0; i < 50 && !heard.includes('"destroy"'); i += 1) await sleep(100);
+  stream.destroy();
+  const told = (text) => ['die', 'destroy'].every((e) => text.includes(`"Action":"${e}"`));
+  check(
+    heard.startsWith('HTTP/1.1 200 ') && told(heard) && heard.includes(id),
+    `the stream of events told ${JSON.stringify(heard)}`,
+  );
+  const until = Math.ceil(Date.now() / 1000) + 1;
+  const past = await send(port, `${events}&since=${since}&until=${until}`);
+  check(
+    past.status === 200 && told(past.body.toString('utf8')),
+    `the events of the last seconds came back as ${past.status} ${past.body}`,
+  );
+  return 'create, start, inspect, list, networks, attach with a line in and out, log, stop, remove and the events of a container, with the 204, 304 and 404 of the Engine';
+}
+
+/** Part 2, the one worker-supervisor reads images through: against what the docker command says. */
+async function imagesOnEngine(port, image) {
+  const json = async (target) => {
+    const { status, body } = await send(port, `GET ${target}`);
+    return status === 200 ? JSON.parse(body.toString('utf8')) : `status ${status}`;
+  };
+  const id = docker(['image', 'inspect', '-f', '{{.Id}}', image]);
+  const list = await json('/images/json');
+  check(
+    Array.isArray(list) && list.some((i) => i.Id === id),
+    'the list of images does not hold the one asked for',
+  );
+  // By a name with a registry, slashes and a digest, and by its id.
+  for (const name of [image, id])
+    check((await json(`/images/${name}/json`)).Id === id, `the image ${name} cannot be read`);
+  const nobody = await json(`/images/${NAME}-nobody/json`);
+  check(nobody === 'status 404', `the Engine's 404 did not come back: ${nobody}`);
+  return 'the list of images, and one of them by its name and by its id';
+}
+
 const ON_ENGINE = {
+  'docker-socket-proxy': runtimeOnEngine,
+  'docker-socket-proxy-images': imagesOnEngine,
   'docker-socket-proxy-gate': gateOnEngine,
   'docker-socket-proxy-collector': collectorOnEngine,
 };

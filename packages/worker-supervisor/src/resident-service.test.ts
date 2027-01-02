@@ -501,7 +501,7 @@ describe('resident-service spawn', () => {
       created: '2026-10-23T00:00:00Z',
       labels: { [IMAGE_RUNTIME_CONTRACT_LABEL]: RUNTIME_CONTRACT_VERSION },
     });
-    // The container connection cannot read images (docker-socket-proxy IMAGES=0).
+    // The container connection cannot read images (docker-socket-proxy refuses them).
     docker.inspectImage = async () => {
       throw new Error('403 Forbidden');
     };
@@ -718,7 +718,7 @@ describe('resident-service list / listImages (S7-E inventory)', () => {
 
   // v0.16.2 (fix/supervisor-images-proxy): listImages() must read through the dedicated
   // `imagesDocker` dependency (docker-socket-proxy-images), never the container-lifecycle
-  // `docker` client (docker-socket-proxy, IMAGES=0) — see `ResidentServiceDeps.imagesDocker`'s
+  // `docker` client (docker-socket-proxy, which refuses them) — see `ResidentServiceDeps.imagesDocker`'s
   // own doc comment. Two distinct fakes here (not `setup()`'s shared one) so a passing assertion
   // can only mean the images call actually went through the second client.
   it('listImages() reads from imagesDocker, not docker, when the two are distinct clients (S7-E / v0.16.2)', async () => {

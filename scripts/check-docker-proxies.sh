@@ -1,7 +1,7 @@
 #!/bin/sh
-# check-docker-proxies.sh — does each docker-socket-proxy that has a rule file of its own (legacies
-# 1164, 1281) run under the rules of this checkout, and does nothing it serves run into them? Asked of a
-# running stack; read-only.
+# check-docker-proxies.sh — does each docker-socket-proxy run under the rule file this checkout has for
+# it (legacies 1164, 1281), and does nothing it serves run into them? Asked of a running stack;
+# read-only.
 #
 # Usage (from the checkout root, against a stack that is up):
 #   sh scripts/check-docker-proxies.sh
@@ -95,6 +95,12 @@ check() {
   fi
 }
 
+# `until`: a stream of events that ends at once. agent-host's one request opens a container's stdin; it
+# is not asked here, its turns in the acceptance are what shows it passes.
+check docker-socket-proxy worker-supervisor deploy/docker-proxy-runtime/haproxy.cfg.template \
+  /_ping /containers/json /networks '/events?until=1'
+check docker-socket-proxy-images worker-supervisor deploy/docker-proxy-images/haproxy.cfg.template \
+  /_ping /images/json
 check docker-socket-proxy-gate gatekeeper-docker deploy/docker-proxy-gate/haproxy.cfg.template \
   /_ping /containers/json
 check docker-socket-proxy-collector collector-host-inventory deploy/docker-proxy-collector/haproxy.cfg.template \

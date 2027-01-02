@@ -93,6 +93,8 @@ for (const mounted of [
   'deploy/caddy/Caddyfile',
   'deploy/backup/backup.sh',
   'deploy/update-feed/update-feed.sh',
+  'deploy/docker-proxy-runtime/haproxy.cfg.template',
+  'deploy/docker-proxy-images/haproxy.cfg.template',
   'deploy/docker-proxy-gate/haproxy.cfg.template',
   'deploy/docker-proxy-collector/haproxy.cfg.template',
 ]) {
@@ -260,11 +262,16 @@ test('the docker proxy check runs over the log lines since the apply began; fail
   assert.match(r.log, /^STEP docker-proxies FAIL rules stub$/m);
   assert.match(
     r.log,
-    /^STEP docker-proxies WARNING .* docker compose up -d --no-deps --no-build --force-recreate --wait docker-socket-proxy-gate docker-socket-proxy-collector && sh scripts\/check-docker-proxies\.sh$/m,
+    /^STEP docker-proxies WARNING .* docker compose up -d --no-deps --no-build --force-recreate --wait docker-socket-proxy docker-socket-proxy-images docker-socket-proxy-gate docker-socket-proxy-collector && sh scripts\/check-docker-proxies\.sh$/m,
   );
 });
 
-for (const proxy of ['docker-socket-proxy-gate', 'docker-socket-proxy-collector']) {
+for (const proxy of [
+  'docker-socket-proxy',
+  'docker-socket-proxy-images',
+  'docker-socket-proxy-gate',
+  'docker-socket-proxy-collector',
+]) {
   test(`${proxy} still reading its old rules is recreated, and only it`, () => {
     const r = apply({ STUB_STALE_MOUNT: proxy });
     assert.equal(r.result, 'RESULT ok');

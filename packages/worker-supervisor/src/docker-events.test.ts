@@ -167,7 +167,7 @@ describe('subscribeToContainerEvents', () => {
   });
 
   it('logs a single warning and keeps retrying in the background when the subscription cannot be established', async () => {
-    const getContainerEvents = vi.fn().mockRejectedValue(new Error('EVENTS flag is off'));
+    const getContainerEvents = vi.fn().mockRejectedValue(new Error('403 Forbidden'));
     const logLines: Array<Record<string, unknown>> = [];
 
     const subscriber = subscribeToContainerEvents({
