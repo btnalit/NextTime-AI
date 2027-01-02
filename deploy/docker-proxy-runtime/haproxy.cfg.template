@@ -1,0 +1,79 @@
+# What docker-socket-proxy (docker-compose.yml), the proxy between the two services that run agent
+# containers and the Docker Engine, lets through: the requests worker-supervisor's client sends
+# (packages/worker-supervisor/src/docker-client.ts) and the one agent-host's sends
+# (packages/agent-host/src/container-io.ts), by method and whole path. Anything else is a 403 and
+# never reaches the Engine (legacy 1281, docs/docker-gate-proxy-design-2027-01-01.md section 11).
+#
+# Mounted over the image's own template, as deploy/docker-proxy-gate/haproxy.cfg.template is for the
+# docker gate; what that file says of `bind`, of the parts that are the image's own and of how a path
+# is matched holds here too. A new request of either client needs its rule here. No /vX.Y prefix: if
+# a client is ever given an API version, change the client, not these rules.
+#
+#   - Which container a request names, and what a container is created with, is not known here. That
+#     is worker-supervisor's to keep right (spawn-spec.ts, task-spawn-spec.ts, config.ts).
+#   - Images are read through docker-socket-proxy-images, not here.
+#   - /events stays open for as long as worker-supervisor runs and says nothing between two events;
+#     `docker-events` is the image's own backend for it, without the ten minutes of `timeout server`.
+#
+# requests.txt, beside this file, lists what must pass and what must not. Checked by
+# scripts/validate-compose.mjs (these very lines), the proxy-rules.test.ts of both packages (the
+# clients against them) and scripts/check-docker-proxy-rules.mjs (the image itself).
+
+global
+    log stdout format raw daemon "${LOG_LEVEL}"
+
+    pidfile /run/haproxy.pid
+    maxconn 4000
+
+    # Turn on stats unix socket
+    server-state-file /var/lib/haproxy/server-state
+
+defaults
+    mode http
+    log global
+    option httplog
+    option dontlognull
+    option http-server-close
+    option redispatch
+    retries 3
+    timeout http-request 10s
+    timeout queue 1m
+    timeout connect 10s
+    timeout client 10m
+    timeout server 10m
+    timeout http-keep-alive 10s
+    timeout check 10s
+    maxconn 3000
+
+    # Allow seamless reloads
+    load-server-state-from-file global
+
+    # Use provided example error pages
+    errorfile 400 /usr/local/etc/haproxy/errors/400.http
+    errorfile 403 /usr/local/etc/haproxy/errors/403.http
+    errorfile 408 /usr/local/etc/haproxy/errors/408.http
+    errorfile 500 /usr/local/etc/haproxy/errors/500.http
+    errorfile 502 /usr/local/etc/haproxy/errors/502.http
+    errorfile 503 /usr/local/etc/haproxy/errors/503.http
+    errorfile 504 /usr/local/etc/haproxy/errors/504.http
+
+backend dockerbackend
+    server dockersocket $SOCKET_PATH
+
+backend docker-events
+    server dockersocket $SOCKET_PATH
+    timeout server 0
+
+frontend dockerfrontend
+    bind ${BIND_CONFIG}
+    # worker-supervisor; /_ping is the proxy's own healthcheck
+    http-request allow if { method GET } { path -m str /_ping /containers/json /networks /events }
+    http-request allow if { method GET } { path -m reg ^/containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/(json|logs)$ }
+    http-request allow if { method POST } { path -m str /containers/create }
+    http-request allow if { method POST } { path -m reg ^/containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/(start|stop)$ }
+    http-request allow if { method DELETE } { path -m reg ^/containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*$ }
+    # agent-host
+    http-request allow if { method POST } { path -m reg ^/containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/attach$ }
+    http-request deny
+    use_backend docker-events if { path -m str /events }
+    default_backend dockerbackend

@@ -347,11 +347,11 @@ fi
 # 6b. A single-file bind mount keeps the inode the container started with: once `git checkout`
 #     replaced the file, the container still reads the old one, and `up -d` recreates a service only
 #     when its definition or image changed — caddy kept the old Caddyfile (legacy 236), and the
-#     digest-pinned backup / update-feed / docker-socket-proxy-* services keep their old files for
+#     digest-pinned backup / update-feed / docker-socket-proxy* services keep their old files for
 #     good. So every always-on service with such a mount is compared with the checkout and recreated
 #     when it differs. scripts/validate-compose.mjs fails when docker-compose.yml gains a mount not
 #     listed here. Entries: <service>:<file in the checkout>:<path in the container>.
-MOUNT_REFRESH="caddy:deploy/caddy/Caddyfile:/etc/caddy/Caddyfile backup:deploy/backup/backup.sh:/backup.sh update-feed:deploy/update-feed/update-feed.sh:/update-feed.sh docker-socket-proxy-gate:deploy/docker-proxy-gate/haproxy.cfg.template:/usr/local/etc/haproxy/haproxy.cfg.template docker-socket-proxy-collector:deploy/docker-proxy-collector/haproxy.cfg.template:/usr/local/etc/haproxy/haproxy.cfg.template"
+MOUNT_REFRESH="caddy:deploy/caddy/Caddyfile:/etc/caddy/Caddyfile backup:deploy/backup/backup.sh:/backup.sh update-feed:deploy/update-feed/update-feed.sh:/update-feed.sh docker-socket-proxy:deploy/docker-proxy-runtime/haproxy.cfg.template:/usr/local/etc/haproxy/haproxy.cfg.template docker-socket-proxy-images:deploy/docker-proxy-images/haproxy.cfg.template:/usr/local/etc/haproxy/haproxy.cfg.template docker-socket-proxy-gate:deploy/docker-proxy-gate/haproxy.cfg.template:/usr/local/etc/haproxy/haproxy.cfg.template docker-socket-proxy-collector:deploy/docker-proxy-collector/haproxy.cfg.template:/usr/local/etc/haproxy/haproxy.cfg.template"
 # The service is already up here, so a failure degrades the apply instead of failing it.
 if mounted=$(mktemp /tmp/apply-release-mount.XXXXXX); then
   for m in $MOUNT_REFRESH; do
@@ -376,7 +376,7 @@ if mounted=$(mktemp /tmp/apply-release-mount.XXXXXX); then
   done
   rm -f "$mounted"
 else
-  echo "STEP mount-refresh WARNING could not create a temp file to compare the mounts — recreate them by hand: docker compose up -d --no-deps --no-build --force-recreate caddy backup update-feed docker-socket-proxy-gate docker-socket-proxy-collector"
+  echo "STEP mount-refresh WARNING could not create a temp file to compare the mounts — recreate them by hand: docker compose up -d --no-deps --no-build --force-recreate caddy backup update-feed docker-socket-proxy docker-socket-proxy-images docker-socket-proxy-gate docker-socket-proxy-collector"
   degrade mount-refresh
 fi
 sleep 30
@@ -460,16 +460,16 @@ if [ -f scripts/check-caddy-log-redaction.sh ]; then
   fi
 fi
 
-# 7d. The docker socket proxies with a rule file run under this release's rules (legacy 1164), and
-#     refused nothing since this apply started — which includes what S2 had the docker gate do and
-#     the collector's runs in S3.
+# 7d. The docker socket proxies run under this release's rules (legacies 1164, 1281), and refused
+#     nothing since this apply started — which includes the agents the acceptance ran, what S2 had the
+#     docker gate do and the collector's runs in S3.
 #     Read-only.
 if [ -f scripts/check-docker-proxies.sh ]; then
   LOGS_SINCE="$START" sh scripts/check-docker-proxies.sh </dev/null >"$LOG_DIR/apply-$TAG-$TS-docker-proxies.log" 2>&1
   proxies_rc=$?
   sed 's/^/STEP docker-proxies /' "$LOG_DIR/apply-$TAG-$TS-docker-proxies.log"
   if [ "$proxies_rc" -ne 0 ]; then
-    echo "STEP docker-proxies WARNING a docker socket proxy may be running under other rules than this release's, or refuses a request its service makes — recreate it and check again: docker compose up -d --no-deps --no-build --force-recreate --wait docker-socket-proxy-gate docker-socket-proxy-collector && sh scripts/check-docker-proxies.sh"
+    echo "STEP docker-proxies WARNING a docker socket proxy may be running under other rules than this release's, or refuses a request its service makes — recreate them (this ends the agent turns that are running) and check again: docker compose up -d --no-deps --no-build --force-recreate --wait docker-socket-proxy docker-socket-proxy-images docker-socket-proxy-gate docker-socket-proxy-collector && sh scripts/check-docker-proxies.sh"
     degrade docker-proxies
   fi
 fi

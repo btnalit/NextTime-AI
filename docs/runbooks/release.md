@@ -410,7 +410,7 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 
   该看到的：`environment` 里只有镜像的开关（`CONTAINERS`、`POST` 这些），`volumes` 只有 `/var/run/docker.sock` 一条，各在自己的一张网络上（`dockerapi-gate`、`dockerapi-collector`），没有 `ports`、`command`。多出来的是叠加文件加的，先停下来问。再记下 docker 门的健康和改动名单（控制台「平台 · 集成」）。
 - **升级中**：第 6 步会重建这两个代理，门的请求中断不到一秒；采集器十五分钟采一轮，正好撞上的那一轮会记一行失败，下一轮自己恢复。检出里缺规则文件时 `up` 直接报错停下，不会带着旧规则往下走。
-- **应用后**：`apply-release.sh` 第 7 步自己跑 `scripts/check-docker-proxies.sh`，日志里八行 `STEP docker-proxies PASS …`（两个代理各四行：`healthy`、`rules`、`probes … 403 403`、`log refused=0`）都在；有 `FAIL` 时结果是 `RESULT degraded=docker-proxies`，照那一行给的命令做。`probes` 末尾的 `403 403` 就是新规则在起作用：上一版这两处回的是 200 和 404。再看一眼控制台里门是健康的，改动名单和升级前一字不差（验收临时加的那一项跑完会去掉），让智能体列一次容器、读一次别的 compose 项目里某个容器的日志（平台自己的服务要先点名，§3.282）；`docker compose logs --tail 20 collector-host-inventory` 里最近一轮是 `run complete`。
+- **应用后**：`apply-release.sh` 第 7 步自己跑 `scripts/check-docker-proxies.sh`，日志里八行 `STEP docker-proxies PASS …`（两个代理各四行：`healthy`、`rules`、`probes … 403 403`、`log refused=0`）都在，带 §3.284 的版本是四个代理、十六行；有 `FAIL` 时结果是 `RESULT degraded=docker-proxies`，照那一行给的命令做。`probes` 末尾的 `403 403` 就是新规则在起作用：上一版这两处回的是 200 和 404。再看一眼控制台里门是健康的，改动名单和升级前一字不差（验收临时加的那一项跑完会去掉），让智能体列一次容器、读一次别的 compose 项目里某个容器的日志（平台自己的服务要先点名，§3.282）；`docker compose logs --tail 20 collector-host-inventory` 里最近一轮是 `run complete`。
 - **回滚**：没有单独的开关，按 §5 退回上一版：旧的 compose 不挂规则文件，`up -d` 会把代理重建成镜像自带的规则。没有迁移，不设回滚底线。
 
 ### 3.279 接了 ssh 门的主机升级前先核对它的策略文件（遗留 1185，迁移 core 0074，0.80.0 之后的下一版）
@@ -466,6 +466,22 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
   3. 再读一次：勾了的读得到，没勾的被拒。之后才发 `journey-prompt.sh logs LOG_PROJECT=<平台的项目>` 这类提示词。
 - **控制台写着「这个门的版本还不按名单限制日志」**：门还是旧版本，这时平台服务的日志都读得到。重建 `gatekeeper-docker`，等一次心跳再看；仍不对按 `host-gatekeepers.md` §5 查。
 - **回滚**：按 §5 整体退回上一版，平台服务的日志回到**都读得到**，要退先想清楚这一点。点过的名留在库里，再升上来还在。只退内核、门还是新的时，平台服务的日志一律读不到，别的照常。不设回滚底线：旧内核读写这张表都写明列名，带着这两列照常跑。
+
+### 3.284 运行层的两个 docker 代理也只放行它们自己会发的请求（遗留 1281，无迁移，0.80.0 之后的下一版）
+
+> 主机步骤：窗口前、应用后；维护者本人：否
+
+- **变了什么**：`docker-socket-proxy`（worker-supervisor 起停智能体容器、agent-host 接上入口容器）和 `docker-socket-proxy-images`（worker-supervisor 读镜像清单）照 §3.278 的做法换成自己的规则文件（`deploy/docker-proxy-runtime/`、`deploy/docker-proxy-images/`），四个 docker 代理到这里都是一个样。对话、Worker、运行层页面的用法都没变，不用改 `.env`。日常核对和 403 怎么看，在 `host-gatekeepers.md` 「docker 门前面的代理」。
+- **升级前**（只读），在检出目录看这两个代理有没有被本机的叠加文件改过，只打印它们自己：
+
+  ```bash
+  docker compose config docker-socket-proxy docker-socket-proxy-images
+  ```
+
+  该看到的：`environment` 里只有镜像的开关，`volumes` 只有 `/var/run/docker.sock` 一条，各在自己的一张网络上（`dockerapi`、`dockerapi-images`），没有 `ports`、`command`。多出来的是叠加文件加的，先停下来问。输出末尾的 `networks` 里，`<项目名>_` 开头的 `name` 是 compose 自己填的，不算；叠加文件自己给顶层 `networks` 写了 `name` 或 `external` 的才要问。
+- **升级中**：第 6 步会重建这两个代理，连同 agent-host 和 worker-supervisor，正在跑的对话会断一次，和以前每次升级一样。
+- **应用后**：`apply-release.sh` 第 7 步的 `STEP docker-proxies PASS …` 从八行变成十六行（四个代理各四行）；有 `FAIL` 时结果是 `RESULT degraded=docker-proxies`，照那一行给的命令做。要单独重建 `docker-socket-proxy` 时挑没人用的时候：约 11 秒起不了新容器，正在跑的那一轮会以「已中断」结束，正在跑的 Worker 不受影响。再确认三样：发一条消息能得到回答；发起一次 Worker 能跑完；「平台 · 运行层」看得到镜像清单。
+- **回滚**：没有单独的开关，按 §5 退回上一版：旧的 compose 不挂规则文件，`up -d` 会把代理重建成镜像自带的规则。没有迁移，不设回滚底线。
 
 ## 4. Hotfix 流程
 

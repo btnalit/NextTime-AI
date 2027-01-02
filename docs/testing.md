@@ -147,7 +147,7 @@ spec 时不要跑这一步。重新生成可用 `--bootstrap --e2e-observed <目
 一个作业在 PR 上跑不跑，看这次改动碰没碰它读的文件。每个作业读什么写在 `.github/ci-inputs.json`，`scripts/ci-plan.mjs` 照它算，
 结果和理由在 `changes` 作业的运行摘要里。`guards` 每次都跑；`quality` 只要改了文档以外的文件就跑；`test-kernel`、`test-web`、`test-packages`、
 `redaction`、`docker-proxy` 和浏览器测试按清单跑，必过检查 `test`、`web-e2e` 汇总它们。
-`docker-proxy` 用 compose 钉的那个代理镜像起自带规则文件的 docker 代理，先对一个只记录请求的假接口发 `deploy/docker-proxy-*/requests.txt`
+`docker-proxy` 用 compose 钉的那个代理镜像照各自的规则文件起四个 docker 代理，先对一个只记录请求的假接口发 `deploy/docker-proxy-*/requests.txt`
 里的每一行，再对 runner 自己的 Docker 引擎只发该放行的那几种；本机有 Docker 时直接跑 `node scripts/check-docker-proxy-rules.mjs`，几秒钟。
 
 - **跳过为什么安全**：在 PR 上，按清单跑的作业检出的仓库里只有清单列出的文件（`quality`、`guards` 检出整个仓库），别的文件它根本看不到，所以没改到清单里的文件，它的结果就和 main 上一样。

@@ -59,6 +59,8 @@
             "/deploy/accept-s2/tickets-gate-manifest.json",
             "/deploy/docker-proxy-collector/",
             "/deploy/docker-proxy-gate/",
+            "/deploy/docker-proxy-images/",
+            "/deploy/docker-proxy-runtime/",
             "/deploy/fake-llm/",
             "/deploy/worker-runtime/",
             "/scripts/restart-target.test.mjs",
@@ -85,6 +87,8 @@
             "/docker-compose.yml",
             "/deploy/docker-proxy-collector/",
             "/deploy/docker-proxy-gate/",
+            "/deploy/docker-proxy-images/",
+            "/deploy/docker-proxy-runtime/",
             "/scripts/check-docker-proxy-rules.mjs"
           ]
         }

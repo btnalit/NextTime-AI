@@ -36,7 +36,10 @@ import Docker from 'dockerode';
  * hijacks the underlying `net.Socket` whether that socket is a Unix domain socket or a TCP
  * connection to the proxy, so no change to the attach logic itself was needed, only to how the
  * `Docker` client is constructed. `DOCKER_SOCKET_PATH` (plain Unix socket) survives as the
- * fallback for tests and any non-compose run that never sets `DOCKER_HOST`.
+ * fallback for tests and any non-compose run that never sets `DOCKER_HOST`. The proxy lets through
+ * the one request `attach()` sends and worker-supervisor's, nothing else (legacy 1281,
+ * `deploy/docker-proxy-runtime/`; `proxy-rules.test.ts` holds the two together): another call here
+ * needs its rule there.
  */
 
 export interface AttachedContainerIo {

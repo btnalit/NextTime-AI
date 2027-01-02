@@ -1,0 +1,66 @@
+# What docker-socket-proxy-images (docker-compose.yml), the proxy worker-supervisor reads the host's
+# images through, lets through: the two requests its client sends there
+# (packages/worker-supervisor/src/docker-client.ts, listImages and inspectImage) and the proxy's own
+# healthcheck, by method and whole path. Anything else is a 403 and never reaches the Engine (legacy
+# 1281).
+#
+# Mounted over the image's own template, as deploy/docker-proxy-gate/haproxy.cfg.template is for the
+# docker gate; what that file says of `bind`, of the parts that are the image's own and of how a path
+# is matched holds here too. A new request of the client needs its rule here. No /vX.Y prefix: if the
+# client is ever given an API version, change the client, not these rules.
+#
+# An image is asked for by the name it is allowed under (WORKER_IMAGE, WORKER_IMAGE_ALLOWLIST), which
+# may hold a registry and slashes, `host:5000/group/name:tag@sha256:…`. Each part between two slashes
+# begins with a letter or a digit: none is empty or made of dots alone.
+#
+# requests.txt, beside this file, lists what must pass and what must not. Checked by
+# scripts/validate-compose.mjs (these very lines), packages/worker-supervisor/src/proxy-rules.test.ts
+# (the client against them) and scripts/check-docker-proxy-rules.mjs (the image itself).
+
+global
+    log stdout format raw daemon "${LOG_LEVEL}"
+
+    pidfile /run/haproxy.pid
+    maxconn 4000
+
+    # Turn on stats unix socket
+    server-state-file /var/lib/haproxy/server-state
+
+defaults
+    mode http
+    log global
+    option httplog
+    option dontlognull
+    option http-server-close
+    option redispatch
+    retries 3
+    timeout http-request 10s
+    timeout queue 1m
+    timeout connect 10s
+    timeout client 10m
+    timeout server 10m
+    timeout http-keep-alive 10s
+    timeout check 10s
+    maxconn 3000
+
+    # Allow seamless reloads
+    load-server-state-from-file global
+
+    # Use provided example error pages
+    errorfile 400 /usr/local/etc/haproxy/errors/400.http
+    errorfile 403 /usr/local/etc/haproxy/errors/403.http
+    errorfile 408 /usr/local/etc/haproxy/errors/408.http
+    errorfile 500 /usr/local/etc/haproxy/errors/500.http
+    errorfile 502 /usr/local/etc/haproxy/errors/502.http
+    errorfile 503 /usr/local/etc/haproxy/errors/503.http
+    errorfile 504 /usr/local/etc/haproxy/errors/504.http
+
+backend dockerbackend
+    server dockersocket $SOCKET_PATH
+
+frontend dockerfrontend
+    bind ${BIND_CONFIG}
+    http-request allow if { method GET } { path -m str /_ping /images/json }
+    http-request allow if { method GET } { path -m reg ^/images/([a-zA-Z0-9][a-zA-Z0-9_.:@-]*/)+json$ }
+    http-request deny
+    default_backend dockerbackend

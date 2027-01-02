@@ -121,7 +121,7 @@ export interface DockerClient {
    *  label key, no `=value`, matches the key regardless of value — `docker-events.ts` relies on
    *  this to match both resident mode's `nexttime.role=entry` and Task mode's
    *  `nexttime.role=worker` with one filter entry). Rejects if the connection cannot be
-   *  established (e.g. `docker-socket-proxy`'s `EVENTS` flag is off, docker-compose.yml) — unlike
+   *  established (e.g. `docker-socket-proxy` refuses `GET /events`, docker-compose.yml) — unlike
    *  every other method here, this is NOT translated into a resolved "not found" value; callers
    *  must catch it themselves (`docker-events.ts` does, per this task's fail-safe requirement:
    *  never crash the supervisor over a missing events subscription). */
@@ -179,7 +179,10 @@ function toRuntimeImageInfo(image: Docker.ImageInfo): RuntimeImageInfo {
  *  `docker-socket-proxy` over the `dockerapi` network (`DOCKER_HOST=tcp://docker-socket-
  *  proxy:2375`, parsed by `config.ts`'s `parseDockerConnection`). The `socket` variant survives
  *  for tests and any non-compose run (e.g. a bare `node dist/index.js` against a local
- *  `/var/run/docker.sock`) that never sets `DOCKER_HOST`. */
+ *  `/var/run/docker.sock`) that never sets `DOCKER_HOST`. The proxies let through the requests this
+ *  client sends and nothing else (legacy 1281, `deploy/docker-proxy-runtime/`, `-images/`;
+ *  `proxy-rules.test.ts` holds them together), so a call added here needs its rule there. No API
+ *  version on the client: the rules know no /vX.Y prefix. */
 export interface CreateDockerClientOptions {
   readonly connection: DockerConnection;
   /** legacy 1071: set as `HostConfig.LogConfig` on every container `createAndStart` makes — see

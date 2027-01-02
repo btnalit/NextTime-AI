@@ -200,10 +200,9 @@ describe('parseDockerConnection', () => {
 });
 
 // v0.16.2 (fix/supervisor-images-proxy): DOCKER_IMAGES_HOST — a dedicated docker-socket-proxy
-// instance (`docker-socket-proxy-images`, IMAGES=1 only) for GET /images's Docker reads, separate
-// from DOCKER_HOST's own `docker-socket-proxy` (IMAGES=0 — turning it on would also need POST=1,
-// already set for container lifecycle, which would then also grant image pull/delete). See
-// config.ts's `dockerImagesConnection` doc comment.
+// instance (`docker-socket-proxy-images`) for GET /images's Docker reads, separate from
+// DOCKER_HOST's own `docker-socket-proxy`, which refuses them. See config.ts's
+// `dockerImagesConnection` doc comment.
 describe('loadConfig — dockerImagesConnection (DOCKER_IMAGES_HOST)', () => {
   it('defaults to DOCKER_HOST when DOCKER_IMAGES_HOST is unset', () => {
     const config = loadConfig({

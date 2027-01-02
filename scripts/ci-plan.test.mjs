@@ -46,7 +46,7 @@ test('a job runs when one of its files changes, and only then', () => {
   assert.deepEqual(runs(['packages/platform-extension/src/index.ts']), ['quality', 'test-packages', 'test']);
   assert.deepEqual(runs(['scripts/loop-health.mjs']), ['quality']);
   // A client is held against its proxy's rules in its own package, the image against them in docker-proxy.
-  for (const proxy of ['gate', 'collector'])
+  for (const proxy of ['runtime', 'images', 'gate', 'collector'])
     assert.deepEqual(runs([`deploy/docker-proxy-${proxy}/haproxy.cfg.template`]), ['quality', 'test-packages', 'docker-proxy', 'test']);
   assert.deepEqual(runs(['packages/shared/src/index.ts']), ALL.filter((j) => j !== 'docker-proxy'));
   // A file nobody lists still goes through quality.

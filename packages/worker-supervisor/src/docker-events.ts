@@ -1,16 +1,16 @@
 /**
  * docker-events: event-driven egress de-registration (feat/egress-docker-events). Subscribes to
  * the Docker Engine's container-lifecycle event stream (`DockerClient.getContainerEvents`,
- * `docker-client.ts` — `GET /events`, routed through `docker-socket-proxy`'s `EVENTS` flag,
- * docker-compose.yml) so a crashed/killed container's egress-source-map entry is removed within
- * about a second, instead of waiting for the next periodic reaper tick
+ * `docker-client.ts` — `GET /events`, through `docker-socket-proxy`, docker-compose.yml) so a
+ * crashed/killed container's egress-source-map entry is removed within about a second, instead of
+ * waiting for the next periodic reaper tick
  * (`TASK_REAP_INTERVAL_MS`/resident mode's idle sweep — see `index.ts`).
  *
  * This module is a faster, best-effort *addition*, not a replacement: the reaper
  * (`task-service.ts` `reap()`) and resident mode's own crash-detection (`resident-service.ts`
  * `spawn()`'s "crash path", `sweepIdle()`) are untouched and keep running on their own intervals
  * regardless of whether this subscription is up. If the event stream can never be established
- * (e.g. the proxy's `EVENTS` flag is off), `connect()` below logs exactly one warning and keeps
+ * (e.g. the proxy refuses `GET /events`), `connect()` below logs exactly one warning and keeps
  * retrying with capped backoff in the background forever — the fail-open window stays bounded by
  * the reaper's own interval, exactly as it was before this module existed (never crash the
  * supervisor over a missing events subscription).
@@ -157,7 +157,7 @@ export function subscribeToContainerEvents(
           level: 'warn',
           msg:
             'docker events subscription could not be established — falling back to the ' +
-            'periodic reaper only (check docker-socket-proxy EVENTS flag); retrying in the ' +
+            'periodic reaper only (check the docker-socket-proxy log for a 403); retrying in the ' +
             'background, this warning will not repeat',
           error: String(err),
         });

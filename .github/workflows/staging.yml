@@ -64,6 +64,8 @@ on:
       - deploy/caddy/**
       - deploy/docker-proxy-collector/**
       - deploy/docker-proxy-gate/**
+      - deploy/docker-proxy-images/**
+      - deploy/docker-proxy-runtime/**
       - deploy/fake-llm/**
       - deploy/update-feed/**
       - deploy/worker-runtime/**

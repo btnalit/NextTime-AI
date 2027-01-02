@@ -1,0 +1,125 @@
+# What docker-socket-proxy must let through (allow: it reaches the Docker Engine) and what it must
+# refuse (deny: 403, and it does not). One request a line: the word, the method, the target as it
+# stands in the request line. Read by packages/worker-supervisor/src/proxy-rules.test.ts and
+# packages/agent-host/src/proxy-rules.test.ts, which hold the rules beside this file to it, and by
+# scripts/check-docker-proxy-rules.mjs, which sends every line to the image.
+
+# The proxy's own healthcheck.
+allow GET /_ping
+# worker-supervisor's requests, with the query strings its client sends. (Its client also repeats the
+# whole body of a create in the query string; the rules look at neither.)
+allow POST /containers/create?name=nexttime-entry-0123&Image=nexttime-ai-worker-runtime&OpenStdin=true
+allow POST /containers/0123456789ab/start
+allow GET /containers/0123456789ab/json
+allow GET /containers/nexttime-entry-0123/json
+allow POST /containers/nexttime-entry-0123/stop?t=10
+allow DELETE /containers/nexttime-entry-0123?force=true
+allow GET /containers/nexttime-task-0123/logs?stdout=true&stderr=true&tail=200
+allow GET /containers/json?all=true&filters=%7B%22label%22%3A%5B%22nexttime.role%3Dentry%22%5D%7D
+allow GET /networks?filters=%7B%22label%22%3A%5B%22com.docker.compose.network%3Dworkers%22%5D%7D
+allow GET /events?filters=%7B%22type%22%3A%5B%22container%22%5D%2C%22label%22%3A%5B%22nexttime.role%22%5D%7D
+# agent-host's one request.
+allow POST /containers/0123456789ab/attach?stream=true&stdin=true&stdout=true&stderr=true&hijack=true
+
+# The same paths with another method.
+deny HEAD /_ping
+deny HEAD /containers/json
+deny HEAD /containers/0123456789ab/json
+deny OPTIONS /containers/json
+deny POST /_ping
+deny POST /containers/json
+deny POST /containers/0123456789ab/json
+deny POST /containers/0123456789ab/logs
+deny POST /networks
+deny POST /events
+deny GET /containers/create
+deny PUT /containers/create
+deny DELETE /containers/0123456789ab/json
+deny GET /containers/0123456789ab
+deny POST /containers/0123456789ab
+deny PUT /containers/0123456789ab
+deny GET /containers/0123456789ab/start
+deny PUT /containers/0123456789ab/start
+deny GET /containers/0123456789ab/stop
+deny GET /containers/0123456789ab/attach
+deny PUT /containers/0123456789ab/attach
+
+# The rest of the Engine's API, on containers and beside them.
+deny POST /containers/prune
+deny GET /containers/0123456789ab/archive?path=/
+deny HEAD /containers/0123456789ab/archive?path=/
+deny PUT /containers/0123456789ab/archive?path=/
+deny GET /containers/0123456789ab/export
+deny GET /containers/0123456789ab/top
+deny GET /containers/0123456789ab/stats
+deny GET /containers/0123456789ab/changes
+deny GET /containers/0123456789ab/attach/ws
+deny POST /containers/0123456789ab/exec
+deny POST /containers/0123456789ab/kill
+deny POST /containers/0123456789ab/restart
+deny POST /containers/0123456789ab/pause
+deny POST /containers/0123456789ab/unpause
+deny POST /containers/0123456789ab/rename?name=json
+deny POST /containers/0123456789ab/resize?h=1&w=1
+deny POST /containers/0123456789ab/update
+deny POST /containers/0123456789ab/wait
+deny GET /networks/0123456789ab
+deny DELETE /networks/0123456789ab
+deny POST /networks/create
+deny POST /networks/0123456789ab/connect
+deny POST /networks/0123456789ab/disconnect
+deny POST /networks/prune
+deny GET /images/json
+deny GET /images/nexttime-ai-worker-runtime/json
+deny POST /images/create?fromImage=x
+deny DELETE /images/0123456789ab
+deny GET /volumes
+deny POST /volumes/create
+deny GET /version
+deny GET /info
+deny GET /system/df
+deny GET /swarm
+deny GET /secrets
+deny GET /configs
+deny GET /plugins
+deny POST /auth
+deny POST /build
+deny POST /commit?container=0123456789ab
+deny POST /session
+deny POST /exec/0123456789ab/start
+
+# A path that is not exactly one of them.
+deny GET /
+deny GET /v1.43/_ping
+deny GET /v1.43/events
+deny GET /v1.43/containers/json
+deny POST /v1.43/containers/create
+deny POST /v1.43/containers/0123456789ab/attach
+deny GET /CONTAINERS/json
+deny GET //containers/json
+deny GET /containers//json
+deny GET /containers/json/
+deny GET /events/
+deny GET /eventsx
+deny GET /networks/
+deny GET /networksx
+deny POST /containers/create/
+deny POST /containers/createx
+deny DELETE /containers
+deny DELETE /containers/
+deny DELETE /containers/0123456789ab/
+deny DELETE /containers/0123456789ab/x
+deny DELETE /containers/0123456789ab%2Fx
+deny GET /containers/0123456789ab/jsonx
+deny GET /containers/0123456789ab/json/x
+deny POST /containers/0123456789ab/attach/
+deny POST /containers/0123456789ab/attachx
+deny POST /containers/0123456789ab/start%0a
+deny GET /containers/-abc/json
+deny GET /containers/.abc/json
+deny GET /containers/%61bc/json
+deny GET /containers/../info
+deny GET /containers/0123456789ab/../../info
+deny DELETE /containers/..
+deny DELETE /containers/../volumes/data
+deny GET http://docker/info
