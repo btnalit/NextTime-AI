@@ -9381,6 +9381,76 @@
             "null"
           ]
         },
+        "logScope": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "allowed": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                        "type": "string"
+                      },
+                      "maxItems": 500,
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "announced": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "available": {
+                          "anyOf": [
+                            {
+                              "items": {
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                                "type": "string"
+                              },
+                              "maxItems": 500,
+                              "type": "array"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "kind": {
+                          "enum": [
+                            "compose_service"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "available"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "announced",
+                "allowed"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "operationCount": {
           "minimum": 0,
           "type": "integer"
@@ -11936,6 +12006,76 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "logScope": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "allowed": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                        "type": "string"
+                      },
+                      "maxItems": 500,
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "announced": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "available": {
+                          "anyOf": [
+                            {
+                              "items": {
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                                "type": "string"
+                              },
+                              "maxItems": 500,
+                              "type": "array"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "kind": {
+                          "enum": [
+                            "compose_service"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "available"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "announced",
+                "allowed"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "operationCount": {
@@ -30338,6 +30478,76 @@
             "null"
           ]
         },
+        "logScope": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "allowed": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                        "type": "string"
+                      },
+                      "maxItems": 500,
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "announced": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "available": {
+                          "anyOf": [
+                            {
+                              "items": {
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                                "type": "string"
+                              },
+                              "maxItems": 500,
+                              "type": "array"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "kind": {
+                          "enum": [
+                            "compose_service"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "available"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "announced",
+                "allowed"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "operationCount": {
           "minimum": 0,
           "type": "integer"
@@ -42073,6 +42283,14 @@
                       "minimum": 0,
                       "type": "integer"
                     },
+                    "memoryCalls": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "memoryCostUsd": {
+                      "minimum": 0,
+                      "type": "number"
+                    },
                     "outputTokens": {
                       "minimum": 0,
                       "type": "integer"
@@ -42093,6 +42311,8 @@
                     "outputTokens",
                     "costUsd",
                     "unpricedCalls",
+                    "memoryCalls",
+                    "memoryCostUsd",
                     "group"
                   ],
                   "type": "object"
@@ -42102,6 +42322,14 @@
               "inputTokens": {
                 "minimum": 0,
                 "type": "integer"
+              },
+              "memoryCalls": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "memoryCostUsd": {
+                "minimum": 0,
+                "type": "number"
               },
               "outputTokens": {
                 "minimum": 0,
@@ -42123,6 +42351,8 @@
               "outputTokens",
               "costUsd",
               "unpricedCalls",
+              "memoryCalls",
+              "memoryCostUsd",
               "date",
               "groups"
             ],
@@ -42174,6 +42404,14 @@
                     "const": "member",
                     "type": "string"
                   },
+                  "memoryCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "memoryCostUsd": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
                   "name": {
                     "type": [
                       "string",
@@ -42211,6 +42449,8 @@
                   "outputTokens",
                   "costUsd",
                   "unpricedCalls",
+                  "memoryCalls",
+                  "memoryCostUsd",
                   "kind",
                   "principalId",
                   "principalKind",
@@ -42238,6 +42478,14 @@
                     "const": "model",
                     "type": "string"
                   },
+                  "memoryCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "memoryCostUsd": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
                   "model": {
                     "type": "string"
                   },
@@ -42264,6 +42512,8 @@
                   "outputTokens",
                   "costUsd",
                   "unpricedCalls",
+                  "memoryCalls",
+                  "memoryCostUsd",
                   "kind",
                   "provider",
                   "model"
@@ -42288,6 +42538,14 @@
                   "kind": {
                     "const": "trigger",
                     "type": "string"
+                  },
+                  "memoryCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "memoryCostUsd": {
+                    "minimum": 0,
+                    "type": "number"
                   },
                   "name": {
                     "type": "string"
@@ -42315,6 +42573,8 @@
                   "outputTokens",
                   "costUsd",
                   "unpricedCalls",
+                  "memoryCalls",
+                  "memoryCostUsd",
                   "kind",
                   "triggerId",
                   "name"
@@ -42340,6 +42600,14 @@
                     "const": "no_trigger",
                     "type": "string"
                   },
+                  "memoryCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "memoryCostUsd": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
                   "outputTokens": {
                     "minimum": 0,
                     "type": "integer"
@@ -42360,6 +42628,8 @@
                   "outputTokens",
                   "costUsd",
                   "unpricedCalls",
+                  "memoryCalls",
+                  "memoryCostUsd",
                   "kind"
                 ],
                 "type": "object"
@@ -42387,6 +42657,14 @@
                     "const": "others",
                     "type": "string"
                   },
+                  "memoryCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "memoryCostUsd": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
                   "outputTokens": {
                     "minimum": 0,
                     "type": "integer"
@@ -42407,6 +42685,8 @@
                   "outputTokens",
                   "costUsd",
                   "unpricedCalls",
+                  "memoryCalls",
+                  "memoryCostUsd",
                   "kind",
                   "groupCount"
                 ],
@@ -57062,6 +57342,76 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "logScope": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "allowed": {
+                        "anyOf": [
+                          {
+                            "items": {
+                              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                              "type": "string"
+                            },
+                            "maxItems": 500,
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "announced": {
+                        "anyOf": [
+                          {
+                            "additionalProperties": false,
+                            "properties": {
+                              "available": {
+                                "anyOf": [
+                                  {
+                                    "items": {
+                                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                                      "type": "string"
+                                    },
+                                    "maxItems": 500,
+                                    "type": "array"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "kind": {
+                                "enum": [
+                                  "compose_service"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "available"
+                            ],
+                            "type": "object"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "announced",
+                      "allowed"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "operationCount": {
@@ -72071,6 +72421,14 @@
                       "minimum": 0,
                       "type": "integer"
                     },
+                    "memoryCalls": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "memoryCostUsd": {
+                      "minimum": 0,
+                      "type": "number"
+                    },
                     "outputTokens": {
                       "minimum": 0,
                       "type": "integer"
@@ -72091,6 +72449,8 @@
                     "outputTokens",
                     "costUsd",
                     "unpricedCalls",
+                    "memoryCalls",
+                    "memoryCostUsd",
                     "group"
                   ],
                   "type": "object"
@@ -72100,6 +72460,14 @@
               "inputTokens": {
                 "minimum": 0,
                 "type": "integer"
+              },
+              "memoryCalls": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "memoryCostUsd": {
+                "minimum": 0,
+                "type": "number"
               },
               "outputTokens": {
                 "minimum": 0,
@@ -72121,6 +72489,8 @@
               "outputTokens",
               "costUsd",
               "unpricedCalls",
+              "memoryCalls",
+              "memoryCostUsd",
               "date",
               "groups"
             ],
@@ -72168,6 +72538,14 @@
                     "const": "workspace",
                     "type": "string"
                   },
+                  "memoryCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "memoryCostUsd": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
                   "name": {
                     "type": "string"
                   },
@@ -72194,6 +72572,8 @@
                   "outputTokens",
                   "costUsd",
                   "unpricedCalls",
+                  "memoryCalls",
+                  "memoryCostUsd",
                   "kind",
                   "workspaceId",
                   "name"
@@ -72218,6 +72598,14 @@
                   "kind": {
                     "const": "model",
                     "type": "string"
+                  },
+                  "memoryCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "memoryCostUsd": {
+                    "minimum": 0,
+                    "type": "number"
                   },
                   "model": {
                     "type": "string"
@@ -72245,6 +72633,8 @@
                   "outputTokens",
                   "costUsd",
                   "unpricedCalls",
+                  "memoryCalls",
+                  "memoryCostUsd",
                   "kind",
                   "provider",
                   "model"
@@ -72274,6 +72664,14 @@
                     "const": "others",
                     "type": "string"
                   },
+                  "memoryCalls": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "memoryCostUsd": {
+                    "minimum": 0,
+                    "type": "number"
+                  },
                   "outputTokens": {
                     "minimum": 0,
                     "type": "integer"
@@ -72294,6 +72692,8 @@
                   "outputTokens",
                   "costUsd",
                   "unpricedCalls",
+                  "memoryCalls",
+                  "memoryCostUsd",
                   "kind",
                   "groupCount"
                 ],
@@ -106893,6 +107293,14 @@
           "minLength": 1,
           "type": "string"
         },
+        "logScopeAllowed": {
+          "items": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+            "type": "string"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
         "status": {
           "enum": [
             "enabled",
@@ -107119,6 +107527,76 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "logScope": {
+          "anyOf": [
+            {
+              "additionalProperties": false,
+              "properties": {
+                "allowed": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                        "type": "string"
+                      },
+                      "maxItems": 500,
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "announced": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "available": {
+                          "anyOf": [
+                            {
+                              "items": {
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+                                "type": "string"
+                              },
+                              "maxItems": 500,
+                              "type": "array"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "kind": {
+                          "enum": [
+                            "compose_service"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "available"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "announced",
+                "allowed"
+              ],
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "operationCount": {

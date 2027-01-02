@@ -246,6 +246,11 @@ const PLATFORM_ERROR_MESSAGES: Readonly<
     zh: '选中的项目里有平台自己的 compose 项目，门永远不会改动它；没有写入任何内容。刷新页面会标出是哪一个，再重新勾选保存',
     en: "The selection includes the platform's own compose project, which the gate never changes — nothing was written. Reload the page to see which one it is, then pick and save again",
   },
+  // Legacy 1164 (`update_gate_instance` `logScopeAllowed`).
+  log_scope_not_applicable: {
+    zh: '这个门的版本还不按名单限制日志，不能点名，只能从已有的名单里去掉；没有写入任何内容。门升级到同一版本并重新上报后再点名',
+    en: 'This version of the gate does not limit logs by a list, so no service can be named — only taken off the list it has; nothing was written. Name services once the gate runs the same version and has announced itself again',
+  },
   no_pending_manifest: {
     zh: '这个门实例没有待确认的公告清单',
     en: 'This gate instance has no announced manifest awaiting confirmation',

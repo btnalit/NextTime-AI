@@ -2720,7 +2720,7 @@ const governanceCapabilities = [
       .strict(),
     resultSchema: wire.WorkspaceLlmUsageDailyWireSchema,
     description:
-      'The workspace’s model calls added up per UTC day (the day the daily cost budget resets on) over the last `days` days (30 unless given, at most 90), today included and a day without calls as 0: calls, refused calls, input and output tokens, the cost of the priced calls and how many had no price. `groupBy: "member"` splits each day by the person each call was made for (its Handle’s on_behalf_of; an evaluation’s runs are made for the platform’s own evaluation account, `internal`), `"model"` by provider and model, `"trigger"` by the scheduled task whose run started the goal a call worked for (any Task of that goal, the planner’s and reviewers’ included; the Trigger named as it reads now), every other call in one `no_trigger` group; the 20 groups that cost most over the window are named and the rest added up as `others` — `no_trigger` always named — so a day’s groups always add up to the day. Owner only.',
+      'The workspace’s model calls added up per UTC day (the day the daily cost budget resets on) over the last `days` days (30 unless given, at most 90), today included and a day without calls as 0: calls, refused calls, input and output tokens, the cost of the priced calls and how many had no price, and how many of the calls, at what cost, were entry agents learning memory in the background (`memoryCalls`, `memoryCostUsd`: part of the figures before them, of no chat turn). `groupBy: "member"` splits each day by the person each call was made for (its Handle’s on_behalf_of; an evaluation’s runs are made for the platform’s own evaluation account, `internal`), `"model"` by provider and model, `"trigger"` by the scheduled task whose run started the goal a call worked for (any Task of that goal, the planner’s and reviewers’ included; the Trigger named as it reads now), every other call in one `no_trigger` group; the 20 groups that cost most over the window are named and the rest added up as `others` — `no_trigger` always named — so a day’s groups always add up to the day. Owner only.',
   },
   {
     // S8 W1-C (F6 item 3, "选择器数据源...能力名"): the grantable capability-name picker for the
@@ -4508,11 +4508,16 @@ const platformCapabilities = [
          *  409 `change_scope_not_applicable` when the gate announces no change scope, and 409
          *  `change_scope_platform_project` when it names the platform's own project. */
         changeScopeAllowed: wire.GateChangeScopeNamesSchema.optional(),
+        /** Legacy 1164: the whole list of the platform's own services this gate may read the log
+         *  of — for the Docker gate, compose service names. Replaces the list; `[]` allows none.
+         *  Refuses 409 `log_scope_not_applicable` when the gate announces no log scope, unless the
+         *  list only takes names off the one set before. */
+        logScopeAllowed: wire.GateLogScopeNamesSchema.optional(),
       })
       .strict(),
     resultSchema: wire.GateInstanceWireSchema,
     description:
-      'Name, enable / disable, or mark a gate instance `vetted` (MCP: allows auto-approval of non-destructive idempotent tools; read at every decision, revocable any time), or set which targets its change Operations may act on (`changeScopeAllowed`, the Docker gate: compose projects; the gate reads it before every change and refuses anything else, the platform’s own project always).',
+      'Name, enable / disable, or mark a gate instance `vetted` (MCP: allows auto-approval of non-destructive idempotent tools; read at every decision, revocable any time), or set which targets its change Operations may act on (`changeScopeAllowed`, the Docker gate: compose projects; the gate reads it before every change and refuses anything else, the platform’s own project always), or which of the platform’s own services its log Operation may read (`logScopeAllowed`, the Docker gate: compose services; the gate reads it before every such log and refuses the rest, and every member of a workspace that enabled the gate can read a listed one).',
   },
   {
     // R-18 (decision D-18): an enabled / disabled gate's re-announced manifest that changes its

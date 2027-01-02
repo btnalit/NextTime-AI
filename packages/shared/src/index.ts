@@ -56,6 +56,7 @@ export * from './model-limits.js';
 export * from './effective-model-limits.js';
 export * from './image-ref.js';
 export * from './correlation.js';
+export * from './model-call-purpose.js';
 export * from './metrics.js';
 export * from './net-address.js';
 export * from './outbound-target.js';

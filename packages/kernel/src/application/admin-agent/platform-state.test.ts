@@ -98,6 +98,16 @@ function hostileGate(overrides: Partial<GateInstanceWire> = {}): GateInstanceWir
       changed: [],
       refusedOperations: ['canary-gates-refused-operation', 'second'],
     },
+    changeScope: {
+      kind: 'compose_project',
+      platform: 'canary-gates-platform-project',
+      available: ['canary-gates-project'],
+      allowed: ['canary-gates-changeable-project'],
+    },
+    logScope: {
+      announced: { kind: 'compose_service', available: ['canary-gates-service'] },
+      allowed: ['canary-gates-readable-service'],
+    },
     createdAt: T0,
     updatedAt: T1,
     ...overrides,

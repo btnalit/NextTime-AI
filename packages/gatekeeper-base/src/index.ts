@@ -51,6 +51,8 @@ export {
 export type { AnnounceBody, Announcer, AnnouncerOptions } from './announce.js';
 export { ChangeScopeUnavailableError, createChangeScopeReader } from './change-scope.js';
 export type { ChangeScopeReader, ChangeScopeReaderOptions } from './change-scope.js';
+export { LogScopeUnavailableError, createLogScopeReader } from './log-scope.js';
+export type { LogScopeReader, LogScopeReaderOptions } from './log-scope.js';
 export {
   assertTlsNotDisabled,
   buildTlsFetch,

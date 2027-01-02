@@ -18,6 +18,7 @@ import {
   type DockerClient,
   type ListContainersOptions,
 } from './docker-client.js';
+import type { LogScope } from './log-scope.js';
 
 /**
  * DockerodeTransport: this gate's own `Transport` implementation (design doc §7.5's "binding.kind
@@ -52,8 +53,13 @@ import {
  * What may be changed (legacy 1153): the three Operations that change something
  * (`container.restart`, `compose.up`, `compose.down`) act only on the compose projects a platform
  * administrator allowed, and never on the platform's own — `change-scope.ts`, asked in `invoke`
- * and `simulate` alike before any call that changes something. Everything else on the host,
- * the platform's service containers (kernel, postgres, caddy, …) included, stays readable.
+ * and `simulate` alike before any call that changes something.
+ *
+ * Whose log may be read (legacy 1164): `container.logs_tail` on one of the platform's own service
+ * containers (kernel, postgres, caddy, …) only while an administrator has named that service —
+ * `log-scope.ts`, asked in `invoke` and `simulate` alike once the target is resolved and before
+ * Docker is asked for the log. Every other container's log, and every container's place in the
+ * lists and its `container.inspect`, stay readable.
  *
  * What a result carries per container (legacy 966): `container.inspect` returns the container
  * with every label; every other Operation returns `ContainerListItem` (`listItemOf`) — its compose
@@ -344,7 +350,7 @@ function operationFailure(
 
 async function invokeOperation(
   client: DockerClient,
-  scope: ChangeScope,
+  scopes: GateScopes,
   operation: Operation,
   params: Record<string, unknown>,
   effects: Effects,
@@ -387,6 +393,7 @@ async function invokeOperation(
       const readAt = new Date();
       const since = sinceInstant(params, readAt, operation.name);
       const target = await resolveServedContainer(client, operation.name, id);
+      await scopes.log.assertMayReadLog(operation.name, target);
       const { text, lines } = await client.logsTail(target.id, tail, since);
       return {
         data: {
@@ -403,14 +410,14 @@ async function invokeOperation(
       const id = requireContainerRef(params, operation.name);
       const timeoutSeconds = optionalNumber(params, 'timeoutSeconds', 10);
       const target = await resolveServedContainer(client, operation.name, id);
-      await assertMayRestart(scope, operation.name, target);
+      await assertMayRestart(scopes.change, operation.name, target);
       await effect(effects, 'restart', () => client.restart(target.id, timeoutSeconds));
       const item = await client.inspectContainer(target.id);
       return { data: listItemOf(item) };
     }
     case 'compose.up': {
       const project = requireString(params, 'project', operation.name);
-      await scope.assertMayChange({ operationName: operation.name, project });
+      await scopes.change.assertMayChange({ operationName: operation.name, project });
       const targets = await composeTargets(client, project, true);
       for (const target of targets) await effect(effects, 'start', () => client.start(target.id));
       const containers = await listServedContainers(client, { all: true, project });
@@ -424,7 +431,7 @@ async function invokeOperation(
     }
     case 'compose.down': {
       const project = requireString(params, 'project', operation.name);
-      await scope.assertMayChange({ operationName: operation.name, project });
+      await scopes.change.assertMayChange({ operationName: operation.name, project });
       const targets = await composeTargets(client, project, false);
       for (const target of targets) await effect(effects, 'stop', () => client.stop(target.id));
       const containers = await listServedContainers(client, { all: true, project });
@@ -443,7 +450,7 @@ async function invokeOperation(
 
 async function simulateOperation(
   client: DockerClient,
-  scope: ChangeScope,
+  scopes: GateScopes,
   operation: Operation,
   params: Record<string, unknown>,
 ): Promise<{ description: string; detail?: unknown }> {
@@ -452,7 +459,10 @@ async function simulateOperation(
     case 'container.logs_tail': {
       const id = requireContainerRef(params, operation.name);
       sinceInstant(params, new Date(), operation.name);
-      await resolveServedContainer(client, operation.name, id);
+      const target = await resolveServedContainer(client, operation.name, id);
+      if (operation.name === 'container.logs_tail') {
+        await scopes.log.assertMayReadLog(operation.name, target);
+      }
       return {
         description: `would ${operation.mode} "${operation.name}" via docker`,
         detail: { params },
@@ -461,7 +471,7 @@ async function simulateOperation(
     case 'container.restart': {
       const id = requireContainerRef(params, operation.name);
       const item = await resolveServedContainer(client, operation.name, id);
-      await assertMayRestart(scope, operation.name, item);
+      await assertMayRestart(scopes.change, operation.name, item);
       return {
         description: `would restart container "${item.name}" (${item.id})`,
         detail: { containers: [listItemOf(item)] },
@@ -469,7 +479,7 @@ async function simulateOperation(
     }
     case 'compose.up': {
       const project = requireString(params, 'project', operation.name);
-      await scope.assertMayChange({ operationName: operation.name, project });
+      await scopes.change.assertMayChange({ operationName: operation.name, project });
       const targets = await composeTargets(client, project, true);
       return {
         description: `would start ${targets.length} stopped container(s) in compose project "${project}"`,
@@ -478,7 +488,7 @@ async function simulateOperation(
     }
     case 'compose.down': {
       const project = requireString(params, 'project', operation.name);
-      await scope.assertMayChange({ operationName: operation.name, project });
+      await scopes.change.assertMayChange({ operationName: operation.name, project });
       const targets = await composeTargets(client, project, false);
       return {
         description: `would stop ${targets.length} running container(s) in compose project "${project}"`,
@@ -493,7 +503,13 @@ async function simulateOperation(
   }
 }
 
-export function createDockerTransport(client: DockerClient, scope: ChangeScope): Transport {
+/** What an administrator allowed this gate, asked before the Operations each one holds. */
+export interface GateScopes {
+  readonly change: ChangeScope;
+  readonly log: LogScope;
+}
+
+export function createDockerTransport(client: DockerClient, scopes: GateScopes): Transport {
   return {
     kind: 'cli',
 
@@ -505,7 +521,7 @@ export function createDockerTransport(client: DockerClient, scope: ChangeScope):
       assertCliBinding(operation);
       const effects: Effects = { done: 0, inFlight: undefined };
       try {
-        return await invokeOperation(client, scope, operation, asRecord(params), effects);
+        return await invokeOperation(client, scopes, operation, asRecord(params), effects);
       } catch (err) {
         throw operationFailure(operation.name, err, effects);
       }
@@ -517,7 +533,7 @@ export function createDockerTransport(client: DockerClient, scope: ChangeScope):
       _ctx: TransportInvokeContext,
     ): Promise<{ description: string; detail?: unknown }> {
       assertCliBinding(operation);
-      return simulateOperation(client, scope, operation, asRecord(params));
+      return simulateOperation(client, scopes, operation, asRecord(params));
     },
 
     async health(): Promise<{ status: 'ok' | 'degraded' | 'down'; detail?: string }> {

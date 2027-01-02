@@ -514,6 +514,19 @@ export const LLM_USAGE_STATUS_VALUES = ['completed', 'error', 'refused', 'client
 export type LlmUsageStatus = (typeof LLM_USAGE_STATUS_VALUES)[number];
 
 /**
+ * E4-1b: what a metered model call was for, when it was not the agent working in a Turn
+ * (`llm_usage.purpose`; llm-proxy's `LlmUsageRecord.purpose`). Absent on every other call:
+ *   - `memory`: the entry agent's long-term memory learning in the background
+ *     (docs/e4-entry-memory-plan-2026-12-10.md §5.3). It belongs to no Turn, so its `turn_id` is null.
+ *
+ * The caller names it itself (`MODEL_CALL_PURPOSE_HEADER`), so it only decides where a call is
+ * listed: budgets, allowed models and refusals never read it.
+ */
+export const LLM_USAGE_PURPOSE_VALUES = ['memory'] as const;
+export type LlmUsagePurpose = (typeof LLM_USAGE_PURPOSE_VALUES)[number];
+export const LlmUsagePurposeSchema = asEnum(LLM_USAGE_PURPOSE_VALUES);
+
+/**
  * Legacy 829: one usage record's `costUsd` is below this. `llm_usage.cost_usd` is
  * `numeric(18, 6)`, which cannot hold 10^12 USD or more, so the kernel refuses such a record on
  * its own rather than letting the insert fail its whole workspace group on every resend.

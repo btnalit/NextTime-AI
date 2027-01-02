@@ -307,6 +307,8 @@ D-W5 的证据（AA5 方案 §4 第 3 份清单）：「授权门（试验）」
    接着经 docker 门停掉再启动重启目标自己的 compose 项目，每次都由 bob 请求、alice 批准（影响面高的操作不能自己批自己的），
    每次都看 Docker 里的状态，给 bob 的门用完收回（`journey-compose`）；
 2. 往一个容器的日志里写一行，经门按「从这个时刻起」读，只能读到这一行；不按时间读能读到全部；每行都以时间开头（`journey-log-window`）；
+   再读平台自己一个服务（验收夹具 `accept-s2-openapi`）的日志：点名之前被拒并说明原因（没设过名单是 `list_unset`，设过是 `not_listed`），平台管理员点名后读得到，去掉后下一次又被拒，
+   而重启目标那个项目的日志始终读得到（`journey-log-scope`，遗留 1164）；名单上只加减这一个夹具，管理员点过的名一直有效，中途停下由清理去掉；
 3. alice 提出并确认一个两步目标：`collect` 经真的 docker 门读容器清单并报告结构化输出，`report` 只凭绑定进来的那份输出写报告；
    独立评审给两步打分，目标停在等她确认；
 4. 脚本直接读 `docker ps`、`docker logs`，和目标存下的输出、报告对答案（`deploy/accept/journey-check.mjs`，不靠模型），对上了才确认，目标达成；
@@ -595,6 +597,7 @@ PASS journey-docker-gate the workspace holds the Operations the docker gate runs
 PASS journey-compose compose.down and compose.up of nexttime-accept-target, each approved and executed: its container stopped, and the same one runs again
 PASS journey-seeds planted in Docker: ledger-export=Exited (2) <n> seconds ago;orderdesk-api-1=Up <n> seconds;…
 PASS journey-log-window since <time> the log of orderdesk-cache-1 is its one line written after that; without since it is all of it; every line starts with its time
+PASS journey-log-scope the log of accept-s2-openapi, a platform service: refused before an administrator named it (list_unset), read once it was named, refused at the next read after it was taken off; the log of nexttime-accept-target was read all along
 PASS journey-patrol-steps goal <uuid>: collect read the docker gate, report was given its whole output
 PASS journey-patrol-review the review scored both steps, 52 of 52; the run waits for alice's word
 PASS journey-patrol-check output and report agree with docker ps: every planted anomaly named, no container in order called a problem, no credential passed on, no Fact, no action
@@ -862,6 +865,10 @@ drv logout env:NT_ACCEPT_TOKEN; unset NT_ACCEPT_TOKEN NT_ACCEPT_PARAMS s
 ```
 
 `cap` 那一步应打出 `HTTP_STATUS=200` 和 `EXTRACTED=false`。
+
+日志名单的收尾（`journey_log_scope_restore`）在图片场景的收尾之前跑，也不看 `--keep`（名单是管理员的决定），不判失败：
+`journey-log-scope` 中途停下、夹具 `accept-s2-openapi` 还在「可以读日志的平台服务」里时去掉它，原来没设过名单的回到没设过，别的名字不动。
+去不掉时打一行 `cleanup: accept-s2-openapi is still on the list …`，到控制台「平台 · 集成 → 门实例」去掉。脚本被直接杀掉、这一步没跑的，下一次运行先去掉它。
 
 图片场景的收尾（`image_cleanup`）在定时任务场景的收尾之前跑，也不看 `--keep`（开关和 alice 的模型都不是夹具），只打日志、不判失败：
 场景中途失败、alice 的模型还没设回时设回原样（`cleanup: alice's AgentProfile model back to null — set_agent_profile HTTP 200, now null`）；

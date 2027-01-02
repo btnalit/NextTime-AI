@@ -3,6 +3,8 @@ import {
   LLM_USAGE_COST_USD_LIMIT,
   LLM_USAGE_TOKENS_MAX,
   type LlmRefusalScope,
+  type LlmUsagePurpose,
+  LlmUsagePurposeSchema,
   type LlmUsageRefusalScope,
   LlmUsageRefusalScopeSchema,
   type LlmUsageStatus,
@@ -89,6 +91,10 @@ export const LlmUsageRecordSchema = z
     /** What refused the call (`LLM_USAGE_REFUSAL_SCOPE_VALUES`): a budget (legacy 589) or the
      *  workspace's allowed models (M1) — set exactly when `status` is `refused`. */
     refusalScope: LlmUsageRefusalScopeSchema.optional(),
+    /** E4-1b: what the call said it was for (`LLM_USAGE_PURPOSE_VALUES`), copied by llm-proxy from
+     *  a header whatever runs in the container can send. `recordUsage` takes it from an entry
+     *  agent's session only and reads any other record as if it were absent. */
+    purpose: LlmUsagePurposeSchema.optional(),
     /** R-67: llm-proxy's id for the one upstream request this record meters, minted per request
      *  (never taken from the caller) and identical on every replay of the record — the record's
      *  identity (`llm_usage.request_id`, migrations/llm-usage/0002). Absent from an llm-proxy that
@@ -286,12 +292,12 @@ const INSERT_USAGE_SQL = `
   insert into llm_usage (
     workspace_id, session_id, jti, turn_id, provider, model,
     input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd,
-    started_at, finished_at, status, request_id, refusal_scope, counted_tokens
+    started_at, finished_at, status, request_id, refusal_scope, counted_tokens, purpose
   )
   select $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::text, $6::text,
          $7::bigint, $8::bigint, $9::bigint, $10::bigint, $11::numeric,
          $12::timestamptz + $16::int * interval '1 microsecond', $13::timestamptz, $14::text,
-         $15::uuid, $17::text, $18::bigint
+         $15::uuid, $17::text, $18::bigint, $19::text
    where exists (select 1 from sessions s where s.workspace_id = $1::uuid and s.id = $2::uuid)
      and exists (
        select 1 from capability_handles h where h.workspace_id = $1::uuid and h.jti = $3::uuid
@@ -317,6 +323,24 @@ const CLASSIFY_SKIPPED_USAGE_SQL = `
              and u.started_at < $5::timestamptz + interval '1 millisecond') as next_offset_micros`;
 
 /**
+ * E4-1b: the purpose a record is stored with — the one it names, if its session is an entry
+ * agent's, else `null`. Only an entry agent has a memory to learn. Any other session's claim is
+ * ignored, and its call credited as if it had made none: a Worker or an admin agent may not move
+ * what it spends out from under its own name.
+ */
+async function purposeOf(
+  client: PoolClient,
+  record: LlmUsageRecord,
+): Promise<LlmUsagePurpose | null> {
+  if (record.purpose === undefined) return null;
+  const entry = await client.query(
+    `select 1 from sessions where workspace_id = $1 and id = $2 and kind = 'entry'`,
+    [record.workspaceId, record.sessionId],
+  );
+  return (entry.rowCount ?? 0) > 0 ? record.purpose : null;
+}
+
+/**
  * One record's insert (the identity rules are on `recordUsage`). The microsecond step exists
  * only because 0001's key `(workspace_id, jti, started_at)` is kept for the previous release's
  * `on conflict` (migrations/llm-usage/0002): two requests under one Handle that started in the
@@ -328,6 +352,7 @@ async function insertUsageRecord(
   record: LlmUsageRecord,
   turnId: string | null,
   counted: number,
+  purpose: LlmUsagePurpose | null,
 ): Promise<RecordOutcome> {
   let offsetMicros = 0;
   for (let attempt = 0; attempt < MAX_SLOT_ATTEMPTS; attempt += 1) {
@@ -350,6 +375,7 @@ async function insertUsageRecord(
       offsetMicros,
       record.refusalScope ?? null,
       counted,
+      purpose,
     ]);
     if ((insert.rowCount ?? 0) > 0) return 'inserted';
 
@@ -396,6 +422,10 @@ async function insertUsageRecord(
  * Purged workspaces (R-68): a record whose session or Handle no longer exists is counted in
  * `rejected` and skipped — never a foreign-key error that aborts the batch.
  *
+ * Purpose (E4-1b, migrations/llm-usage/0006): a call made for something other than a Turn
+ * (`purposeOf`) is stored with its purpose and no Turn — `resolveTurnId` is not asked. Everything
+ * else here treats it as any other call: it counts toward both daily budgets.
+ *
  * Every record in `records` must share one `workspaceId` — this function does not itself open
  * `withWorkspace` (see module doc comment), so it has no way to scope a mixed-workspace batch
  * correctly; the caller (the internal HTTP route) groups by `workspaceId` first.
@@ -431,8 +461,10 @@ export async function recordUsage(
     // What the call counts against every token budget (legacy 967 stage 2), worked out once here
     // and stored with it: the daily sums below and the Task's count read this stored amount.
     const counted = countedTokens(record);
-    const turnId = await resolveTurnId(record.sessionId, record.startedAt);
-    const outcome = await insertUsageRecord(client, record, turnId ?? null, counted);
+    const purpose = await purposeOf(client, record);
+    const turnId =
+      purpose === null ? await resolveTurnId(record.sessionId, record.startedAt) : null;
+    const outcome = await insertUsageRecord(client, record, turnId ?? null, counted, purpose);
     if (outcome === 'rejected') rejected += 1;
     if (outcome === 'inserted') {
       inserted += 1;

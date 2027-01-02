@@ -31,6 +31,8 @@ function row(
     outputTokens: calls,
     costMicroUsd,
     unpricedCalls: 0,
+    memoryCalls: 0,
+    memoryCostMicroUsd: 0,
   };
 }
 

@@ -61,6 +61,10 @@ import {
  * without one — R-67) and never touches the existing row's columns, `turn_id` included — this
  * route does not need its own replay guard on top of that.
  *
+ * A record that says what it was for (`purpose`, E4-1b) and comes from an entry agent's session is
+ * never asked about: `recordUsage` stores it with no Turn. The rule above would have credited the
+ * memory's background learning to the conversation running beside it.
+ *
  * One group never stalls another (R-68, review 2026-10-02 L1-11). Each workspace group is its
  * own transaction with its own outcome, returned per group:
  *   - `recorded` — committed: `inserted` new rows, `rejected` records whose session or Handle no

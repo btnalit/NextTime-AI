@@ -410,7 +410,7 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 
   该看到的：`environment` 里只有镜像的开关（`CONTAINERS`、`POST` 这些），`volumes` 只有 `/var/run/docker.sock` 一条，各在自己的一张网络上（`dockerapi-gate`、`dockerapi-collector`），没有 `ports`、`command`。多出来的是叠加文件加的，先停下来问。再记下 docker 门的健康和改动名单（控制台「平台 · 集成」）。
 - **升级中**：第 6 步会重建这两个代理，门的请求中断不到一秒；采集器十五分钟采一轮，正好撞上的那一轮会记一行失败，下一轮自己恢复。检出里缺规则文件时 `up` 直接报错停下，不会带着旧规则往下走。
-- **应用后**：`apply-release.sh` 第 7 步自己跑 `scripts/check-docker-proxies.sh`，日志里八行 `STEP docker-proxies PASS …`（两个代理各四行：`healthy`、`rules`、`probes … 403 403`、`log refused=0`）都在；有 `FAIL` 时结果是 `RESULT degraded=docker-proxies`，照那一行给的命令做。`probes` 末尾的 `403 403` 就是新规则在起作用：上一版这两处回的是 200 和 404。再看一眼控制台里门是健康的，改动名单和升级前一字不差（验收临时加的那一项跑完会去掉），让智能体列一次容器、读一次日志；`docker compose logs --tail 20 collector-host-inventory` 里最近一轮是 `run complete`。
+- **应用后**：`apply-release.sh` 第 7 步自己跑 `scripts/check-docker-proxies.sh`，日志里八行 `STEP docker-proxies PASS …`（两个代理各四行：`healthy`、`rules`、`probes … 403 403`、`log refused=0`）都在；有 `FAIL` 时结果是 `RESULT degraded=docker-proxies`，照那一行给的命令做。`probes` 末尾的 `403 403` 就是新规则在起作用：上一版这两处回的是 200 和 404。再看一眼控制台里门是健康的，改动名单和升级前一字不差（验收临时加的那一项跑完会去掉），让智能体列一次容器、读一次别的 compose 项目里某个容器的日志（平台自己的服务要先点名，§3.282）；`docker compose logs --tail 20 collector-host-inventory` 里最近一轮是 `run complete`。
 - **回滚**：没有单独的开关，按 §5 退回上一版：旧的 compose 不挂规则文件，`up -d` 会把代理重建成镜像自带的规则。没有迁移，不设回滚底线。
 
 ### 3.279 接了 ssh 门的主机升级前先核对它的策略文件（遗留 1185，迁移 core 0074，0.80.0 之后的下一版）
@@ -453,6 +453,19 @@ Alpine 源——这是验收仍剩的出网点（遗留 139）。拉取或验签
 - **升级时**的存量清洗会多改写一些旧副本，改写是单向的；只计数的几类和「收尾未证明」的数可能变大，不是新的外露。
 - **升级后**拒收和审批会变严：命中以后，本来自动通过的动作改为等人批，文字会被拒收，发布和批准要多确认一次，目标里取前一步输出的步骤会停下来。没人在场的定时任务受影响最大，升级后先看一遍它们。升级那一刻正在跑的 Worker，个别工具调用可能存成两行，只影响显示。
 - **回滚**：只回退代码，新写的记录旧版本照样读得出。
+
+### 3.282 平台自己服务的日志要平台管理员点名才读得到（遗留 1164，迁移 core 0076，0.80.0 之后的下一版）
+
+> 主机步骤：窗口前、应用后；维护者本人：是
+
+- **变了什么**：经 docker 门读平台自己 compose 项目里的容器日志，只给平台管理员在门实例上点了名的服务，升级后默认一个都不给。别的 compose 项目的日志、容器清单和详情不变，改动名单的规则和内容也不变。门的操作定义没变，不用「审阅并采用」。规则和被拒的写法在 `host-gatekeepers.md` §5「哪些平台服务的日志可以读」。迁移给门实例加两列，不回填。
+- **升级前**：在控制台「平台 · 集成」记下 docker 门的改动名单。再看一眼有没有在用的流程、目标或定时任务读平台服务的日志（巡检、日志审查多半会读），它们在点名之前那几步会被拒；正在跑的先等它跑完。
+- **应用后**，由平台管理员做：
+  1. 核对：让智能体读一个平台服务（比如 `caddy`）的日志，应当被拒，回答说明要平台管理员点名；列容器、看详情照常；读别的项目的日志照常。改动名单和升级前一字不差。
+  2. 点名：「平台 · 集成 → 门实例」打开 `gatekeeper-docker`，在「可以读日志的平台服务」勾上要给读的服务并保存。勾了的，启用这个门的每个工作区的成员都读得到，所以只勾旅程真要读的；原来写在提示词 `NO_LOGS` 里的不要勾。
+  3. 再读一次：勾了的读得到，没勾的被拒。之后才发 `journey-prompt.sh logs LOG_PROJECT=<平台的项目>` 这类提示词。
+- **控制台写着「这个门的版本还不按名单限制日志」**：门还是旧版本，这时平台服务的日志都读得到。重建 `gatekeeper-docker`，等一次心跳再看；仍不对按 `host-gatekeepers.md` §5 查。
+- **回滚**：按 §5 整体退回上一版，平台服务的日志回到**都读得到**，要退先想清楚这一点。点过的名留在库里，再升上来还在。只退内核、门还是新的时，平台服务的日志一律读不到，别的照常。不设回滚底线：旧内核读写这张表都写明列名，带着这两列照常跑。
 
 ## 4. Hotfix 流程
 
@@ -582,8 +595,10 @@ v(n-1) 已经发布过的迁移的声明自动失效（下一个 tag 带上新�
 | 0.80.0 | core `0073_audit_unattributed_login_lock`（遗留 1248）：约束 `audit_records_actor_shape` 对没有操作人的平台行多放宽一个动作 `user.login_locked`，以 `not valid` 重建 | 可逆 | 只放宽。上一版从不写这个动作，读这种行和读别的平台行一样（上一版控制台把操作者写成「主机操作员（未署名）」） | 只需回退代码，审计行留着 |
 | 0.80.0 之后的下一版 | core `0074_gate_misconfigured_health`（遗留 1185）：`gate_instances` 加列 `unusable_operations`（默认空数组），`health` 的取值多一个 `misconfigured`，约束 `gate_instances_misconfigured_names_operations` 要求它至少点名一个操作 | 可逆 | 只放宽加新列，不回填；门每分钟自报一次，上一版照旧写 `ok`，不碰新列 | 只需回退代码，列和约束留着 |
 | 0.80.0 之后的下一版 | core `0075_workspace_gate_detachments`（C-011）：新表，一行是工作区断开一个系统的一段时间，带部分唯一索引、按工作区的 RLS，应用角色只有 select / insert 和两个 `reattached_*` 列的 update | 可逆 | 纯新增，不动已有表。**回退会重新打开一件事**：上一版不读这张表，断开的系统又能被只读调用；授权和自动批准已经撤了，不会回来 | 只需回退代码，但先照下面「断开过系统的只回代码」数一遍；再升级上来断开仍然有效 |
+| 0.80.0 之后的下一版 | core `0076_gate_log_scope`（遗留 1164）：`gate_instances` 加两个可空列，`log_scope_announced`（门报的平台服务名）和 `log_scope_allowed`（平台管理员点了名的） | 可逆 | 只加列，不回填；上一版读写这张表都写明列名，不碰这两列。**回退会重新打开一件事**：上一版的 docker 门不看这份名单，平台自己服务的日志又都读得到 | 只需回退代码，列和名单留着，再升级上来名单仍然有效；只退内核、门还是新的时，平台服务的日志一律读不到 |
 | 0.80.0 之后的下一版 | goal `0031_operation_steps`（GO19b-2）：`step_runs` 加可空列 `action_request_id`，约束 `step_runs_action_request_kind`，重述 goal 0025 的 `step_runs_status_guard`（转移时许改这一列），加触发器 `step_runs_operation_guard`（操作步开始时要记下平台替它提的请求，那条请求没跑成就不能成功） | 可逆 | 上一版不读不写这一列，也不开始操作步；新触发器只管操作步。这一版的入口还不收操作步，正常使用不会有这种目标。库里真有的话：上一版读得出那个目标，到了操作步就 `paused(needs_decision)`，请求人能取消；升回来点「继续」，步骤接着走 | 只需回退代码，最早退到 v0.76.0（见 goal 0026 那一行）。要撤 schema：先撤 governance 52（下一行），再照迁移头部的次序，再删 `schema_migrations` 里 goal 31 那一行 |
 | 0.80.0 之后的下一版 | governance `0052_platform_action_requests`（GO19b-2）：`action_requests` 加可空列 `step_attempt`，约束 `action_requests_platform_origin`、`action_requests_step_attempt_origin`，部分唯一索引 `action_requests_step_attempt_uidx`，插入触发器 `action_requests_platform_guard`（只管 `actor_runtime = 'platform'` 的行），重述 governance 0022 的 `action_requests_step_run_immutable`（多管尝试号和来源不可变） | 可逆 | 上一版只写 `human` 与 `pi`，不写新列，也从不改一条请求的来源。平台提的请求在上一版上照样能批、能拒，批了就会执行：执行的时候只看请求这一行 | 只需回退代码。回退前看一眼有没有平台提的、还没结束的请求：`select id, status, step_run_id from action_requests where actor_runtime = 'platform' and status in ('pending_approval', 'approved', 'auto_approved')`；有而又不想在回退期间执行，先取消它们的目标。要撤 schema：内核停着、没有平台提的请求时，照迁移头部的次序，再删 `schema_migrations` 里 governance 52 那一行 |
+| 0.80.0 之后的下一版 | llm-usage `0006_usage_purpose`（E4-1b）：`llm_usage` 加可空列 `purpose`，约束 `llm_usage_purpose`（只认 `memory`，且 `turn_id` 为空），先 `not valid` 再校验，校验时读一遍这张表，不回填 | 可逆 | 上一版不读也不写这一列，合计照样算这些行 | 回退代码时 llm-proxy 与内核一起退（本来同版）。要撤 schema：内核停着时删列（约束随列删掉），再删 `schema_migrations` 里 llm-usage 6 那一行；哪些调用是记忆的随之丢失，token 与费用不丢 |
 | 0.80.0 之后的下一版 | worker `0018_procedure_pinned_operations`（GO19b-3）：`procedures` 加可空列 `pinned_operations`（流程发布时每个操作步的定义），约束 `procedures_pinned_operations_published`（草稿不能有），重述 worker 0005 的 `procedures_block_published_mutation`（多管这一列） | 可逆 | 上一版不读不写这一列。它发布的流程版本这一列是空的，升回来后照样能照着做；等操作步能进目标以后（GO19b-4），这些版本要再发布一次才能生成目标 | 只需回退代码。要撤 schema：照迁移头部的次序，再删 `schema_migrations` 里 worker 18 那一行 |
 | 0.80.0 之后的下一版 | goal `0032_trigger_run_operation_changed`（GO19b-3）：约束 `trigger_runs_failure_check` 多一个取值 `operation_changed` | 可逆 | 只放宽。这一版的定时任务还不收带操作步的流程，不会写出这个值；上一版的控制台没有这个取值的说法，真有这种行时，打开那个定时任务会出错 | 只需回退代码。要撤 schema：`select count(*) from trigger_runs where failure = 'operation_changed'` 为 0 时，照迁移头部重建约束，再删 `schema_migrations` 里 goal 32 那一行 |
 

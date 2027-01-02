@@ -26,7 +26,10 @@ const count = z.number().int().nonnegative();
  * calls, which never reached a provider (a spent daily budget, a model the workspace does not
  * allow) and are counted in `refusedCalls` alone. `costUsd` adds up the calls that had a price —
  * 0 when there were none; `unpricedCalls` counts the calls whose model has no configured price, so
- * when it is above 0, `costUsd` is a lower bound.
+ * when it is above 0, `costUsd` is a lower bound. `memoryCalls` and `memoryCostUsd` (E4-1b) say how
+ * much of `calls` and `costUsd` was the entry agents' background memory learning
+ * (`llm_usage.purpose`), which belongs to no Turn; an unpriced call is missing from
+ * `memoryCostUsd` as it is from `costUsd`.
  */
 export const LlmUsageFiguresWireSchema = z
   .object({
@@ -36,6 +39,8 @@ export const LlmUsageFiguresWireSchema = z
     outputTokens: count,
     costUsd: z.number().nonnegative(),
     unpricedCalls: count,
+    memoryCalls: count,
+    memoryCostUsd: z.number().nonnegative(),
   })
   .strict();
 export type LlmUsageFiguresWire = z.infer<typeof LlmUsageFiguresWireSchema>;

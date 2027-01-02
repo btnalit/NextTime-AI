@@ -72,6 +72,10 @@
 # tokens and no cost. A real-model run with refused calls measured the budget, not the model
 # (docs/runbooks/host-accept-real-model.md §8).
 #
+# The entry agents' background memory learning (llm_usage.purpose, llm-usage/0006) belongs to no
+# Turn: --by turn lists it as `(memory)`, apart from the `(none)` of every other call without a
+# Turn, and --summary counts it in the totals but not in the two per-turn averages.
+#
 # Validation: --workspace must match a uuid shape, --since/--until must match an ISO-8601 UTC
 # timestamp shape — checked with `grep -E` BEFORE either value is ever interpolated into a SQL
 # string. Nothing else accepts free-form input from the caller.
@@ -248,7 +252,7 @@ print_table() {
 # --------------------------------------------------------------------------------------------
 
 if [ "$SUMMARY" -eq 1 ]; then
-	sql="select count(*) filter (where l.status <> 'refused') as calls, count(*) filter (where l.status = 'refused') as refused, coalesce(sum(l.input_tokens),0) as input_tokens, coalesce(sum(l.output_tokens),0) as output_tokens, coalesce(sum(coalesce(l.cache_read_tokens,0)),0) as cache_read_tokens, coalesce(sum(coalesce(l.cache_write_tokens,0)),0) as cache_write_tokens, coalesce(sum($TOTAL_TOKENS_EXPR),0) as total_tokens, coalesce(sum(coalesce(l.cost_usd,0)),0) as cost_usd, count(distinct l.turn_id) as distinct_turns, case when count(distinct l.turn_id) > 0 then round(sum($TOTAL_TOKENS_EXPR)::numeric / count(distinct l.turn_id), 2) else null end as avg_tokens_per_turn, case when count(distinct l.turn_id) > 0 then round(coalesce(sum(l.cost_usd),0)::numeric / count(distinct l.turn_id), 6) else null end as avg_cost_per_turn from llm_usage l where $WHERE_CLAUSE;"
+	sql="select count(*) filter (where l.status <> 'refused') as calls, count(*) filter (where l.status = 'refused') as refused, coalesce(sum(l.input_tokens),0) as input_tokens, coalesce(sum(l.output_tokens),0) as output_tokens, coalesce(sum(coalesce(l.cache_read_tokens,0)),0) as cache_read_tokens, coalesce(sum(coalesce(l.cache_write_tokens,0)),0) as cache_write_tokens, coalesce(sum($TOTAL_TOKENS_EXPR),0) as total_tokens, coalesce(sum(coalesce(l.cost_usd,0)),0) as cost_usd, count(distinct l.turn_id) as distinct_turns, case when count(distinct l.turn_id) > 0 then round(coalesce(sum($TOTAL_TOKENS_EXPR) filter (where l.purpose is null),0)::numeric / count(distinct l.turn_id), 2) else null end as avg_tokens_per_turn, case when count(distinct l.turn_id) > 0 then round(coalesce(sum(l.cost_usd) filter (where l.purpose is null),0)::numeric / count(distinct l.turn_id), 6) else null end as avg_cost_per_turn from llm_usage l where $WHERE_CLAUSE;"
 
 	data=$(run_query "$sql")
 	rc=$?
@@ -269,7 +273,7 @@ fi
 case "$BY" in
 	turn)
 		header="turn_id|calls|refused|input_tokens|output_tokens|cache_read_tokens|cache_write_tokens|total_tokens|cost_usd|first_started_at|last_started_at|providers_models"
-		sql="select coalesce(l.turn_id::text, '(none)') as turn_id, count(*) filter (where l.status <> 'refused') as calls, count(*) filter (where l.status = 'refused') as refused, coalesce(sum(l.input_tokens),0) as input_tokens, coalesce(sum(l.output_tokens),0) as output_tokens, coalesce(sum(coalesce(l.cache_read_tokens,0)),0) as cache_read_tokens, coalesce(sum(coalesce(l.cache_write_tokens,0)),0) as cache_write_tokens, coalesce(sum($TOTAL_TOKENS_EXPR),0) as total_tokens, coalesce(sum(coalesce(l.cost_usd,0)),0) as cost_usd, min(l.started_at) as first_started_at, max(l.started_at) as last_started_at, string_agg(distinct l.provider || '/' || l.model, ',') as providers_models from llm_usage l where $WHERE_CLAUSE group by l.turn_id order by min(l.started_at);"
+		sql="select coalesce(l.turn_id::text, '(' || l.purpose || ')', '(none)') as turn_id, count(*) filter (where l.status <> 'refused') as calls, count(*) filter (where l.status = 'refused') as refused, coalesce(sum(l.input_tokens),0) as input_tokens, coalesce(sum(l.output_tokens),0) as output_tokens, coalesce(sum(coalesce(l.cache_read_tokens,0)),0) as cache_read_tokens, coalesce(sum(coalesce(l.cache_write_tokens,0)),0) as cache_write_tokens, coalesce(sum($TOTAL_TOKENS_EXPR),0) as total_tokens, coalesce(sum(coalesce(l.cost_usd,0)),0) as cost_usd, min(l.started_at) as first_started_at, max(l.started_at) as last_started_at, string_agg(distinct l.provider || '/' || l.model, ',') as providers_models from llm_usage l where $WHERE_CLAUSE group by l.turn_id, l.purpose order by min(l.started_at);"
 		;;
 	handle)
 		header="jti|parent_jti|on_behalf_of|session_id|provider|model|calls|refused|input_tokens|output_tokens|cache_read_tokens|cache_write_tokens|total_tokens|cost_usd|first_started_at|last_started_at"

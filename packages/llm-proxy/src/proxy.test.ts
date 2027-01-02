@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import zlib from 'node:zlib';
-import { HANDLE_SIGNING_ALG, LLM_USAGE_TOKENS_MAX } from '@nexttime/shared';
+import {
+  HANDLE_SIGNING_ALG,
+  LLM_USAGE_TOKENS_MAX,
+  MODEL_CALL_PURPOSE_HEADER,
+} from '@nexttime/shared';
 import { SignJWT, generateKeyPair } from 'jose';
 import type { CryptoKey } from 'jose';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1661,6 +1665,122 @@ describe('createProxyServer — S7-A console-key resolution order', () => {
 // -------------------------------------------------------------------------------------------
 // Leftover 87: correlation id + /internal/metrics
 // -------------------------------------------------------------------------------------------
+
+// E4-1b: what a call says it is for reaches the usage record, and decides nothing here.
+describe('createProxyServer — what a call is for (x-nexttime-purpose)', () => {
+  async function setUp(options: { readonly spent?: boolean } = {}) {
+    const upstreamHeaders: http.IncomingHttpHeaders[] = [];
+    const upstream = http.createServer((req, res) => {
+      upstreamHeaders.push(req.headers);
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(OPENAI_SSE_BODY);
+    });
+    const upstreamPort = await listen(upstream);
+    cleanup.push(() => closeServer(upstream));
+    const { privateKey, publicKey } = await ephemeralKeyPair();
+    const records: LlmUsageRecord[] = [];
+    const proxy = createProxyServer({
+      providers: {
+        openai: {
+          ...openAiProvider(upstreamPort),
+          models: [{ id: 'gpt-example' }, { id: 'gpt-other' }],
+        },
+      },
+      publicKey,
+      isRevoked: () => false,
+      isBudgetExhausted: (workspaceId) =>
+        options.spent
+          ? {
+              workspaceId,
+              scope: 'workspace_daily_cost',
+              budget: 5,
+              spent: 5.25,
+              until: '2099-01-01T00:00:00.000Z',
+            }
+          : undefined,
+      reporter: { record: (record) => records.push(record) },
+      maxRequestBodyBytes: 1_000_000,
+      upstreamConnectTimeoutMs: 2000,
+      upstreamIdleTimeoutMs: 2000,
+      resolveApiKey,
+      log: () => {},
+    });
+    const port = await listen(proxy);
+    cleanup.push(() => closeServer(proxy));
+    const handle = await signHandle(privateKey, { mdl: ['openai/gpt-example'] });
+    const call = async (purpose?: string, model = 'gpt-example') => {
+      const res = await rawRequest({
+        port,
+        method: 'POST',
+        path: '/openai/v1/chat/completions',
+        headers: {
+          authorization: `Bearer ${handle}`,
+          'content-type': 'application/json',
+          ...(purpose !== undefined ? { [MODEL_CALL_PURPOSE_HEADER]: purpose } : {}),
+        },
+        body: JSON.stringify({ model, stream: true }),
+      });
+      return { status: res.status, body: res.body.toString('utf8') };
+    };
+    return { upstreamHeaders, records, call };
+  }
+
+  it('a call that says memory is recorded with that purpose, at the same tokens, and the provider never sees the header', async () => {
+    const { upstreamHeaders, records, call } = await setUp();
+    const marked = await call('memory');
+    const plain = await call();
+    expect(marked.status).toBe(200);
+    expect(marked).toEqual(plain);
+    await waitUntil(() => records.length === 2);
+    expect(records[0]).toMatchObject({
+      status: 'completed',
+      purpose: 'memory',
+      inputTokens: 10,
+      outputTokens: 3,
+    });
+    expect(records[1]).toMatchObject({ status: 'completed', inputTokens: 10, outputTokens: 3 });
+    expect(records[1]).not.toHaveProperty('purpose');
+    expect(upstreamHeaders).toHaveLength(2);
+    for (const headers of upstreamHeaders) {
+      expect(headers).not.toHaveProperty(MODEL_CALL_PURPOSE_HEADER);
+    }
+  });
+
+  it('a value it does not know is recorded as if the call had said nothing', async () => {
+    const { records, call } = await setUp();
+    for (const value of ['', 'Memory', 'memory, memory', 'billing']) {
+      expect((await call(value)).status).toBe(200);
+    }
+    await waitUntil(() => records.length === 4);
+    for (const record of records) expect(record).not.toHaveProperty('purpose');
+  });
+
+  it('a spent workspace is refused the same with it as without it, and the refusal keeps the purpose', async () => {
+    const { upstreamHeaders, records, call } = await setUp({ spent: true });
+    const marked = await call('memory');
+    expect(marked.status).toBe(402);
+    expect(marked).toEqual(await call());
+    expect(upstreamHeaders).toEqual([]);
+    expect(
+      records.map(({ status, refusalScope, purpose }) => [status, refusalScope, purpose]),
+    ).toEqual([
+      ['refused', 'workspace_daily_cost', 'memory'],
+      ['refused', 'workspace_daily_cost', undefined],
+    ]);
+  });
+
+  it('a model the workspace does not allow is refused the same with it as without it', async () => {
+    const { upstreamHeaders, records, call } = await setUp();
+    const marked = await call('memory', 'gpt-other');
+    expect(marked.status).toBe(403);
+    expect(marked).toEqual(await call(undefined, 'gpt-other'));
+    expect(upstreamHeaders).toEqual([]);
+    expect(records.map(({ refusalScope, purpose }) => [refusalScope, purpose])).toEqual([
+      ['workspace_allowed_models', 'memory'],
+      ['workspace_allowed_models', undefined],
+    ]);
+  });
+});
 
 describe('createProxyServer — correlation id and metrics (leftover 87)', () => {
   async function setUp() {
