@@ -3304,7 +3304,7 @@ describe('CatalogPage', () => {
         throw new HttpError('capability_error', 'invalid params', 'invalid_params', {
           problems: [
             'step "scan": bindings[2]: path "zone": the parameters schema does not declare "zone" in the parameters',
-            'the plan it makes: step "apply": bindings[0]: takes from step "missing", which this step does not depend on — add it to dependsOn',
+            'the plan it makes: step "apply": bindings[0]: takes from step "missing", which this step does not depend on — add it to dependsOn, beside every other step this one has to wait for: a step that says dependsOn waits for those alone',
             'something the console does not know',
           ],
         });

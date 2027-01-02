@@ -9,6 +9,7 @@ import {
   type ProcedureStep,
   type ProcedureWorkerStep,
   type StepBinding,
+  procedureDefaultDependsOn,
   saysPlanFields,
   validateOutput,
 } from '@nexttime/shared';
@@ -51,7 +52,8 @@ import {
  *   - a `worker` step is a plan step: its `key` (else `step-<n>`, n its 1-based place among the
  *     Procedure's steps), its Worker, `input`, `outputSchema`, `maxAttempts`, and `dependsOn` —
  *     else the plan step before it, so a Procedure without template fields runs its steps one
- *     after another. A binding from another step stays a binding of the plan step; one from
+ *     after another, and with it the earlier steps its bindings take from. A binding from another
+ *     step stays a binding of the plan step; one from
  *     {@link PROCEDURE_PARAMS_SOURCE} is filled in now: its `path` selects a value of the
  *     parameters the goal is proposed with, which is put in the step's input at `to`, so the plan
  *     stored is concrete; its `deliverable` (A3) names the plan's, by the step's key — one step of a
@@ -65,8 +67,9 @@ import {
  *     `acceptance` and `maxAttempts` as they are. The definition it calls is the one this version of
  *     the Procedure was published with ({@link PinnedOperation}, I-G13), written into the plan step:
  *     `validatePlan` refuses the plan once another is published, until the Procedure has a new
- *     version. A version published before pins were recorded has none, and an Operation that only
- *     looks is no step of a goal: either makes no plan;
+ *     version. A version published before pins were recorded has none, one published while the
+ *     definition could not be read has none for that step, and an Operation that only looks is no
+ *     step of a goal: none of them makes a plan;
  *   - an `approval` step is a checkpoint: its `description` is the question, `approver` the requester
  *     unless it names one;
  *   - which of these kinds are open yet is `open-procedure-steps.ts`'s: a Procedure with a step of
@@ -209,13 +212,19 @@ function fillFromParameters(
   return { value, bindings: fromSteps };
 }
 
-/** What a plan step waits for: what the Procedure step says, else the plan step before it. */
+/** What the plan step `key` waits for: what the Procedure step says, else the plan step before it and
+ *  the earlier ones it takes from ({@link procedureDefaultDependsOn}). */
 function dependencyOf(
-  step: { readonly dependsOn?: string[] | undefined },
-  previous: string | null,
+  step: {
+    readonly dependsOn?: string[] | undefined;
+    readonly bindings?: readonly ProcedureBinding[] | undefined;
+  },
+  key: string,
+  earlier: readonly string[],
 ): { readonly dependsOn?: string[] } {
-  const dependsOn = step.dependsOn ?? (previous !== null ? [previous] : undefined);
-  return dependsOn !== undefined ? { dependsOn } : {};
+  if (step.dependsOn !== undefined) return { dependsOn: step.dependsOn };
+  const dependsOn = procedureDefaultDependsOn({ key, bindings: step.bindings }, earlier);
+  return dependsOn.length > 0 ? { dependsOn } : {};
 }
 
 /** One Procedure `worker` step as the plan step it makes — see the module comment. */
@@ -223,7 +232,7 @@ function workerStep(
   template: PlanContent,
   step: ProcedureWorkerStep,
   key: string,
-  previous: string | null,
+  earlier: readonly string[],
   parameters: Parameters,
   problems: string[],
   bindingPositions: Map<string, readonly number[]>,
@@ -246,7 +255,7 @@ function workerStep(
     key,
     worker: { definitionId: step.definitionId, version: step.version },
     ...(input !== undefined ? { input } : {}),
-    ...dependencyOf(step, previous),
+    ...dependencyOf(step, key, earlier),
     ...(step.maxAttempts !== undefined ? { maxAttempts: step.maxAttempts } : {}),
     ...(step.outputSchema !== undefined ? { outputSchema: step.outputSchema } : {}),
     ...(bindings.length > 0 ? { bindings } : {}),
@@ -260,7 +269,7 @@ function operationStep(
   step: ProcedureOperationStep,
   pinned: PinnedOperation,
   key: string,
-  previous: string | null,
+  earlier: readonly string[],
   parameters: Parameters,
   problems: string[],
   bindingPositions: Map<string, readonly number[]>,
@@ -283,7 +292,7 @@ function operationStep(
       digest: pinned.digest,
     },
     ...(params !== undefined ? { params } : {}),
-    ...dependencyOf(step, previous),
+    ...dependencyOf(step, key, earlier),
     ...(step.maxAttempts !== undefined ? { maxAttempts: step.maxAttempts } : {}),
     ...(bindings.length > 0 ? { bindings } : {}),
     ...(step.reconcile !== undefined ? { reconcile: step.reconcile } : {}),
@@ -295,14 +304,14 @@ function operationStep(
 function approvalStep(
   step: ProcedureApprovalStep,
   key: string,
-  previous: string | null,
+  earlier: readonly string[],
 ): Record<string, unknown> {
   return {
     key,
     kind: 'approval',
     prompt: step.description,
     approver: step.approver ?? { kind: 'requester' },
-    ...dependencyOf(step, previous),
+    ...dependencyOf(step, key, earlier),
     ...(step.timeoutSeconds !== undefined ? { timeoutSeconds: step.timeoutSeconds } : {}),
   };
 }
@@ -330,11 +339,16 @@ function placeInPlan(template: PlanContent, step: ProcedureStep, index: number):
     };
   }
   if (step.kind !== 'operation') return { step };
-  const called = `Procedure step ${n} calls ${quotedName(step.operationName)}`;
-  const pinned = template.pinnedOperations?.find((pin) => pin.stepIndex === index);
-  if (!pinned) {
+  const called = `Procedure step ${n} calls ${quotedName(shownFreeText(step.operationName))}`;
+  if (template.pinnedOperations === null) {
     return {
       refused: `${called}, and this version of the Procedure does not record which definition of it — publish a new version of the Procedure`,
+    };
+  }
+  const pinned = template.pinnedOperations.find((pin) => pin.stepIndex === index);
+  if (!pinned) {
+    return {
+      refused: `${called}, and this version of the Procedure records no definition of it, since the published one could not be read — publish a corrected definition of the Operation, then a new version of the Procedure`,
     };
   }
   if (pinned.mode !== 'execute') {
@@ -353,7 +367,8 @@ function buildPlan(template: PlanContent, parameters: Parameters): Built {
   const confirms: string[] = [];
   let works = false;
   let deliverable: GoalDeliverable | null = null;
-  let previous: string | null = null;
+  /** The keys of the plan steps made so far. */
+  const earlier: string[] = [];
   for (const [index, procedureStep] of template.steps.entries()) {
     const n = index + 1;
     const place = placeInPlan(template, procedureStep, index);
@@ -375,13 +390,13 @@ function buildPlan(template: PlanContent, parameters: Parameters): Built {
           place.step,
           place.pinned,
           key,
-          previous,
+          earlier,
           parameters,
           problems,
           bindingPositions,
         ),
       );
-      previous = key;
+      earlier.push(key);
       works = true;
       continue;
     }
@@ -393,12 +408,12 @@ function buildPlan(template: PlanContent, parameters: Parameters): Built {
     }
     const key = step.key ?? `step-${n}`;
     if (step.kind === 'approval') {
-      steps.push(approvalStep(step, key, previous));
-      previous = key;
+      steps.push(approvalStep(step, key, earlier));
+      earlier.push(key);
       continue;
     }
-    steps.push(workerStep(template, step, key, previous, parameters, problems, bindingPositions));
-    previous = key;
+    steps.push(workerStep(template, step, key, earlier, parameters, problems, bindingPositions));
+    earlier.push(key);
     works = true;
     if (step.deliverable === undefined) continue;
     if (deliverable !== null) {

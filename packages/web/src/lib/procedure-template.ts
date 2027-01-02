@@ -6,6 +6,7 @@ import {
   ProcedureStepSchema,
   type StepBinding,
   StepOutputSchemaSchema,
+  procedureDefaultDependsOn,
 } from '@nexttime/shared';
 import { checkIntent } from './check-baselines.js';
 import { bindingSentence } from './goals.js';
@@ -14,11 +15,11 @@ import type { Translate } from './i18n.js';
 /**
  * lib/procedure-template (S11 GO5d-2): a Procedure as the template a goal's plan is made from
  * (`propose_goal`'s `fromProcedure`; the kernel's `application/goal/from-procedure.ts`), in the
- * sentences the catalog's Procedure page shows — which step of the plan each `worker` step becomes
- * and what it waits for, where its inputs come from (an earlier step's output, or the parameters
- * the goal is proposed with), and who checks each `verify` step. The defaults are the kernel's: a
- * `worker` step's key is `step-<n>` (n its place among all the Procedure's steps) and it waits for
- * the `worker` step before it.
+ * sentences the catalog's Procedure page shows — which step of the plan each step becomes and what
+ * it waits for, where its inputs come from (an earlier step's output, or the parameters the goal is
+ * proposed with), and who checks each `verify` step. The defaults are the kernel's: a plan step's
+ * key is `step-<n>` (n its place among all the Procedure's steps), and it waits for the plan step
+ * before it — a Worker's, an action or a checkpoint — and the earlier ones it takes from.
  */
 
 /** Each step parsed, or `null` for one that does not parse (shown as it is). */
@@ -36,29 +37,32 @@ export function parsedProcedureParameters(parameters: unknown): OutputSchema | n
   return parsed.success ? parsed.data : null;
 }
 
-/** What a `worker` step is in the goal's plan: its key, and the steps it waits for. */
+/** What a step is in the goal's plan: its key, and the steps it waits for. */
 export interface ProcedurePlanPlace {
   readonly key: string;
   readonly dependsOn: readonly string[];
-  /** The kernel's default (the `worker` step before it), not the step's own `dependsOn`. */
+  /** The kernel's default (`procedureDefaultDependsOn`: the plan step before it first, then those
+   *  it takes from), not the step's own `dependsOn`. */
   readonly defaulted: boolean;
 }
 
-/** By the index of each `worker` step (the steps as {@link parsedProcedureSteps} gives them). */
+/** By the index of each step that is one of the plan — every kind but `verify`, which is a check of
+ *  the goal (the steps as {@link parsedProcedureSteps} gives them). */
 export function procedurePlanPlaces(
   steps: readonly (ProcedureStep | null)[],
 ): ReadonlyMap<number, ProcedurePlanPlace> {
   const places = new Map<number, ProcedurePlanPlace>();
-  let previous: string | null = null;
+  const earlier: string[] = [];
   for (const [index, step] of steps.entries()) {
-    if (step?.kind !== 'worker') continue;
+    if (step === null || step.kind === 'verify') continue;
     const key = step.key ?? `step-${index + 1}`;
+    const bindings = step.kind === 'approval' ? undefined : step.bindings;
     places.set(index, {
       key,
-      dependsOn: step.dependsOn ?? (previous !== null ? [previous] : []),
+      dependsOn: step.dependsOn ?? procedureDefaultDependsOn({ key, bindings }, earlier),
       defaulted: step.dependsOn === undefined,
     });
-    previous = key;
+    earlier.push(key);
   }
   return places;
 }
@@ -69,16 +73,29 @@ export function procedureDependencySentence(place: ProcedurePlanPlace, t: Transl
       ? t('最先开始', 'Starts first')
       : t('不等其他步骤，一开始就运行', 'Waits for no other step: runs from the start');
   }
+  if (place.defaulted) {
+    const waits = defaultWaitText(place.dependsOn, t);
+    return t(`等${waits}完成后开始`, `Starts once ${waits} done`);
+  }
   const list = place.dependsOn.join(t('、', ', '));
-  return place.defaulted
-    ? t(
-        `等上一个 Worker 步骤 ${list} 完成后开始`,
-        `Starts once the Worker step before it, ${list}, is done`,
-      )
-    : t(
-        `等步骤 ${list} 完成后开始`,
-        `Starts once ${list} ${place.dependsOn.length > 1 ? 'are' : 'is'} done`,
-      );
+  return t(
+    `等步骤 ${list} 完成后开始`,
+    `Starts once ${list} ${place.dependsOn.length > 1 ? 'are' : 'is'} done`,
+  );
+}
+
+/** What a step waits for when it does not say (`procedureDefaultDependsOn`, at least one), to go
+ *  between 「等」 and 「完成」 — "once … done": 「上一步 seen 和它取值的步骤 scan」. */
+export function defaultWaitText(dependsOn: readonly string[], t: Translate): string {
+  const [previous = '', ...taken] = dependsOn;
+  if (taken.length === 0) {
+    return t(`上一步 ${previous} `, `the step before it, ${previous}, is`);
+  }
+  const list = taken.join(t('、', ', '));
+  return t(
+    `上一步 ${previous} 和它取值的步骤 ${list} `,
+    `the step before it, ${previous}, and ${list}, which it takes values from, are`,
+  );
 }
 
 /** 「输入 site 来自启动参数的 site」, or a plan binding's sentence. */
@@ -187,8 +204,8 @@ export function procedureBindingIssue(
   }
   if (!place.dependsOn.includes(binding.from)) {
     return t(
-      `这一步不等步骤 ${binding.from} 完成，拿不到它的输出：要把它加进「要等的步骤」（JSON 里的 dependsOn）。`,
-      `This step does not wait for ${binding.from}, so it cannot take its output: add it to the steps it waits for (dependsOn in the JSON).`,
+      `这一步不等步骤 ${binding.from} 完成，拿不到它的输出：要把它加进「要等的步骤」（JSON 里的 dependsOn），连同这一步还要等的其他步骤；写了就只等写上的，不再自动等上一步。`,
+      `This step does not wait for ${binding.from}, so it cannot take its output: add it to the steps it waits for (dependsOn in the JSON), beside the others it still has to wait for; once written, it waits for those alone, no longer for the step before it.`,
     );
   }
   if (upstream.outputSchema === undefined) {
@@ -247,12 +264,12 @@ function bindingReasonText(reason: string, t: Translate, raw: string): string | 
     return t('取自这一步自己，绑定只能取自它要等的步骤', raw);
   }
   const notWaited =
-    /^takes from step "([^"]+)", which this step does not depend on — add it to dependsOn$/.exec(
+    /^takes from step "([^"]+)", which this step does not depend on — add it to dependsOn, beside every other step this one has to wait for: a step that says dependsOn waits for those alone$/.exec(
       reason,
     );
   if (notWaited) {
     return t(
-      `取自步骤 ${notWaited[1]}，但这一步不等它完成：要把它加进「要等的步骤」（JSON 里的 dependsOn）`,
+      `取自步骤 ${notWaited[1]}，但这一步不等它完成：要把它加进「要等的步骤」（JSON 里的 dependsOn），连同这一步还要等的其他步骤；写了就只等写上的，不再自动等上一步`,
       raw,
     );
   }
