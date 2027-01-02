@@ -17,6 +17,7 @@ import type { PoolClient } from 'pg';
 import {
   RedactedTextSubmittedError,
   TextCarriesCredentialsError,
+  findSuspectedSecrets,
   quotedName,
   redactedPathsIn,
   shownFreeText,
@@ -127,8 +128,21 @@ interface Filled {
   readonly bindings: readonly StepBinding[];
 }
 
+/** What is wrong with the path of a binding from `parameters` (`null`: none are declared), each
+ *  problem quoting it and its parts — but for one that carries a suspected credential: then said
+ *  once, without it (legacy 1202). */
+function parameterPathProblems(path: string, parameters: OutputSchema | null): readonly string[] {
+  const own = bindingPathProblems(path);
+  const problems =
+    own.length === 0 && parameters ? bindingSchemaProblems(path, parameters, 'parameters') : own;
+  return problems.length > 0 && findSuspectedSecrets(path).count > 0
+    ? ['its path cannot be used, and is not quoted: it carries a suspected credential']
+    : problems;
+}
+
 /** Fills what `step` passes on — a `worker` step's `input`, an `operation` step's `params`, named
- *  `field` in the problems — from the parameters, and sets its bindings from other steps aside. */
+ *  `field` in the problems — from the parameters, and sets its bindings from other steps aside. The
+ *  problems quote what the step says as a read shows it (legacy 1202). */
 function fillFromParameters(
   template: PlanContent,
   step: Pick<ProcedureWorkerStep | ProcedureOperationStep, 'bindings'>,
@@ -152,55 +166,52 @@ function fillFromParameters(
   bindingPositions.set(key, kept);
   if (fromParameters.length > 0 && value !== undefined && !isRecord(value)) {
     problems.push(
-      `step "${key}": the input must be an object when the step has bindings — a binding fills a field of it`,
+      `step "${shownFreeText(key)}": the input must be an object when the step has bindings — a binding fills a field of it`,
     );
   }
   const written = isRecord(value) ? value : null;
   for (const [position, [index, binding]] of fromParameters.entries()) {
-    const where = `step "${key}": bindings[${index}]`;
+    const where = `step "${shownFreeText(key)}": bindings[${index}]`;
+    const to = shownFreeText(binding.to);
     const before = problems.length;
     if (!template.parameters) {
       problems.push(
         `${where}: takes from ${PROCEDURE_PARAMS_SOURCE}, but the Procedure declares no parameters`,
       );
     }
-    const pathProblems = bindingPathProblems(binding.path);
-    for (const problem of pathProblems) problems.push(`${where}: ${problem}`);
-    if (pathProblems.length === 0 && template.parameters) {
-      for (const problem of bindingSchemaProblems(
-        binding.path,
-        template.parameters,
-        'parameters',
-      )) {
-        problems.push(`${where}: ${problem}`);
-      }
+    for (const problem of parameterPathProblems(binding.path, template.parameters)) {
+      problems.push(`${where}: ${problem}`);
     }
     const earlier = fromParameters
       .slice(0, position)
       .find(([, other]) => bindingTargetsOverlap(other, binding));
     if (earlier) {
       problems.push(
-        `${where}: puts its value at "${binding.to}", where bindings[${earlier[0]}] puts its own at "${earlier[1].to}"`,
+        `${where}: puts its value at "${to}", where bindings[${earlier[0]}] puts its own at "${shownFreeText(earlier[1].to)}"`,
       );
     }
     const stepBinding = fromSteps.find((other) => bindingTargetsOverlap(other, binding));
     if (stepBinding) {
       problems.push(
-        `${where}: puts its value at "${binding.to}", where the binding from step "${stepBinding.from}" puts its own at "${stepBinding.to}"`,
+        `${where}: puts its value at "${to}", where the binding from step "${shownFreeText(stepBinding.from)}" puts its own at "${shownFreeText(stepBinding.to)}"`,
       );
     }
     const at = written ? writtenValueAt(written, binding.to) : null;
     if (at !== null) {
       const { field } = passed;
+      // `at` is where `to` starts: not quoted on its own when it cuts a masked value short.
       problems.push(
-        `${where}: the ${field} already ${field === 'params' ? 'have' : 'has'} a value at "${at}" — take it out of the ${field}, or bind another field`,
+        `${where}: the ${field} already ${field === 'params' ? 'have' : 'has'} a value at "${to.startsWith(at) ? at : to}" — take it out of the ${field}, or bind another field`,
       );
     }
     if (parameters.kind === 'lint' || problems.length > before) continue;
     const selected = selectPath(parameters.values, binding.path);
     if (!selected.found) {
+      const said = `${where}: selects nothing of fromProcedure.parameters`;
       problems.push(
-        `${where}: selects nothing of fromProcedure.parameters (${binding.path})${selected.error ? ` — ${selected.error}` : ''}`,
+        findSuspectedSecrets(binding.path).count > 0
+          ? said
+          : `${said} (${binding.path})${selected.error ? ` — ${selected.error}` : ''}`,
       );
       continue;
     }
@@ -236,7 +247,7 @@ function workerStep(
 ): Record<string, unknown> {
   if (step.acceptance !== undefined) {
     problems.push(
-      `step "${key}": acceptance: this version makes no plan of a Procedure whose worker step says its own`,
+      `step "${shownFreeText(key)}": acceptance: this version makes no plan of a Procedure whose worker step says its own`,
     );
   }
   const { value: input, bindings } = fillFromParameters(
@@ -409,7 +420,7 @@ function buildPlan(template: PlanContent, parameters: Parameters): Built {
     if (step.deliverable === undefined) continue;
     if (deliverable !== null) {
       problems.push(
-        `Procedure step ${n} says the goal's deliverable is its own, and so does step "${deliverable.step}" — a goal has one`,
+        `Procedure step ${n} says the goal's deliverable is its own, and so does step "${shownFreeText(deliverable.step)}" — a goal has one`,
       );
       continue;
     }
