@@ -378,7 +378,9 @@ export function baseMergeTester(compare, baseRef, runGit = () => undefined) {
     if (c.parents.length !== 2) return false;
     const [mine, theirs] = c.parents;
     if (cached(baseRef, theirs).ahead_by !== 0) return false;
-    const names = (a, b) => filesOf(cached(a, b), b, runGit);
+    // Both names of a renamed file: compare also pairs a file of the base that the merge dropped with
+    // a like one the branch added, and then names it only as the old name (legacy 1301).
+    const names = (a, b) => changedBy(cached, { sha: b, parents: [a] }, runGit);
     return bringsOnly(names(mine, c.sha), names(mine, theirs)) && bringsOnly(names(theirs, c.sha), names(theirs, mine));
   };
   return (c) => {
