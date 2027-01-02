@@ -246,9 +246,9 @@ docker compose logs --since 5m gatekeeper-docker | grep 'sent once more without 
 内核是旧版本时（只退回了内核），平台服务的日志一律读不到，门的健康和改动名单照常。
 
 **docker 门前面的代理（遗留 1164）**：规则在 `deploy/docker-proxy-gate/haproxy.cfg.template`，旁边的 `requests.txt` 列出哪些该放行、
-哪些不该。不要在主机上手改它或 compose。
+哪些不该。不要在主机上手改它或 compose。另外三个 docker 代理是同一个做法（遗留 1281），核对和看日志的办法也一样，不同的写在这一段末尾。
 
-- **核对**（只读，`apply-release.sh` 第 7 步每次都跑）：在检出目录 `sh scripts/check-docker-proxies.sh`，每个代理四行（门的和采集器的，共八行），都是 `PASS` 才算对：
+- **核对**（只读，`apply-release.sh` 第 7 步每次都跑）：在检出目录 `sh scripts/check-docker-proxies.sh`，四个代理各四行，共十六行，都是 `PASS` 才算对：
   代理健康；跑着的规则就是检出里的这份；从用它的容器里问，该通的通、该拒的拒；除了这两个试探，它没有拒绝过请求。
 - **日志里平时不该有 403。** 代理每个请求记一行，被拒的那行状态是 403，带方法和路径：`docker compose logs docker-socket-proxy-gate | grep ' 403 '`。
   `GET /version?nexttime-proxy-check` 和 `GET /containers/nexttime-proxy-check/top` 是核对脚本自己发的。别的 403 都要查：不是规则少放了一条，就是门在发它不该发的请求。
@@ -256,6 +256,16 @@ docker compose logs --since 5m gatekeeper-docker | grep 'sent once more without 
   门坏着的时候只是读不了也改不了，不会放宽什么。
 - **规则文件换了但代理没重建**时它照样显示健康，核对脚本的 `rules` 一行会是 `FAIL`。按它后面给的命令单独重建代理：
   门的请求中断不到一秒，约六秒后显示健康（2027-01-01 在 Docker Engine 29.10.2 上量的）。
+- **另外三个**，换一个服务名看日志即可：
+
+  | 代理 | 谁用 | 规则目录 | 挡错了会看到什么 |
+  |---|---|---|---|
+  | `docker-socket-proxy` | worker-supervisor 起停智能体容器，agent-host 接上入口容器 | `deploy/docker-proxy-runtime/` | 对话或 Worker 起不来；`worker-supervisor` 或 `agent-host` 日志里有 403 |
+  | `docker-socket-proxy-images` | worker-supervisor 读镜像清单 | `deploy/docker-proxy-images/` | 运行层页面报 `runtime_unreachable`；新容器照样起，但起之前的运行时契约核对被跳过，`worker-supervisor` 日志里有 `runtime image contract check skipped` |
+  | `docker-socket-proxy-collector` | 主机盘点采集器 | `deploy/docker-proxy-collector/` | `collector-host-inventory` 日志里某一轮失败 |
+
+  **单独重建 `docker-socket-proxy` 会打断人**：约 11 秒起不了新容器，正在跑的那一轮对话以「已中断」结束，约 16 秒后显示健康；之后自己恢复，正在跑的 Worker 不受影响，
+  同一个对话接着发就行（2027-01-02 同一版 Engine 上量的）。挑没人用的时候做。另外两个重建时没有人在用的连接会断。
 
 **升级到日志带时间的版本之后（遗留 1187）**：`container.logs_tail` 多了一个参数 `since`（从什么时间起），它的定义
 因此变了。新的门起来以后，已经启用它的工作区调用 `container.logs_tail` 会被拒绝（409 `operation_definition_mismatch`），

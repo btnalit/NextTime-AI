@@ -274,8 +274,8 @@ resident 模式自己的 `SpawnRequestSchema`/`StopRequestSchema`（`workspaceId
 流量误记到旧来源的 `sourceId` 上（fail-open）。
 
 **修法**：`worker-supervisor` 现在同时经既有的 `dockerode` 客户端订阅 Docker Engine 自己的容器生命
-周期事件流（`GET /events`，`docker-client.ts` `getContainerEvents`，经 `docker-socket-proxy`，见
-docker-compose.yml 该服务块的 `EVENTS` flag 与其注释）——服务端过滤 `type=container`、
+周期事件流（`GET /events`，`docker-client.ts` `getContainerEvents`，经 `docker-socket-proxy`，
+放行规则见 `deploy/docker-proxy-runtime/`）——服务端过滤 `type=container`、
 `event=die|destroy|kill|stop`、`label=nexttime.role`（裸 key，同时匹配 resident 模式的
 `nexttime.role=entry` 与 Task 模式的 `nexttime.role=worker`，宿主机上其它容器的事件根本不会送达这
 个进程）。匹配到一个已知容器（`ResidentService`/`TaskService` 各自新增的
@@ -292,8 +292,8 @@ docker-compose.yml 该服务块的 `EVENTS` flag 与其注释）——服务端�
   只有第一个"容器确认已死"的事件真正摘除，其余返回 `false`。
 
 **这是既有轮询机制之上的补充，不是替代**：`reap()`（Task 模式）、`sweepIdle()`/`spawn()` 自身的崩溃
-检测（resident 模式）原样保留、原有周期不变——事件流断线，或（`docker-socket-proxy` 的 `EVENTS`
-flag 被设成 `0`，例如回滚）从未连上，`subscribeToContainerEvents`（`docker-events.ts`）只打**一条**
+检测（resident 模式）原样保留、原有周期不变——事件流断线，或从未连上（例如代理拒了
+`GET /events`），`subscribeToContainerEvents`（`docker-events.ts`）只打**一条**
 警告日志、之后带着封顶退避（初始 1s，倍增，封顶 30s）在后台无限重试，从不让整个 supervisor 崩溃——
 上面这条 fail-open 窗口的上界回退到轮询机制原有的间隔，不会更差。
 

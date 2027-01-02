@@ -1,0 +1,88 @@
+# What docker-socket-proxy-images must let through (allow: it reaches the Docker Engine) and what it
+# must refuse (deny: 403, and it does not). One request a line: the word, the method, the target as
+# it stands in the request line. Read by packages/worker-supervisor/src/proxy-rules.test.ts, which
+# holds the rules beside this file to it, and by scripts/check-docker-proxy-rules.mjs, which sends
+# every line to the image.
+
+# The proxy's own healthcheck.
+allow GET /_ping
+# worker-supervisor's two requests, with the query string its client sends.
+allow GET /images/json?filters=%7B%22label%22%3A%5B%22ai.nexttime.pi-version%22%5D%7D
+allow GET /images/nexttime-ai-worker-runtime/json
+# An image by its tag, its id, and a name with everything a name may have.
+allow GET /images/nexttime-ai-worker-runtime:pi-1.11.0/json
+allow GET /images/sha256:0123456789abcdef/json
+allow GET /images/registry.example:5000/group/a_name-1.x:v1.2@sha256:0123456789abcdef/json
+
+# The same paths with another method.
+deny HEAD /_ping
+deny HEAD /images/json
+deny OPTIONS /images/json
+deny POST /_ping
+deny POST /images/json
+deny POST /images/nexttime-ai-worker-runtime/json
+deny PUT /images/nexttime-ai-worker-runtime/json
+deny DELETE /images/nexttime-ai-worker-runtime/json
+
+# The rest of the Engine's API, on images and beside them.
+deny GET /images/nexttime-ai-worker-runtime
+deny DELETE /images/nexttime-ai-worker-runtime
+deny DELETE /images/group/name:tag?force=true
+deny GET /images/nexttime-ai-worker-runtime/get
+deny GET /images/nexttime-ai-worker-runtime/history
+deny GET /images/get?names=x
+deny GET /images/search?term=x
+deny POST /images/create?fromImage=x
+deny POST /images/load
+deny POST /images/prune
+deny POST /images/nexttime-ai-worker-runtime/push
+deny POST /images/nexttime-ai-worker-runtime/tag?repo=x
+deny GET /distribution/nexttime-ai-worker-runtime/json
+deny POST /build
+deny POST /build/prune
+deny POST /commit?container=0123456789ab
+deny GET /containers/json
+deny GET /containers/0123456789ab/json
+deny POST /containers/create
+deny POST /containers/0123456789ab/start
+deny DELETE /containers/0123456789ab
+deny GET /networks
+deny GET /volumes
+deny GET /events
+deny GET /version
+deny GET /info
+deny GET /system/df
+deny GET /swarm
+deny GET /secrets
+deny GET /configs
+deny GET /plugins
+deny POST /auth
+deny POST /exec/0123456789ab/start
+
+# A path that is not exactly one of them.
+deny GET /
+deny GET /v1.43/_ping
+deny GET /v1.43/images/json
+deny GET /v1.43/images/nexttime-ai-worker-runtime/json
+deny GET /IMAGES/json
+deny GET //images/json
+deny GET /images//json
+deny GET /images/json/
+deny GET /images/jsonx
+deny GET /images/name/json/
+deny GET /images/name/jsonx
+deny GET /images/name/json/x
+deny GET /images/name//json
+deny GET /images/name/json%0a
+deny GET /images/name%2Fjson
+deny GET /images/%6eame/json
+deny GET /images/-name/json
+deny GET /images/.name/json
+deny GET /images/group/-name/json
+deny GET /images/../json
+deny GET /images/../info
+deny GET /images/../containers/json
+deny GET /images/name/../json
+deny GET /images/group/../../containers/json
+deny GET /images/group/./json
+deny GET http://docker/info

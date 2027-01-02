@@ -789,36 +789,39 @@ if (!feed) {
 
 // Legacy 1164, 1221: what each docker-socket-proxy lets through, and that nothing goes round it. Each
 // is its clients' way to the Docker Engine, on a network with nobody else on it: whoever is on it may
-// ask what the proxy lets through. One either takes the image's switches, all of them written out, or
-// mounts a rule file of its own, and then the switches do nothing and the file is held to the very
-// lines below. An edit here is a change to what a service may ask of Docker: it goes with the
-// service's own client, never alone.
+// ask what the proxy lets through. Each mounts a rule file of its own (legacy 1281), with which the
+// image's switches do nothing, and the file is held to the very lines below. An edit here is a change
+// to what a service may ask of Docker: it goes with the service's own client, never alone.
 {
   const SOCKET = '/var/run/docker.sock:/var/run/docker.sock:ro';
   const KEYS = [
     ...['logging', 'image', 'environment', 'volumes', 'networks', 'healthcheck', 'restart'],
     ...['read_only', 'tmpfs', 'cap_drop', 'security_opt'],
   ];
-  const SWITCHES = [
-    ...['ALLOW_PAUSE', 'ALLOW_RESTARTS', 'ALLOW_START', 'ALLOW_STOP', 'ALLOW_UNPAUSE', 'AUTH'],
-    ...['BUILD', 'COMMIT', 'CONFIGS', 'CONTAINERS', 'DISTRIBUTION', 'EVENTS', 'EXEC', 'GRPC'],
-    ...['IMAGES', 'INFO', 'NETWORKS', 'NODES', 'PING', 'PLUGINS', 'POST', 'SECRETS', 'SERVICES'],
-    ...['SESSION', 'SWARM', 'SYSTEM', 'TASKS', 'VERSION', 'VOLUMES'],
-  ];
   const ID = '[a-zA-Z0-9][a-zA-Z0-9_.-]*';
   const PROXIES = {
     'docker-socket-proxy': {
       network: 'dockerapi',
       clients: ['agent-host', 'worker-supervisor'],
-      on: [
-        ...['CONTAINERS', 'POST', 'NETWORKS', 'ALLOW_START', 'ALLOW_STOP', 'EVENTS', 'PING'],
-        'VERSION',
+      rules: './deploy/docker-proxy-runtime/haproxy.cfg.template',
+      allow: [
+        '{ method GET } { path -m str /_ping /containers/json /networks /events }',
+        `{ method GET } { path -m reg ^/containers/${ID}/(json|logs)$ }`,
+        '{ method POST } { path -m str /containers/create }',
+        `{ method POST } { path -m reg ^/containers/${ID}/(start|stop)$ }`,
+        `{ method DELETE } { path -m reg ^/containers/${ID}$ }`,
+        `{ method POST } { path -m reg ^/containers/${ID}/attach$ }`,
       ],
+      events: true,
     },
     'docker-socket-proxy-images': {
       network: 'dockerapi-images',
       clients: ['worker-supervisor'],
-      on: ['IMAGES', 'PING', 'VERSION'],
+      rules: './deploy/docker-proxy-images/haproxy.cfg.template',
+      allow: [
+        '{ method GET } { path -m str /_ping /images/json }',
+        '{ method GET } { path -m reg ^/images/([a-zA-Z0-9][a-zA-Z0-9_.:@-]*/)+json$ }',
+      ],
     },
     'docker-socket-proxy-gate': {
       network: 'dockerapi-gate',
@@ -878,7 +881,15 @@ if (!feed) {
     devices.some(holdsSocket)
   )
     problems.push('a top-level volume, secret or config names docker.sock or what holds it');
-  for (const [name, { network, clients, on, rules, allow }] of Object.entries(PROXIES)) {
+  // The table names networks by their key here; another name for one would put a service on it unseen.
+  for (const [key, network] of Object.entries(doc.networks ?? {})) {
+    const named = ['name', 'external'].filter((field) => field in (network ?? {}));
+    if (named.length > 0)
+      problems.push(
+        `the network ${key} has ${named.join(' and ')}, by which it could be the network of a proxy`,
+      );
+  }
+  for (const [name, { network, clients, rules, allow, events }] of Object.entries(PROXIES)) {
     const service = doc.services?.[name];
     if (!service) {
       problems.push(`no service ${name}`);
@@ -898,11 +909,7 @@ if (!feed) {
       .filter(([, { networks = [] }]) => [networks, Object.keys(networks)].flat().includes(network))
       .map(([member]) => member);
     exactly('clients', members.filter((member) => member !== name).sort(), clients);
-    const switches = rules ? [] : SWITCHES.map((key) => [key, on.includes(key) ? '1' : '0']);
-    exactly('environment', service.environment, {
-      DISABLE_IPV6: '1',
-      ...Object.fromEntries(switches),
-    });
+    exactly('environment', service.environment, { DISABLE_IPV6: '1' });
     const mount = {
       type: 'bind',
       source: rules,
@@ -910,13 +917,17 @@ if (!feed) {
       read_only: true,
       bind: { create_host_path: false },
     };
-    exactly('volumes', service.volumes, rules ? [SOCKET, mount] : [SOCKET]);
-    if (!rules) continue;
+    exactly('volumes', service.volumes, [SOCKET, mount]);
+    const SERVER = 'server dockersocket $SOCKET_PATH';
     const expected = [
-      ...['backend dockerbackend', 'server dockersocket $SOCKET_PATH'],
+      ...['backend dockerbackend', SERVER],
+      // The image's own way for a stream that may be silent for long.
+      ...(events ? ['backend docker-events', SERVER, 'timeout server 0'] : []),
       ...['frontend dockerfrontend', 'bind ${BIND_CONFIG}'],
       ...allow.map((condition) => `http-request allow if ${condition}`),
-      ...['http-request deny', 'default_backend dockerbackend'],
+      'http-request deny',
+      ...(events ? ['use_backend docker-events if { path -m str /events }'] : []),
+      'default_backend dockerbackend',
     ];
     let lines = [];
     try {
@@ -943,9 +954,8 @@ if (!feed) {
       console.error(`docker socket proxies (legacy 1164): ${problem}`);
     process.exitCode = 1;
   } else {
-    const own = Object.keys(PROXIES).filter((name) => PROXIES[name].rules);
     console.log(
-      `docker socket proxies (legacy 1164): ${Object.keys(PROXIES).length}, each on an internal network with its clients alone and open to what is listed here; with a rule file: ${own.join(', ')}`,
+      `docker socket proxies (legacy 1164): ${Object.keys(PROXIES).length}, each on an internal network with its clients alone and under a rule file open to what is listed here`,
     );
   }
 }

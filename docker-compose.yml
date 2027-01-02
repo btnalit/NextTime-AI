@@ -225,12 +225,9 @@ services:
   # `gatekeeper-docker` (a third former direct consumer) got its own dedicated second instance
   # instead of a widened grant here — see `docker-socket-proxy-gate`'s own comment below for why.
   #
-  # Image: tecnativa/docker-socket-proxy (haproxy.cfg allowlists the Engine API by URL-path
-  # prefix + HTTP method — verified by reading the image's actual haproxy.cfg/Dockerfile at the
-  # v0.5.0 tag via `gh api repos/Tecnativa/docker-socket-proxy/...`, not assumed from its README
-  # alone). `http-request deny unless METH_GET || { env(POST) -m bool }` gates every non-GET
-  # method behind POST=1 FIRST; each `/xxx` path prefix then needs its own env flag — see that
-  # file's "Access granted/revoked by default" sections for the full list.
+  # Image: tecnativa/docker-socket-proxy, a haproxy in front of the socket. Its own haproxy.cfg goes
+  # by the sections of the Engine API (a switch each); every instance in this file mounts rules of
+  # its own over it, which go by method and whole path.
   #
   # Endpoint inventory (only what's actually called — read both consumers' source, not "typical"
   # docker-socket-proxy defaults):
@@ -242,48 +239,19 @@ services:
   #     (resolveNetworkByComposeLabel), GET /events?filters=... (getContainerEvents —
   #     feat/egress-docker-events: event-driven egress de-registration, docker-events.ts; a
   #     read-only subscription, filtered server-side to type=container and this platform's own
-  #     nexttime.role label — see EVENTS below). No image/exec/volume/swarm call anywhere in the
-  #     package (grepped for docker.getImage/listImages/pull/getNetwork — none found).
+  #     nexttime.role label). Its image reads go through `docker-socket-proxy-images` below.
   #   agent-host (packages/agent-host/src/container-io.ts): POST /containers/{id}/attach?
   #     stream=1&stdin=1&stdout=1&stderr=1&hijack=1 only — never create/start/stop/remove (see
   #     that file's own module doc comment: "agent-host 只做 docker attach，不 create/start/stop
-  #     容器"). attach is a POST-method endpoint under the /containers prefix, so it needs
-  #     CONTAINERS=1 + POST=1 exactly like worker-supervisor's own calls — there is no narrower
-  #     "attach-only" flag in this proxy, and the proxy is shared (one instance, both consumers,
-  #     per this task's own "a docker-socket-proxy" framing), so agent-host's own effective grant
-  #     is the union below, not a narrower attach-only slice; a second proxy instance would not
-  #     narrow it further for the same reason (haproxy.cfg's CONTAINERS rule is a bare /containers
-  #     prefix match with no method/suffix exclusion once POST=1 is granted).
+  #     容器").
+  #   This service's own healthcheck: GET /_ping.
   #
-  # Flags (haproxy.cfg verified line-by-line against the v0.5.0 tag):
-  #   CONTAINERS=1, POST=1: covers create/start/stop/remove/inspect/list/attach — every
-  #     /containers/* path matches this proxy's CONTAINERS prefix rule once POST=1 lifts the
-  #     top-level non-GET gate.
-  #   NETWORKS=1: GET /networks (resolveNetworkByComposeLabel — worker-supervisor only).
-  #   ALLOW_START=1 / ALLOW_STOP=1: the two lifecycle verbs docker-client.ts actually calls
-  #     (start/stop) — kept explicit even though CONTAINERS=1 already covers both (haproxy.cfg
-  #     evaluates these narrower rules before the general CONTAINERS rule, but CONTAINERS's own
-  #     regex has no suffix exclusion, so it independently allows start/stop too); left on for
-  #     documentation/intent, not because they add access CONTAINERS doesn't already grant.
-  #   ALLOW_RESTARTS=0 / ALLOW_PAUSE=0 / ALLOW_UNPAUSE=0: docker-client.ts never calls
-  #     restart/kill/pause/unpause (only .stop()) — deliberately NOT granted, unlike a "typical"
-  #     docker-socket-proxy config that turns these on alongside ALLOW_START/ALLOW_STOP.
-  #   IMAGES=0: deliberately NOT granted — no docker.getImage/listImages/pull call in either
-  #     package (the resident/task container image is built by `docker compose build
-  #     worker-runtime`, never pulled or inspected at runtime).
-  #   EVENTS=1 (feat/egress-docker-events, was 0): worker-supervisor now subscribes to GET /events
-  #     to de-register a crashed/killed container's egress-source-map entry promptly instead of
-  #     waiting for the next periodic reaper tick (docker-events.ts's own module doc comment) — the
-  #     reaper stays as the fallback if this can never connect (e.g. EVENTS is reverted to 0 here;
-  #     see docs/runbooks/host-worker-runtime.md's rollback note). This grant is GET-only (events
-  #     is a read-only subscription, not gated behind POST=1 the way CONTAINERS/NETWORKS are) and
-  #     narrowed server-side to type=container + label=nexttime.role — agent-host does not use this
-  #     flag at all (its own endpoint inventory above is unchanged).
-  #   PING=1 / VERSION=1: image defaults, left as-is (harmless — no container/image/secret
-  #     information) — this service's own healthcheck below uses PING.
-  #   Everything else (AUTH, BUILD, COMMIT, CONFIGS, DISTRIBUTION, EXEC, GRPC, INFO, NODES,
-  #   PLUGINS, SECRETS, SERVICES, SESSION, SWARM, SYSTEM, TASKS, VOLUMES): 0, unused by either
-  #   consumer.
+  # What gets through (legacy 1281): those requests, each by its method and whole path, and nothing
+  # else, by a rule file of its own as the docker gate's proxy has (see its comment below):
+  # deploy/docker-proxy-runtime/haproxy.cfg.template, with requests.txt beside it. Held by the same
+  # checks, and by the proxy-rules.test.ts of both packages (the two clients against it). One
+  # instance serves both, so the file holds the requests of the two together. A 403 in this proxy's
+  # log is a request neither makes: always worth a look.
   docker-socket-proxy:
     logging: *logging
     # Exact tag verified via `gh api repos/Tecnativa/docker-socket-proxy/releases` (2026-09-08):
@@ -300,40 +268,21 @@ services:
     # `localhost`, which can also name ::1. Set here and not per host, because an override file is
     # lost whenever a script names its own `-f` files (scripts/lib/accept-common.sh).
     # scripts/validate-compose.mjs checks all four.
+    # Nothing else: with a rule file of its own the image's switches (CONTAINERS, POST, ...) are not
+    # read.
     environment:
       {
         DISABLE_IPV6: "1",
-        CONTAINERS: "1",
-        POST: "1",
-        NETWORKS: "1",
-        ALLOW_START: "1",
-        ALLOW_STOP: "1",
-        ALLOW_RESTARTS: "0",
-        ALLOW_PAUSE: "0",
-        ALLOW_UNPAUSE: "0",
-        IMAGES: "0",
-        EVENTS: "1",
-        PING: "1",
-        VERSION: "1",
-        EXEC: "0",
-        VOLUMES: "0",
-        BUILD: "0",
-        COMMIT: "0",
-        SWARM: "0",
-        SYSTEM: "0",
-        SECRETS: "0",
-        CONFIGS: "0",
-        PLUGINS: "0",
-        TASKS: "0",
-        SERVICES: "0",
-        NODES: "0",
-        AUTH: "0",
-        DISTRIBUTION: "0",
-        GRPC: "0",
-        INFO: "0",
-        SESSION: "0",
       }
-    volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock:ro"
+      # create_host_path: a checkout without the file fails here; Docker would otherwise make a
+      # directory of that name and the proxy would not start.
+      - type: bind
+        source: ./deploy/docker-proxy-runtime/haproxy.cfg.template
+        target: /usr/local/etc/haproxy/haproxy.cfg.template
+        read_only: true
+        bind: { create_host_path: false }
     # No group_add/DOCKER_GID: this image's own Dockerfile declares `USER root` (verified against
     # the v0.5.0 tag's source, not assumed) — root's uid (0) already matches docker.sock's own
     # owning uid (`root:docker` — see worker-supervisor's own comment below), so it reads the
@@ -341,12 +290,7 @@ services:
     # membership the non-root (uid 10001) consumers below required.
     networks: [dockerapi]
     healthcheck:
-      # PING=1 above keeps /_ping allowlisted for exactly this. UNVERIFIED: whether `wget` exists
-      # in this image's userland was not confirmed on a real host (no Docker locally) — busybox
-      # wget is near-universal on Alpine-based images (haproxy:3.4.2-alpine's own base), but if
-      # this healthcheck shows `unhealthy` on the target host, swap it for whatever's actually
-      # present (`nc -z localhost 2375`, or drop the healthcheck and keep the plain `depends_on`
-      # ordering below) — see this PR's own host verification steps.
+      # `wget` is in the image; scripts/check-docker-proxy-rules.mjs runs this very command in CI.
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2375/_ping"]
       interval: 10s
       timeout: 5s
@@ -359,16 +303,8 @@ services:
     # docker-entrypoint.sh / haproxy.cfg at the v0.5.0 tag, not guessed.
     read_only: true
     tmpfs: ["/tmp", "/run"]
-    # cap_drop: [ALL] — tolerated (task's own "if the image tolerates it" question, answered by
-    # reading the image's Dockerfile/entrypoint/haproxy.cfg source at the v0.5.0 tag, not by
-    # running it — no Docker available here): binding :2375 needs no capability (only <1024 needs
-    # CAP_NET_BIND_SERVICE, and only for a non-root process — irrelevant here either way); the
-    # entrypoint's `ulimit -n 10000` is best-effort (`|| true` — needs CAP_SYS_RESOURCE to actually
-    # raise the hard limit, silently skipped otherwise); nothing else in the traced startup path
-    # (templating /tmp/haproxy.cfg, reading the pre-built /var/lib/haproxy/server-state, forking
-    # haproxy's -W master/worker processes) calls for a capability cap_drop:[ALL] would remove.
-    # UNVERIFIED ON A REAL HOST — see this PR's own verification steps for the operator command
-    # that confirms this empirically (a container stuck restart-looping is the failure signal).
+    # cap_drop: [ALL]: binding :2375 needs no capability, and the entrypoint's `ulimit -n 10000` is
+    # best-effort (`|| true`). The CI check above starts the image with these very settings.
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 
@@ -500,8 +436,8 @@ services:
         TASK_REAP_INTERVAL_MS: "${TASK_REAP_INTERVAL_MS:-10000}",
         DOCKER_HOST: tcp://docker-socket-proxy:2375,
         # fix/supervisor-images-proxy (v0.16.2): GET /images (listImages/inspectImage) reads
-        # through this separate, IMAGES=1-only proxy instead — see `docker-socket-proxy-images`'s
-        # own comment above and `config.ts`'s `dockerImagesConnection` doc comment for why.
+        # through this separate proxy, which serves image reads only — see `docker-socket-proxy-
+        # images`'s own comment below and `config.ts`'s `dockerImagesConnection` doc comment for why.
         DOCKER_IMAGES_HOST: tcp://docker-socket-proxy-images:2375,
         # 来源绑定：入口 / Worker 容器的 Handle 不进容器 env，写进这个文件（地址 → Handle，0600，
         # 改名替换；handle-bindings 卷，本服务唯一可写方），kernel 与 llm-proxy 只读（handle-bindings.ts）。
@@ -559,82 +495,50 @@ services:
 
   # docker-socket-proxy-images (fix/supervisor-images-proxy, v0.16.2): a FOURTH
   # tecnativa/docker-socket-proxy instance, dedicated to worker-supervisor's `GET /images` reads
-  # alone (docker-client.ts `listImages`/`inspectImage`, wired up by S7-E/#229/#230). Verified on
-  # the production host (v0.16.1): worker-supervisor's existing `docker-socket-proxy` connection
-  # (`dockerapi` network, above) is `IMAGES=0` — every `GET /images*` call 403s "Request forbidden
-  # by administrative rules", which fails `list_runtime_images` / `runtime_inventory` /
-  # `set_active_runtime_image` / `rollback_runtime_image` closed (the kernel already treats any
-  # non-200 as `runtime_unreachable` — see `docs/runbooks/operations.md` §13's own troubleshooting
-  # table). CI never runs worker-supervisor behind either proxy (`.github/workflows/e2e.yml`'s own
-  # comment: "none of agent-host/worker-supervisor/docker-socket-proxy/egress-proxy...is needed"),
-  # so this never showed up there.
+  # alone (docker-client.ts `listImages`/`inspectImage`, wired up by S7-E/#229/#230). Without it
+  # `list_runtime_images` / `runtime_inventory` / `set_active_runtime_image` /
+  # `rollback_runtime_image` fail closed (the kernel treats any non-200 as `runtime_unreachable` —
+  # see `docs/runbooks/operations.md` §13's own troubleshooting table). CI never runs
+  # worker-supervisor behind either proxy (`.github/workflows/e2e.yml`'s own comment: "none of
+  # agent-host/worker-supervisor/docker-socket-proxy/egress-proxy...is needed"); the staging
+  # rehearsal does.
   #
-  # Why a FOURTH instance instead of just flipping `IMAGES=1` on the existing `docker-socket-proxy`
-  # above: that proxy already has `POST=1` (needed for container create/start/stop) — under this
-  # image's own allowlist shape, `POST=1` together with `IMAGES=1` also opens `POST /images/create`
-  # (pull) and `DELETE /images/{name}` (remove), neither of which worker-supervisor's
-  # docker-client.ts calls (grepped — only `GET /images/json` and `GET /images/{id}/json`). Turning
-  # it on there would be a privilege increase past what this fix (or the original S7-E task) asked
-  # for — one instance per trust boundary, the same pattern `docker-socket-proxy-gate`/
-  # `-collector` below already use (docs/STATUS.md 遗留 11 lists the three privilege sets that
-  # predate this one; this is the fourth, read-only). `dockerapi-images` (networks: block below) is
-  # a disjoint `internal: true` network from `dockerapi` — nothing on one can reach the proxy on
-  # the other, and this proxy grants no method this platform doesn't already read-only-expose
-  # elsewhere.
+  # Its own instance, not two more lines in the rules of `docker-socket-proxy` above: that one
+  # starts and stops containers and agent-host is on it too, this one only reads images and serves
+  # worker-supervisor alone. `dockerapi-images` (networks: block below) is a disjoint
+  # `internal: true` network from `dockerapi` — nothing on one can reach the proxy on the other.
   #
-  # Same image/tag/digest, volumes, healthcheck, and hardening as the other three instances — see
-  # `docker-socket-proxy` above for how each was verified (image Dockerfile/entrypoint read at the
-  # v0.5.0 tag; healthcheck UNVERIFIED on a real host, same caveat).
+  # Same image/tag/digest, healthcheck, and hardening as the other three instances — see
+  # `docker-socket-proxy` above.
   #
-  # Flags: IMAGES=1 (the only capability this instance grants), PING=1/VERSION=1 (image defaults,
-  # harmless, PING backs the healthcheck below). POST=0 — deliberately NOT granted: worker-
-  # supervisor's image reads are GET-only, and POST=0 alone already blocks every write-shaped verb
-  # regardless of which other flags are on (this proxy's own top-level gate, verified against the
-  # v0.5.0 haproxy.cfg — see `docker-socket-proxy`'s own comment). Every other section explicitly
-  # 0, mirroring the same explicit list the other three instances use.
+  # What gets through (legacy 1281): GET /images/json (listImages), GET /images/{name}/json
+  # (inspectImage; the name as it is allowed, with a registry and slashes if it has them) and the
+  # healthcheck's GET /_ping, each by its whole path, and nothing else, by a rule file of its own as
+  # the docker gate's proxy has (see its comment below): deploy/docker-proxy-images/
+  # haproxy.cfg.template, with requests.txt beside it. Held by the same checks, and by
+  # packages/worker-supervisor/src/proxy-rules.test.ts (the client against it). A 403 in this proxy's
+  # log is a request worker-supervisor does not make: always worth a look.
   docker-socket-proxy-images:
     logging: *logging
     image: ghcr.io/btnalit/nexttime-mirror-docker-socket-proxy@sha256:1f5038b54f06c3e18422902cf00ba21803d1c97805aae032e5e6673d532d3459
+    # Nothing but DISABLE_IPV6: with a rule file the image's switches are not read.
     environment:
       {
         DISABLE_IPV6: "1",
-        IMAGES: "1",
-        PING: "1",
-        VERSION: "1",
-        POST: "0",
-        CONTAINERS: "0",
-        NETWORKS: "0",
-        VOLUMES: "0",
-        INFO: "0",
-        EVENTS: "0",
-        ALLOW_RESTARTS: "0",
-        ALLOW_START: "0",
-        ALLOW_STOP: "0",
-        ALLOW_PAUSE: "0",
-        ALLOW_UNPAUSE: "0",
-        EXEC: "0",
-        BUILD: "0",
-        COMMIT: "0",
-        SWARM: "0",
-        SYSTEM: "0",
-        SECRETS: "0",
-        CONFIGS: "0",
-        PLUGINS: "0",
-        TASKS: "0",
-        SERVICES: "0",
-        NODES: "0",
-        AUTH: "0",
-        DISTRIBUTION: "0",
-        GRPC: "0",
-        SESSION: "0",
       }
-    volumes: ["/var/run/docker.sock:/var/run/docker.sock:ro"]
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock:ro"
+      # create_host_path: as on docker-socket-proxy above.
+      - type: bind
+        source: ./deploy/docker-proxy-images/haproxy.cfg.template
+        target: /usr/local/etc/haproxy/haproxy.cfg.template
+        read_only: true
+        bind: { create_host_path: false }
     # No group_add/DOCKER_GID: same reasoning as the other three proxy instances — this image's
     # own entrypoint runs as root, which already owns docker.sock's OWNER permission bits.
     networks: [dockerapi-images]
     healthcheck:
-      # Same UNVERIFIED-on-a-real-host caveat as the other three proxy instances (no Docker
-      # locally to confirm `wget` exists in this image's userland).
+      # As on docker-socket-proxy above.
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2375/_ping"]
       interval: 10s
       timeout: 5s
@@ -1568,10 +1472,9 @@ networks:
   # dockerapi-images (fix/supervisor-images-proxy, v0.16.2): docker-socket-proxy-images +
   # worker-supervisor only — a *fourth* disjoint trust boundary, same reasoning as
   # dockerapi/dockerapi-gate/dockerapi-collector above (docs/STATUS.md 遗留 11 lists the three that
-  # predate this one). worker-supervisor is also on `dockerapi` above (container lifecycle,
-  # IMAGES=0 there) — this second network gives it a second, narrower-scoped Docker Engine API
-  # path for GET /images reads only (docker-socket-proxy-images's own comment below has the full
-  # "why not just turn IMAGES=1 on the existing proxy" reasoning).
+  # predate this one). worker-supervisor is also on `dockerapi` above (container lifecycle, no
+  # images there) — this second network gives it a second Docker Engine API path, for image reads
+  # only (docker-socket-proxy-images's own comment above says why it is an instance of its own).
   dockerapi-images: { internal: true }
   # update-feed (S10 U1): the update-feed service alone — its own non-internal bridge so it can
   # reach GitHub, while sharing no network with any other service (it talks to nothing local).

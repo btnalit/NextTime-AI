@@ -187,15 +187,12 @@ export interface SupervisorConfig {
   readonly dockerConnection: DockerConnection;
   /** v0.16.2 (fix/supervisor-images-proxy): the connection `resident-service.ts`'s `listImages()`
    *  uses for `GET /images` (`docker-client.ts`'s `listImages`/`inspectImage`) — a *separate*
-   *  Docker Engine API target from `dockerConnection` above. S7-E (#229/#230) added the first
-   *  image-read calls this package ever made, but the existing `docker-socket-proxy`
-   *  (`dockerConnection`) is `IMAGES=0` on purpose: turning it on would also need `POST=1`
-   *  (already set, for container create/start/stop) to reach `/images/*`, which under
-   *  `docker-socket-proxy`'s own allowlist shape also opens image pull/delete — a privilege
-   *  increase neither this fix nor the original S7-E task asked for. `docker-socket-proxy-images`
-   *  (docker-compose.yml) is a *fourth*, disjoint proxy instance — `IMAGES=1, POST=0`, nothing
-   *  else — the same "one instance per trust boundary" pattern `docker-socket-proxy-gate`/
-   *  `-collector` already use (see docs/STATUS.md 遗留 11 for the three that predate this one).
+   *  Docker Engine API target from `dockerConnection` above, whose `docker-socket-proxy` lets no
+   *  image read through on purpose: it starts and stops containers and agent-host is on it too.
+   *  `docker-socket-proxy-images` (docker-compose.yml) is a *fourth*, disjoint proxy instance that
+   *  lets through those two reads and nothing else — the same "one instance per trust boundary"
+   *  pattern `docker-socket-proxy-gate`/`-collector` already use (see docs/STATUS.md 遗留 11 for
+   *  the three that predate this one).
    *  `DOCKER_IMAGES_HOST` defaults to `DOCKER_HOST` (this same `env` value `dockerConnection`
    *  above already parses) when unset, so dev/CI runs that never set either env var keep resolving
    *  to the plain `dockerSocketPath` fallback unchanged. */

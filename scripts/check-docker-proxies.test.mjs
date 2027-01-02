@@ -1,5 +1,6 @@
 // Tests for scripts/check-docker-proxies.sh's verdicts, without Docker: a COMPOSE command that
-// answers from the environment and records its arguments. The rule file is the checkout's.
+// answers from one file per proxy and question and records its arguments. The rule files are the
+// checkout's.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -15,16 +16,14 @@ const compose = path.join(dir, 'compose');
 writeFileSync(
   compose,
   `#!/bin/sh
-printf '%s\\n' "$*" >>"$FAKE_ARGS"
-case "$*" in
-  ps*$FAKE_ON) printf '%s\\n' "$FAKE_HEALTH" ;;
-  ps*) echo healthy ;;
-  exec*$FAKE_ON*haproxy.cfg) cat "$FAKE_CFG" ;;
-  exec*haproxy.cfg) cat "$FAKE_OTHER_CFG" ;;
-  logs*$FAKE_ON) cat "$FAKE_LOG" ;;
-  logs*) cat "$FAKE_OTHER_LOG" ;;
-  exec*node*$FAKE_ON:2375*) printf '%s\\n' "$FAKE_ANSWERS" ;;
-  exec*node*) printf '%s\\n' "$FAKE_OTHER_ANSWERS" ;;
+all="$*"
+printf '%s\\n' "$all" >>"$FAKE_DIR/args"
+url=\${all#*http://}
+case "$all" in
+  ps*) cat "$FAKE_DIR/\${all##* }.health" ;;
+  logs*) cat "$FAKE_DIR/\${all##* }.log" ;;
+  exec*haproxy.cfg) cat "$FAKE_DIR/$3.cfg" ;;
+  exec*) cat "$FAKE_DIR/\${url%%:2375*}.answers" ;;
 esac
 `,
 );
@@ -32,6 +31,18 @@ chmodSync(compose, 0o755);
 
 // The proxies it checks, each with its client, its rule file and the answers to what the client needs.
 const PROXIES = {
+  'docker-socket-proxy': {
+    client: 'worker-supervisor',
+    rules: 'deploy/docker-proxy-runtime/haproxy.cfg.template',
+    asks: '/_ping /containers/json /networks /events\\?until=1',
+    good: '200 200 200 200 403 403',
+  },
+  'docker-socket-proxy-images': {
+    client: 'worker-supervisor',
+    rules: 'deploy/docker-proxy-images/haproxy.cfg.template',
+    asks: '/_ping /images/json',
+    good: '200 200 403 403',
+  },
   'docker-socket-proxy-gate': {
     client: 'gatekeeper-docker',
     rules: 'deploy/docker-proxy-gate/haproxy.cfg.template',
@@ -61,29 +72,24 @@ const QUIET = [
   served(403, 'POST /containers/abc/restart?t=10'),
 ];
 
-/** Runs the check with `given` true of the proxy `on`, and all well with the other. */
+/** Runs the check with `given` true of the proxy `on`, and all well with the others. */
 function check({ on = names[0], health = 'healthy', cfg, log = QUIET, answers, env = {} } = {}) {
-  const at = (name) => path.join(dir, name);
-  const other = names.find((name) => name !== on);
-  writeFileSync(at('cfg'), cfg ?? running(on));
-  writeFileSync(at('other-cfg'), running(other));
-  writeFileSync(at('log'), `${log.join('\n')}\n`);
-  writeFileSync(at('other-log'), `${QUIET.join('\n')}\n`);
-  writeFileSync(at('args'), '');
+  const args = path.join(dir, 'args');
+  writeFileSync(args, '');
+  for (const name of names) {
+    const ill = name === on;
+    const say = (what, text) => writeFileSync(path.join(dir, `${name}.${what}`), text);
+    say('health', `${ill ? health : 'healthy'}\n`);
+    say('cfg', (ill && cfg) || running(name));
+    say('log', `${(ill ? log : QUIET).join('\n')}\n`);
+    say('answers', `${(ill && answers) || PROXIES[name].good}\n`);
+  }
   const run = spawnSync('sh', ['scripts/check-docker-proxies.sh'], {
     cwd: ROOT,
     env: {
       PATH: process.env.PATH,
       COMPOSE: compose,
-      FAKE_ARGS: at('args'),
-      FAKE_ON: on,
-      FAKE_OTHER_CFG: at('other-cfg'),
-      FAKE_OTHER_LOG: at('other-log'),
-      FAKE_OTHER_ANSWERS: PROXIES[other].good,
-      FAKE_HEALTH: health,
-      FAKE_CFG: at('cfg'),
-      FAKE_LOG: at('log'),
-      FAKE_ANSWERS: answers ?? PROXIES[on].good,
+      FAKE_DIR: dir,
       ...env,
     },
     encoding: 'utf8',
@@ -92,7 +98,7 @@ function check({ on = names[0], health = 'healthy', cfg, log = QUIET, answers, e
     status: run.status,
     failed: run.stdout.split('\n').filter((l) => l.startsWith('FAIL')),
     out: run.stdout,
-    args: readFileSync(at('args'), 'utf8'),
+    args: readFileSync(args, 'utf8'),
   };
 }
 
@@ -121,7 +127,7 @@ test('proxies under the rules of this checkout pass, the earlier probes of this 
 test('LOGS_SINCE narrows the log read', () => {
   const r = check({ env: { LOGS_SINCE: '2027-01-01T08:00:00Z' } });
   const read =
-    /^logs --no-color --no-log-prefix --since 2027-01-01T08:00:00Z docker-socket-proxy-/gm;
+    /^logs --no-color --no-log-prefix --since 2027-01-01T08:00:00Z docker-socket-proxy/gm;
   assert.equal(r.args.match(read)?.length, names.length);
 });
 
@@ -148,7 +154,7 @@ for (const on of names) {
         log: [
           ...QUIET,
           refused('GET /plugins'),
-          refused('POST /containers/create?name=nexttime-proxy-check'),
+          refused('POST /containers/prune?name=nexttime-proxy-check'),
         ],
       },
       `log ${on} refused=2 `,

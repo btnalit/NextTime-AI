@@ -887,8 +887,8 @@ docker exec "$CONTAINER" cat /opt/nexttime/platform/skills/host-smoke-skill/SKIL
 
 ## 15. `feat/egress-docker-events` 之后：事件驱动的 egress 来源反注册
 
-前置：§4 已起 `egress-proxy`/`worker-supervisor`（这次改动之后，`docker-socket-proxy` 的 `EVENTS`
-flag 应为 `1`——docker-compose.yml 该服务块，非本任务所有权范围内的改动不应把它改回 `0`）。本节验证
+前置：§4 已起 `egress-proxy`/`worker-supervisor`；`docker-socket-proxy` 放行 `GET /events`
+（`deploy/docker-proxy-runtime/haproxy.cfg.template`，遗留 1281）。本节验证
 的是：常驻入口容器/Task 容器被 `docker kill` 后，`SOURCE_MAP_FILE` 里对应的 egress 来源登记条目在
 约 1 秒内消失（不必等下一次 `sweepIdle()`/`reap()` 轮询），且 `worker-supervisor` 自己的日志里能看
 到这条事件驱动路径留下的一行结构化日志。本机没有 Docker，以下步骤未在本机跑过（同本文档其余各节的
@@ -898,7 +898,7 @@ flag 应为 `1`——docker-compose.yml 该服务块，非本任务所有权范�
 
 ```bash
 cd <CODE_DIR>
-docker compose logs docker-socket-proxy | tail -20   # 期望：无 EVENTS 相关的拒绝/报错
+docker compose logs docker-socket-proxy | grep ' 403 '   # 期望：除了核对脚本自己的两个试探，什么都没有
 ```
 
 按 §5 起一个常驻容器（或复用已经在跑的 `demo-alice`），记下返回的 `containerId`/`ip`：
@@ -936,38 +936,23 @@ docker compose logs worker-supervisor --since 10s | grep "docker event"
 期望能看到一行 `{"level":"info","msg":"task container exited (docker event)","workerRunId":"...",...}`
 ——比等 `reap()` 下一轮（默认 `TASK_REAP_INTERVAL_MS=10s`）更快看到容器被清理和 egress 条目消失。
 
-### 15.3 回滚验证：把 `EVENTS` 改回 `0`，确认周期性兜底（`reap()`/`sweepIdle()`）仍然覆盖
+### 15.3 事件流断了或被拒时
 
-```bash
-cd <CODE_DIR>
-# docker-compose.yml：把 docker-socket-proxy 服务块的 EVENTS 从 "1" 改回 "0"（仅此一行）
-docker compose up -d docker-socket-proxy
-docker compose restart worker-supervisor
-sleep 2
-docker compose logs worker-supervisor --since 30s | grep "docker events subscription could not be established"
-```
+没有开关要拨。两种情况都只影响「多快」，不影响「会不会清」：
 
-期望：**恰好一行**这样的 warn 日志（`docker-events.ts` 的"只警告一次"设计——之后仍在后台按退避重试，
-不会反复刷屏），且 `worker-supervisor` 进程没有崩溃、`GET /healthz` 仍然 `200`（同 §4 的检查方式）。
+- **断开**（例如单独重建了 `docker-socket-proxy`）：`worker-supervisor` 记一行 `docker events stream disconnected — reconnecting
+  with backoff`，自己接回去，之后的退出照常在一秒内处理。
+- **从来没接上**（代理拒了 `GET /events`，或代理没起来）：只记一行 `docker events subscription could not be established`，
+  之后在后台按退避重试，不再刷屏，进程不崩。这期间退出的容器由周期性兜底收走：Worker 是 `reap()`（默认每 10 秒），
+  入口容器是 `sweepIdle()` 或同一个人的下一次 `spawn()`。看到这一行就查代理的日志里有没有 403
+  （`host-gatekeepers.md`「docker 门前面的代理」）。
 
-再重复一次 §15.1 的 `docker kill` + 立即 `cat egress-sources.json`：这次预期条目**不会**在 1 秒内消
-失（事件流建不起来，走不到这条快路径）；等到下一次 `sweepIdle()`/该 principal 的下一次 `spawn()`
-（resident 模式的既有崩溃检测路径）或 `reap()` 下一轮（Task 模式，默认 10 秒），条目最终还是会被摘
-除——这就是"回滚 = 把 EVENTS 设回 0，reaper 仍然覆盖"这条设计承诺的验证点：事件驱动路径只是把这个
-本来就存在的清理动作提前，从不是这个清理动作唯一的实现。验证完记得把 `EVENTS` 改回 `1`
-并 `docker compose up -d docker-socket-proxy && docker compose restart worker-supervisor`，恢复到
-本节开头的前置状态，不要把这个临时回滚状态留在工作目录里。
+2027-01-02 在云端会话里用真的 Docker Engine 29.10.2 试过两种：断开后接回，再 `docker kill` 入口容器，日志里照样有
+「docker event」那一行；把 `/events` 从规则里拿掉以后，被 kill 的 Worker 约 7 秒后 egress 条目和容器都没了。
 
 ### 15.4 已知限制
 
-- 本机没有 Docker，§15.1–§15.3 均未在本机实跑过——按代码逻辑与 `docker-events.test.ts`/
-  `resident-service.test.ts`/`task-service.test.ts` 的单元测试推导写出，需要在目标主机上补一次真实
-  验收记录（同本文档其余各节的一贯做法）。
-- `docker-socket-proxy` 的 `EVENTS` flag 语义（`GET /events` 是否确实被这个开关单独门控）来自
-  docker-compose.yml 该服务块自己的既有注释——"Flags (haproxy.cfg verified line-by-line against the
-  v0.5.0 tag)"这句话是首次接入这个代理时对全部 flag 的一次性审计，`EVENTS` 当时就在审计范围内（只
-  是被显式设成 `0`）；本次改动只把值从 `0` 改成 `1`，flag 本身的语义没有变过，因此没有为这次改动
-  重新单独跑一次 `gh api`/读源码核对——如果 v0.5.0 之后升级过镜像版本，应该重新走一次那条审计。
+- §15.1、§15.2 的命令没有在目标主机上逐条跑过。
 
 ## 16. 已接受风险：`runsc --network=host`
 

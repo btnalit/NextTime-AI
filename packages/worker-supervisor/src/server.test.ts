@@ -514,7 +514,7 @@ describe('GET /images (S7-E inventory)', () => {
   });
 
   // v0.16.2 (fix/supervisor-images-proxy): verified on the production host — worker-supervisor's
-  // GET /images 403'd because docker-socket-proxy (IMAGES=0) refused the call. The fix adds a
+  // GET /images 403'd because docker-socket-proxy refused the call. The fix adds a
   // dedicated docker-socket-proxy-images instance the images client talks to instead, but this
   // route must still fail predictably (502, not a raw pass-through of Docker's 403 or an
   // unhandled-error 500) whenever the upstream call fails for any reason.
