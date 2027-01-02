@@ -991,6 +991,78 @@ describe('goal operations on the goal page (S11 GO6)', () => {
     expect(ticks(await open())).toEqual([false, false]);
   });
 
+  it('GO19b: trying an action’s step again says it is asked for again, or only checked when it ran', async () => {
+    const base = goalDetail();
+    const act = (key: string, name: string) => ({
+      key,
+      kind: 'operation' as const,
+      operation: { gatekeeperId: GATE_ID, name },
+      dependsOn: ['fetch'],
+    });
+    const failed = (
+      key: string,
+      action: Partial<GoalDetailWire['steps'][number]['actions'][number]>,
+    ) =>
+      stepRun({
+        id: `sr-${key}`,
+        stepKey: key,
+        kind: 'operation',
+        status: 'failed',
+        failureCategory: 'action_refused',
+        attempts: [],
+        actions: [
+          {
+            actionRequestId: `ar-${key}`,
+            status: 'rejected',
+            failureKind: null,
+            failureCode: null,
+            reconciliation: null,
+            ...action,
+          },
+        ],
+      });
+    renderPage(
+      scriptedHttp(
+        handlers(
+          goalDetail({
+            status: 'paused',
+            pauseReason: 'needs_decision',
+            steps: [
+              stepRun({ status: 'failed', failureCategory: 'transient', attempts: [] }),
+              failed('reload', {}),
+              failed('purge', { status: 'executed' }),
+              failed('drain', { failureKind: 'outcome_unknown', reconciliation: 'effect_absent' }),
+            ],
+            planRevision: {
+              ...base.planRevision,
+              plan: {
+                ...base.planRevision.plan,
+                steps: [
+                  base.planRevision.plan.steps[0] as WorkerPlanStep,
+                  act('reload', 'web.reload'),
+                  act('purge', 'web.purge'),
+                  act('drain', 'web.drain'),
+                ],
+              },
+            },
+          }),
+          workspace('p-alice', 'member'),
+        ),
+      ),
+    );
+    fireEvent.click(await screen.findByTestId('goal-op-resume'));
+    const retry = within(await screen.findByTestId('goal-op-resume-confirm')).getByTestId(
+      'goal-op-resume-retry',
+    );
+    const rows = within(retry)
+      .getAllByRole('checkbox')
+      .map((box) => box.closest('label')?.textContent);
+    expect(rows[0]).toBe('fetch');
+    expect(rows[1]).toMatch(/^reload会再次提出动作 web\.reload，要不要人审批按门上的规则$/);
+    expect(rows[2]).toMatch(/^purge动作 web\.purge 已经执行过：只重新核对，不再执行$/);
+    expect(rows[3]).toMatch(/^drain会再次提出动作 web\.drain/);
+  });
+
   it('S11 GO14 (UX P3-2, P3-3 on #884): the confirm card names a step reading another’s files; resuming a handoff pause says it may pause there again', async () => {
     const base = goalDetail();
     const plan = base.planRevision.plan;

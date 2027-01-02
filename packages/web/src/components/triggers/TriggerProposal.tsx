@@ -1,17 +1,16 @@
 import type {
-  ProcedureSummaryWire,
+  TriggerActionWire,
   TriggerRevisionWire,
   TriggerSchedulePreviewWire,
   TriggerWire,
 } from '@nexttime/shared';
 import { type ReactNode, useCallback, useState } from 'react';
-import { useCapability, useCapabilityList } from '../../hooks/useCapability.js';
+import { useCapability } from '../../hooks/useCapability.js';
 import { useRoleCan } from '../../hooks/useRoleCan.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import { formatDateTime } from '../../lib/format.js';
 import { HttpError } from '../../lib/http-client.js';
 import { useT } from '../../lib/i18n.js';
-import { parsedProcedureSteps } from '../../lib/procedure-template.js';
 import {
   type ProposalField,
   actionText,
@@ -30,7 +29,7 @@ import { Button } from '../kit/button.js';
 import { Confirm } from '../kit/confirm.js';
 import { KeyValue, type KeyValueItem } from '../kit/key-value.js';
 import { RefChip } from '../kit/ref-chip.js';
-import { ProcedureRuns } from './ProcedureRuns.js';
+import { EachRun, runsImpact, useSeenProcedure } from './ProcedureRuns.js';
 import type { TriggerOperationOutcome } from './TriggerOperationsBar.js';
 
 /** How many next times a proposal shows. */
@@ -42,6 +41,8 @@ export interface TriggerProposalSummaryProps {
   readonly proposal: TriggerRevisionWire;
   /** The revision in force it would replace; absent for a new proposal. */
   readonly inForce: TriggerRevisionWire | undefined;
+  /** Whether the reader is the person it was made for. */
+  readonly own: boolean;
   /** Only the rows a change changes, and none for a new proposal (the Trigger's page, whose
    *  overview already shows the rest); the next times and the deadline either way. */
   readonly onlyChanges?: boolean;
@@ -64,12 +65,14 @@ export function TriggerProposalSummary({
   http,
   proposal,
   inForce,
+  own,
   onlyChanges = false,
   testId = 'trigger-proposal-summary',
 }: TriggerProposalSummaryProps) {
   const t = useT();
   const changes = proposalChanges(proposal, inForce);
   const isChange = inForce !== undefined;
+  const waiting = proposal.status === 'proposed';
   const row = (
     field: ProposalField,
     label: string,
@@ -102,7 +105,14 @@ export function TriggerProposalSummary({
   const items = [
     row('name', t('名称', 'Name'), (revision) => revision.name),
     row('action', t('每次运行', 'Each run'), (revision) => (
-      <ProposalAction http={http} revision={revision} />
+      <ProposalAction
+        http={http}
+        revision={revision}
+        own={own}
+        // Of the proposal alone: the revision in force is not the reader's to turn down.
+        advice={own && waiting && revision === proposal}
+        onlyStart={revision !== proposal && sameProcedureVersion(revision.action, proposal.action)}
+      />
     )),
     row('schedule', t('时间表', 'Schedule'), (revision) => scheduleText(revision.schedule, t)),
     row('readOnly', t('只读', 'Read-only'), (revision) => readOnlyText(revision.readOnly, t)),
@@ -116,7 +126,6 @@ export function TriggerProposalSummary({
       ),
     ),
   ].filter((item): item is KeyValueItem => item !== null);
-  const waiting = proposal.status === 'proposed';
   if (waiting && (!isChange || changes.has('schedule'))) {
     items.push({
       key: 'next',
@@ -145,24 +154,45 @@ export function TriggerProposalSummary({
       </p>
     );
   }
-  return <KeyValue items={items} testId={testId} />;
+  // Its values are sentences: on a narrow screen each has the whole width, under its label.
+  return <KeyValue items={items} testId={testId} className="definition-list-stack" />;
+}
+
+/** Whether both run the same version of the same Procedure: then they differ in what it starts with. */
+function sameProcedureVersion(a: TriggerActionWire, b: TriggerActionWire): boolean {
+  return (
+    a.kind === 'procedure' &&
+    b.kind === 'procedure' &&
+    a.procedureId === b.procedureId &&
+    a.version === b.version
+  );
 }
 
 function ProposalAction({
   http,
   revision,
+  own,
+  advice,
+  onlyStart,
 }: {
   readonly http: CapabilityCaller;
   readonly revision: TriggerRevisionWire;
+  readonly own: boolean;
+  readonly advice: boolean;
+  readonly onlyStart: boolean;
 }) {
   const t = useT();
   const { action } = revision;
   if (action.kind !== 'prompt') {
     return (
-      <span className="stack-s">
-        <span>{actionText(action, t)}</span>
-        <ProposedProcedure http={http} procedureId={action.procedureId} version={action.version} />
-      </span>
+      <EachRun
+        http={http}
+        action={action}
+        own={own}
+        advice={advice}
+        onlyStart={onlyStart}
+        testId="trigger-proposal-action"
+      />
     );
   }
   return (
@@ -178,43 +208,6 @@ function ProposalAction({
         )}
       </span>
     </span>
-  );
-}
-
-/** GO19b: what the Procedure version a proposal names does by itself in each run, before its person
- *  confirms it. Only the latest version is listed: for another, that its steps are not shown is said. */
-function ProposedProcedure({
-  http,
-  procedureId,
-  version,
-}: {
-  readonly http: CapabilityCaller;
-  readonly procedureId: string;
-  readonly version: number;
-}) {
-  const t = useT();
-  const { state } = useCapabilityList<ProcedureSummaryWire>(
-    http,
-    'list_procedures',
-    {},
-    { autoLoadAll: true },
-  );
-  if (state.status !== 'ready') return null;
-  const row = state.data.items.find((item) => item.id === procedureId);
-  const named = [row, row?.inUse].find((item) => item?.version === version);
-  return named === undefined ? (
-    <span className="text-small text-warn" data-testid="trigger-proposal-procedure-unseen">
-      {t(
-        `它用的是 v${version}，已经不是这个流程最新发布的版本，它会做什么在这里看不到。拿不准就拒绝，请智能体按最新的版本重新提。`,
-        `It runs v${version}, no longer the Procedure’s latest published version, so what it does cannot be shown here. When in doubt, turn it down and ask the agent to propose it again with the latest.`,
-      )}
-    </span>
-  ) : (
-    <ProcedureRuns
-      http={http}
-      steps={parsedProcedureSteps(named.steps)}
-      testId="trigger-proposal-runs"
-    />
   );
 }
 
@@ -304,6 +297,7 @@ export function TriggerProposalActions({
   const triggerId = trigger.id;
   const revision = proposal.revision;
   const isNew = trigger.status === 'proposed';
+  const seen = useSeenProcedure(http, proposal.action);
 
   const decide = useCallback(
     async (call: () => Promise<TriggerWire>, message: string) => {
@@ -356,6 +350,8 @@ export function TriggerProposalActions({
           }
           target={proposal.name}
           impact={[
+            // GO19b: first what it does by itself — nobody confirms each run.
+            ...runsImpact(seen, proposal.action, t),
             isNew
               ? t(
                   '它马上生效：按上面的时间表以你的名义、在每次的预算内运行，结果写回平台为它建的对话',

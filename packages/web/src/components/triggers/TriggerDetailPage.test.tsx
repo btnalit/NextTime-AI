@@ -9,10 +9,13 @@ import { hrefs } from '../../lib/router.js';
 import {
   CHAT_ID,
   CREATOR,
+  GATE_NAMES,
   GOAL_ID,
   OWNER,
   TRIGGER_ID,
+  actingProcedureRow,
   pendingChangeDetail,
+  procedureAction,
   proposedTriggerDetail,
   triggerDetail,
   triggerRun,
@@ -333,6 +336,107 @@ describe('TriggerDetailPage (S11 TR2b)', () => {
 
     renderPage(scriptedHttp(handlers(asCreator, () => triggerDetail())));
     expect((await screen.findByTestId('trigger-runs-empty')).textContent).toContain('还没有运行过');
+  });
+});
+
+describe('TriggerDetailPage: a scheduled task whose Procedure takes actions (GO19b)', () => {
+  const listed = (version: number) => ({
+    list_procedures: () => ({ items: [actingProcedureRow(version)] }),
+    list_gatekeepers: () => GATE_NAMES,
+  });
+
+  it('its overview lists what each run does and what it starts with, to its creator in their name', async () => {
+    const detail = () => triggerDetail({ action: procedureAction(2, { site: 'east' }) });
+    renderPage(scriptedHttp(handlers(asCreator, detail, listed(2))));
+    const runs = await screen.findByTestId('trigger-action-runs');
+    await waitFor(() =>
+      expect(within(runs).getByRole('listitem').textContent).toBe(
+        '步骤 act：在门「web-gate」上执行 svc.restart，不带参数',
+      ),
+    );
+    expect(runs.textContent).toContain('以你的名义');
+    expect(screen.getByTestId('trigger-action-parameters').textContent).toMatch(
+      /^启动参数：site = east$/,
+    );
+
+    cleanup();
+    renderPage(scriptedHttp(handlers(asOwner, detail, listed(2))));
+    expect((await screen.findByTestId('trigger-action-runs')).textContent).toContain(
+      '以创建人的名义',
+    );
+  });
+
+  it('a version no longer listed: said as it is, with no advice about a task already confirmed', async () => {
+    renderPage(
+      scriptedHttp(
+        handlers(asCreator, () => triggerDetail({ action: procedureAction(2) }), listed(3)),
+      ),
+    );
+    expect((await screen.findByTestId('trigger-action-unseen')).textContent).toBe(
+      'v2 已经不是这个流程最新发布的版本，它会做什么在这里看不到。',
+    );
+    expect(screen.queryByTestId('trigger-action-runs')).toBeNull();
+
+    // One still to be decided says what to do about it, to the person deciding.
+    cleanup();
+    const waiting = () => proposedTriggerDetail({ action: procedureAction(2) });
+    renderPage(scriptedHttp(handlers(asCreator, waiting, listed(3))));
+    expect((await screen.findByTestId('trigger-action-unseen')).textContent).toMatch(
+      /拿不准就拒绝，请智能体按最新的版本重新提。$/,
+    );
+  });
+
+  it('a new proposal: its page lists the actions, and the confirm names them first', async () => {
+    renderPage(
+      scriptedHttp(
+        handlers(asCreator, () => proposedTriggerDetail({ action: procedureAction(2) }), {
+          ...listed(2),
+          preview_trigger_schedule: () => ({
+            nextRunsAt: [],
+            minIntervalMinutes: 15,
+            promptBudget: null,
+          }),
+        }),
+      ),
+    );
+    expect((await screen.findByTestId('trigger-action-runs')).textContent).toContain('svc.restart');
+    fireEvent.click(screen.getByTestId('trigger-proposal-confirm'));
+    const confirm = await screen.findByTestId('trigger-proposal-confirm-confirm');
+    await waitFor(() =>
+      expect(within(confirm).getByTestId('confirm-impact').children[0]?.textContent).toMatch(
+        /^每次运行由平台以你的名义执行 1 个动作：svc\.restart（步骤 act）/,
+      ),
+    );
+  });
+
+  it('a change of what it starts with shows both, and what each run does once', async () => {
+    const detail = pendingChangeDetail({ action: procedureAction(2, { site: 'east' }) });
+    const change = {
+      ...detail,
+      revisions: detail.revisions.map((row) =>
+        row.revision === 2 ? { ...row, action: procedureAction(2, { site: 'west' }) } : row,
+      ),
+    };
+    renderPage(
+      scriptedHttp(
+        handlers(asCreator, () => change, {
+          ...listed(2),
+          preview_trigger_schedule: () => ({
+            nextRunsAt: [],
+            minIntervalMinutes: 15,
+            promptBudget: null,
+          }),
+        }),
+      ),
+    );
+    const row = await screen.findByTestId('trigger-proposal-summary-action');
+    expect(row.textContent).toMatch(/启动参数：site = west/);
+    expect(screen.getByTestId('trigger-proposal-summary-action-now').textContent).toMatch(
+      /启动参数：site = east/,
+    );
+    await waitFor(() =>
+      expect(within(row).getAllByTestId('trigger-proposal-action-runs')).toHaveLength(1),
+    );
   });
 });
 

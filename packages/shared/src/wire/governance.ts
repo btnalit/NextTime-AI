@@ -84,8 +84,9 @@ export const ActionRequestReconciliationWireSchema = z
 export type ActionRequestReconciliationWire = z.infer<typeof ActionRequestReconciliationWireSchema>;
 
 /** GO19b: what the plan said of an action the platform took for an operation step. `confirmedAt`:
- *  when the requester confirmed the plan it is in — `null` when nobody looked at that plan: a
- *  scheduled task's run, or a revision the platform accepted under the requester's leave.
+ *  when the requester first confirmed a version of the plan with this step in it — `null` when nobody
+ *  did: a scheduled task's run its requester did not revise, or a revision the platform accepted
+ *  under the requester's leave.
  *  `settledSince`: the params it did not tell the value of, since they come from what an earlier
  *  step reported. */
 export const PlannedActionWireSchema = z

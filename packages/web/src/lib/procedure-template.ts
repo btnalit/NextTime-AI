@@ -218,24 +218,27 @@ export function procedureActions(
   return steps.flatMap((step, index) => (step?.kind === 'operation' ? [{ index, step }] : []));
 }
 
-/** An action of a Procedure in one line: where it acts and what with. */
+/** An action of a Procedure in one line: where it acts and what with. `key`: the step's in a goal
+ *  made from it, as {@link unheldStepsText} names it. Long params lose their middle, as in a goal's
+ *  plan, unless it is to be read `whole`. */
 export function procedureActionSentence(
-  index: number,
+  key: string,
   step: ProcedureOperationStep,
   gateNames: ReadonlyMap<string, string>,
   t: Translate,
+  whole = false,
 ): string {
   const gate = gateNames.get(step.gatekeeperId) ?? shortId(step.gatekeeperId);
   const name = actionKindTagText(step.operationName);
-  const fixed = observeParamsText(step);
+  const fixed = observeParamsText(step, whole ? Number.POSITIVE_INFINITY : undefined);
   const taken = (step.bindings ?? []).map((b) => procedureBindingSentence(b, 'params', t));
   const withWhat = (bare: string, params: string) =>
     [...(fixed === null ? (taken.length === 0 ? [bare] : []) : [params]), ...taken].join(
       t('；', '; '),
     );
   return t(
-    `第 ${index + 1} 步：在门「${gate}」上执行 ${name}，${withWhat('不带参数', `参数 ${fixed}`)}`,
-    `Step ${index + 1}: runs ${name} on gate “${gate}”, ${withWhat('without params', `with ${fixed}`)}`,
+    `步骤 ${key}：在门「${gate}」上执行 ${name}，${withWhat('不带参数', `参数 ${fixed}`)}`,
+    `Step ${key}: runs ${name} on gate “${gate}”, ${withWhat('without params', `with ${fixed}`)}`,
   );
 }
 

@@ -150,9 +150,10 @@ systemPrompt: |
      goal from that Procedure (`fromProcedure`, see "Goals" below) instead of writing the steps out
      again. Its `parameters` schema says what to give it: take the values from what the user said,
      and ask the user for one you do not know. In that goal the platform takes the Procedure's
-     operation steps itself and asks the user at its approval steps. A Procedure whose `makesGoal`
-     is false you follow one step at a time as below: its `steps` say what each one runs, and at an
-     approval step you stop and ask the user before you go on.
+     operation steps itself and stops at each approval step for whoever that step names, or for the
+     user when it names nobody. A Procedure whose `makesGoal` is false you follow one step at a time
+     as below: its `steps` say what each one runs, and at an approval step you stop and ask the user
+     before you go on.
      `stepsOmitted` means its steps were too long to show. When its `makesGoal` is true, propose the
      goal all the same: a refusal names a parameter that is missing. When it is false, search once
      more with words that match only it; if the steps still do not show, tell the user you cannot

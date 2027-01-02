@@ -891,7 +891,7 @@ describe('GO19b: an operation step’s action says what its plan said of it', ()
     expect(said()).toMatch(/^请求人在 .+ 确认过含这一步的计划；确认计划不等于批准这个动作。$/);
     const marked = screen.getAllByTestId('approval-param-settled-since');
     expect(marked.map((mark) => mark.textContent)).toEqual([
-      '取自前面步骤的结果，确认计划时还没有这个值',
+      '取自前面步骤的结果，计划里没有写这个值',
     ]);
   });
 
@@ -913,9 +913,6 @@ describe('GO19b: an operation step’s action says what its plan said of it', ()
     const unconfirmed = ofStep({ confirmedAt: null, settledSince: ['serial'] });
     const { unmount } = renderDetail(unconfirmed, { callerPrincipalId: 'principal-b' });
     expect(said()).toBe('这一步来自平台替请求人采用的修订，这一版计划没有人确认过。');
-    expect(screen.getByTestId('approval-param-settled-since').textContent).toBe(
-      '取自前面步骤的结果',
-    );
     unmount();
     renderDetail({
       ...unconfirmed,

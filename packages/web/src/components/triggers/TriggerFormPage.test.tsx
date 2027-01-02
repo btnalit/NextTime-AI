@@ -261,8 +261,8 @@ describe('TriggerFormPage (S11 TR2b)', () => {
         .getAllByRole('listitem')
         .map((item) => item.textContent),
     ).toEqual([
-      expect.stringMatching(/^第 2 步：在门「web-gate」上执行 svc\.restart，参数 .*east/),
-      '第 3 步：在门「web-gate」上执行 svc.restart，不带参数',
+      expect.stringMatching(/^步骤 act：在门「web-gate」上执行 svc\.restart，参数 .*east/),
+      '步骤 again：在门「web-gate」上执行 svc.restart，不带参数',
     ]);
     expect(within(runs).getByTestId('trigger-form-runs-unheld').textContent).toMatch(
       /^步骤 again 不等检查点 ask/,
@@ -298,6 +298,24 @@ describe('TriggerFormPage (S11 TR2b)', () => {
     expect((screen.getByTestId('trigger-form-submit') as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it('GO19b: one that keeps an earlier version is told that what it does cannot be listed, until it moves to the latest', async () => {
+    renderForm(
+      withActing({
+        list_procedures: () => ({ items: [acting({ version: 3 })] }),
+        get_trigger: () => triggerDetail(),
+      }),
+      TRIGGER_ID,
+    );
+    const older = await screen.findByTestId('trigger-form-older-version');
+    expect(older.textContent).toBe(
+      '它现在用的 v2 每次运行会不会执行动作，在这里看不到；勾上改用 v3，就按那一版列。',
+    );
+    expect(screen.queryByTestId('trigger-form-runs')).toBeNull();
+    fireEvent.click(screen.getByTestId('trigger-form-move-to-latest'));
+    expect(screen.queryByTestId('trigger-form-older-version')).toBeNull();
+    expect(await screen.findByTestId('trigger-form-runs')).toBeTruthy();
+  });
+
   it('GO19b: a Procedure that only runs Workers says nothing of this', async () => {
     renderForm(
       scriptedHttp(handlers(asCreator, { get_trigger: () => triggerDetail() })),
@@ -310,6 +328,7 @@ describe('TriggerFormPage (S11 TR2b)', () => {
       ).toBeGreaterThan(1),
     );
     expect(screen.queryByTestId('trigger-form-runs')).toBeNull();
+    expect(screen.queryByTestId('trigger-form-older-version')).toBeNull();
     expect(screen.queryByTestId('trigger-form-wait-over')).toBeNull();
   });
 

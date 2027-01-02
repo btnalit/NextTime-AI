@@ -1185,6 +1185,13 @@ describe('lib/goals', () => {
       unasked('w', { operationName: 'reload' }),
       unasked('x'),
     ];
+    // Other people may approve it: another line, or one of them would be told of the wrong ones.
+    expect(
+      sameActionsOnce([
+        about('a'),
+        about('b', { deciders: { owners: 1, operators: 0, requesterMayDecide: false } }),
+      ]),
+    ).toHaveLength(2);
     expect(sameActionsOnce(hints).map(({ steps }) => steps)).toEqual([
       ['a', 'b'],
       ['u', 'x'],

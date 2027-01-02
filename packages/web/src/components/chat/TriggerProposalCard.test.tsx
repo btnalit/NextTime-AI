@@ -8,11 +8,12 @@ import { SILENT_PUSH_SOURCE } from '../../lib/clients.js';
 import { HttpError } from '../../lib/http-client.js';
 import {
   CREATOR,
+  GATE_NAMES,
   OWNER,
-  PROCEDURE_ID,
   TRIGGER_ID,
+  actingProcedureRow,
   pendingChangeDetail,
-  procedureRow,
+  procedureAction,
   proposedTriggerDetail,
   workspaceAs,
 } from '../../lib/trigger-fixtures.test-helpers.js';
@@ -262,56 +263,145 @@ describe('TriggerProposalCard (S11 TR3c)', () => {
   });
 
   // GO19b: nobody looks at the plan of each run, so what the Procedure does is told here.
-  const PROCEDURE_ACTION = {
-    kind: 'procedure',
-    procedureId: PROCEDURE_ID,
-    procedureName: '巡检',
-    version: 2,
-    parameters: null,
-  } as const;
-  const acting = (version: number) =>
-    procedureRow({
-      version,
-      steps: [
-        {
-          kind: 'operation',
-          gatekeeperId: '00000000-0000-4000-8000-0000000000aa',
-          operationName: 'svc.restart',
-        },
-      ],
-      operations: [{ stepIndex: 0, operationVersion: 1, acts: true }],
-    });
-
-  it('GO19b: a proposal to run a Procedure lists the actions each run takes', async () => {
+  it('GO19b: a proposal to run a Procedure lists what each run does, and its confirm says so first', async () => {
     const http = scriptedHttp(
-      handlers(asCreator, () => proposedTriggerDetail({ action: PROCEDURE_ACTION }), {
-        list_procedures: () => ({ items: [acting(2)] }),
-        list_gatekeepers: () => ({
-          items: [{ id: '00000000-0000-4000-8000-0000000000aa', name: 'web-gate' }],
-        }),
-      }),
-    );
-    renderCard(http);
-    const runs = await screen.findByTestId('trigger-proposal-runs');
-    await waitFor(() =>
-      expect(within(runs).getByRole('listitem').textContent).toBe(
-        '第 1 步：在门「web-gate」上执行 svc.restart，不带参数',
+      handlers(
+        asCreator,
+        () => proposedTriggerDetail({ action: procedureAction(2, { site: 'east', token: 'x-1' }) }),
+        {
+          list_procedures: () => ({ items: [actingProcedureRow(2)] }),
+          list_gatekeepers: () => GATE_NAMES,
+        },
       ),
     );
-    expect(screen.queryByTestId('trigger-proposal-procedure-unseen')).toBeNull();
+    renderCard(http);
+    const runs = await screen.findByTestId('trigger-proposal-action-runs');
+    await waitFor(() =>
+      expect(within(runs).getByRole('listitem').textContent).toBe(
+        '步骤 act：在门「web-gate」上执行 svc.restart，不带参数',
+      ),
+    );
+    expect(screen.getByTestId('trigger-proposal-action').textContent).toBe(
+      '按流程「巡检」v2 建一个目标',
+    );
+    const given = screen.getByTestId('trigger-proposal-action-parameters').textContent;
+    expect(given).toMatch(/^启动参数：site = east；token = /);
+    expect(given).not.toContain('x-1');
+    expect(screen.queryByTestId('trigger-proposal-action-unseen')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('trigger-proposal-card-confirm'));
+    const confirm = await screen.findByTestId('trigger-proposal-card-confirm-confirm');
+    const [first, second] = [...within(confirm).getByTestId('confirm-impact').children];
+    expect(first?.textContent).toBe(
+      '每次运行由平台以你的名义执行 1 个动作：svc.restart（步骤 act）；要不要人审批，按轮到它时门上的规则决定',
+    );
+    expect(first?.getAttribute('data-tone')).toBe('warn');
+    expect(second?.textContent).toMatch(/^每次运行的启动参数：site = east；token = /);
   });
 
-  it('GO19b: one that names a version no longer listed says that what it does is not shown', async () => {
+  it('GO19b: long params lose their middle, which is said, and all of it can be read', async () => {
+    const hosts = Array.from({ length: 30 }, (_, n) => `web-${n + 1}.example.com`);
+    const row = actingProcedureRow(2);
     const http = scriptedHttp(
-      handlers(asCreator, () => proposedTriggerDetail({ action: PROCEDURE_ACTION }), {
-        list_procedures: () => ({ items: [acting(3)] }),
+      handlers(asCreator, () => proposedTriggerDetail({ action: procedureAction(2, { hosts }) }), {
+        list_procedures: () => ({
+          items: [
+            { ...row, steps: [row.steps[0], { ...(row.steps[1] as object), params: { hosts } }] },
+          ],
+        }),
+        list_gatekeepers: () => GATE_NAMES,
       }),
     );
     renderCard(http);
-    expect((await screen.findByTestId('trigger-proposal-procedure-unseen')).textContent).toMatch(
-      /^它用的是 v2，已经不是这个流程最新发布的版本/,
+    const line = within(
+      await screen.findByTestId('trigger-proposal-action-runs-actions'),
+    ).getByRole('listitem');
+    for (const [place, whole] of [
+      [line, 'trigger-proposal-action-runs-action-1-whole'],
+      [
+        screen.getByTestId('trigger-proposal-action-parameters'),
+        'trigger-proposal-action-parameters-whole',
+      ],
+    ] as const) {
+      expect(place.textContent).toContain('（太长，中间省了一段）');
+      expect(place.textContent).not.toContain('web-15.example.com');
+      const toggle = within(place).getByTestId(whole);
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      fireEvent.click(toggle);
+      for (const host of hosts) expect(place.textContent).toContain(`"${host}"`);
+      expect(place.textContent).not.toContain('省了');
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    }
+    // The confirm is a list of sentences: it says where all of it is.
+    fireEvent.click(screen.getByTestId('trigger-proposal-card-confirm'));
+    const confirm = await screen.findByTestId('trigger-proposal-card-confirm-confirm');
+    expect(within(confirm).getByTestId('confirm-impact').textContent).toContain(
+      '中间省了一段，全文在提议里',
     );
-    expect(screen.queryByTestId('trigger-proposal-runs')).toBeNull();
+  });
+
+  it('GO19b: a version no longer listed: what it does is not shown, and turning it down is the advice', async () => {
+    const http = scriptedHttp(
+      handlers(asCreator, () => proposedTriggerDetail({ action: procedureAction(2) }), {
+        list_procedures: () => ({ items: [actingProcedureRow(3)] }),
+      }),
+    );
+    renderCard(http);
+    expect((await screen.findByTestId('trigger-proposal-action-unseen')).textContent).toMatch(
+      /^v2 已经不是这个流程最新发布的版本，.*拿不准就拒绝/,
+    );
+    expect(screen.queryByTestId('trigger-proposal-action-runs')).toBeNull();
+    fireEvent.click(screen.getByTestId('trigger-proposal-card-confirm'));
+    const confirm = await screen.findByTestId('trigger-proposal-card-confirm-confirm');
+    expect(within(confirm).getByTestId('confirm-impact').children[0]?.textContent).toMatch(
+      /^它用的 v2 已经不是最新发布的版本/,
+    );
+  });
+
+  it('GO19b: a Procedure being read, or not read, is never silent; trying again reads it', async () => {
+    let answer: () => unknown = () => {
+      throw new HttpError('network', 'boom');
+    };
+    const http = scriptedHttp(
+      handlers(asCreator, () => proposedTriggerDetail({ action: procedureAction(2) }), {
+        list_procedures: () => answer(),
+        list_gatekeepers: () => GATE_NAMES,
+      }),
+    );
+    renderCard(http);
+    const unread = await screen.findByTestId('trigger-proposal-action-unread');
+    expect(unread.textContent).toContain('读不到这个流程');
+    // Nor may it be confirmed without being told.
+    fireEvent.click(screen.getByTestId('trigger-proposal-card-confirm'));
+    const confirm = await screen.findByTestId('trigger-proposal-card-confirm-confirm');
+    const [first] = [...within(confirm).getByTestId('confirm-impact').children];
+    expect(first?.textContent).toMatch(/^读不到这个流程/);
+    expect(first?.getAttribute('data-tone')).toBe('warn');
+    fireEvent.click(within(confirm).getByTestId('confirm-cancel'));
+    let release: (value: unknown) => void = () => undefined;
+    answer = () =>
+      new Promise((resolve) => {
+        release = resolve;
+      });
+    fireEvent.click(within(unread).getByRole('button', { name: '重试' }));
+    expect((await screen.findByTestId('trigger-proposal-action-reading')).textContent).toContain(
+      '正在读',
+    );
+    release({ items: [actingProcedureRow(2)] });
+    expect(await screen.findByTestId('trigger-proposal-action-runs')).toBeTruthy();
+  });
+
+  it('GO19b: who cannot decide reads it in the name of its creator, without the advice', async () => {
+    const http = scriptedHttp(
+      handlers(asOwner, () => proposedTriggerDetail({ action: procedureAction(2) }), {
+        list_procedures: () => ({ items: [actingProcedureRow(2)] }),
+        list_gatekeepers: () => GATE_NAMES,
+      }),
+    );
+    renderCard(http, { viewerId: OWNER });
+    expect((await screen.findByTestId('trigger-proposal-action-runs')).textContent).toContain(
+      '以创建人的名义',
+    );
   });
 
   it('follows its Trigger: a trigger.updated push reads it again', async () => {

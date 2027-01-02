@@ -409,7 +409,9 @@ export interface GoalStepView {
 }
 
 /** {@link GoalStepView} of each of `stepRunIds`, by step — one query, whatever their number. A step
- *  of another workspace, or none, is not in the map. */
+ *  of another workspace, or none, is not in the map. `planned.confirmedAt`: of the revisions the
+ *  step is in, the first a person accepted — none for one the platform adopted, nor for the first
+ *  of a Trigger's run, which nobody reads; its requester's own revision of that run is theirs. */
 export async function readGoalStepsOf(
   client: PoolClient,
   workspaceId: string,
@@ -427,11 +429,15 @@ export async function readGoalStepsOf(
     `select s.id as step_run_id, s.step_key, g.id as goal_run_id, g.statement,
             (select step from jsonb_array_elements(r.plan->'steps') as step
               where s.kind = 'operation' and step->>'key' = s.step_key) as planned_step,
-            case when g.trigger_id is null and not exists (
+            (select min(c.decided_at) from plan_revisions c
+              where c.workspace_id = s.workspace_id and c.goal_run_id = s.goal_run_id
+                and c.status = 'accepted' and c.revision >= s.introduced_in_revision
+                and (s.superseded_in_revision is null or c.revision < s.superseded_in_revision)
+                and (g.trigger_id is null or c.revision > 1)
+                and not exists (
                    select 1 from goal_planning_rounds p
-                    where p.workspace_id = r.workspace_id and p.goal_run_id = r.goal_run_id
-                      and p.revision = r.revision and p.status = 'applied')
-                 then r.decided_at end as confirmed_at
+                    where p.workspace_id = c.workspace_id and p.goal_run_id = c.goal_run_id
+                      and p.revision = c.revision and p.status = 'applied')) as confirmed_at
        from step_runs s
        join goal_runs g on g.workspace_id = s.workspace_id and g.id = s.goal_run_id
        left join plan_revisions r on r.workspace_id = s.workspace_id

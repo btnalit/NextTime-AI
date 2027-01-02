@@ -130,6 +130,7 @@ export function TriggerProposalCard({
           inForce={
             isChange && proposal.status === 'proposed' ? revisionInForce(trigger) : undefined
           }
+          own={viewerId !== null && viewerId === trigger.createdBy}
           testId="trigger-proposal-card-summary"
         />
       ) : null}

@@ -88,7 +88,7 @@ export function ApprovalParams({
                 </div>
                 {planned?.settledSince.includes(name) ? (
                   <div className="text-small text-2" data-testid="approval-param-settled-since">
-                    {settledSinceText(planned, t)}
+                    {settledSinceText(t)}
                   </div>
                 ) : null}
               </td>

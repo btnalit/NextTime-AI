@@ -11,9 +11,11 @@ import {
   type TriggerRunSkipReason,
   type TriggerSchedule,
   type TriggerWire,
+  visibleText,
 } from '@nexttime/shared';
 import type { ErrorOverrides } from './errors.js';
-import { formatDateTime } from './format.js';
+import { clipMiddle, formatDateTime, redactSensitive } from './format.js';
+import { parameterRows, planSourceParameterText } from './goals.js';
 import type { Translate } from './i18n.js';
 import type { ChatMessage } from './ws-client.js';
 
@@ -407,6 +409,24 @@ export function actionText(action: TriggerActionWire, t: Translate): string {
     `A sentence for the read-only Worker: ${action.text}`,
   );
 }
+
+/** What each run starts its Procedure with, as 「site = east；days = 30」 — as a goal made from a
+ *  Procedure says it (`planSourceParameters`), secret-named values masked though the kernel takes no
+ *  credential here. Long ones lose their middle, unless it is to be read `whole`. `null` for a
+ *  sentence, and when it gives none. */
+export function startParametersText(
+  action: TriggerActionWire,
+  t: Translate,
+  whole = false,
+): string | null {
+  if (action.kind !== 'procedure' || action.parameters === null) return null;
+  const rows = parameterRows(redactSensitive(action.parameters) as Record<string, unknown>);
+  if (rows.length === 0) return null;
+  const text = rows.map((row) => planSourceParameterText(row, t)).join(t('；', '; '));
+  return visibleText(whole ? text : clipMiddle(text, START_PARAMETERS_MAX));
+}
+
+const START_PARAMETERS_MAX = 160;
 
 /** What each run may spend, in a line. */
 export function budgetText(budget: GoalBudget, t: Translate): string {

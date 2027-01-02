@@ -1752,7 +1752,10 @@ const metaCapabilities = [
       'goal hands its requester to read), an operation step — one action the platform takes itself ' +
       'when the goal gets there, its Operation execute-class — params (with key, dependsOn, ' +
       'maxAttempts, and bindings that fill them), an approval step — a checkpoint, its description ' +
-      'the question — key, dependsOn, approver (the requester when absent) and timeoutSeconds, a verify step a check (an acceptance ' +
+      'the question — key, dependsOn, approver (the requester when absent) and timeoutSeconds. A ' +
+      'step that gives dependsOn waits for those steps alone: one a checkpoint is to hold back ' +
+      'names the checkpoint there (without dependsOn it waits for the step before it). A verify ' +
+      'step may carry a check (an acceptance ' +
       'check the platform makes, with its intent — change or hold — as a plan’s), and parameters is the schema of those parameters — the same ' +
       'bounded JSON Schema subset as an outputSchema. procedureId makes it the next version of ' +
       'that Procedure (omitted: a new Procedure); refused while the Procedure’s latest version ' +

@@ -12,6 +12,7 @@ import {
   parseJsonObject,
   parseMarkdownBlocks,
   procedureContentFromForm,
+  procedureDefaultWaits,
   procedurePlanKeys,
   procedureStepFromWire,
   skillContentFromForm,
@@ -255,6 +256,30 @@ describe('procedure form → propose_procedure{procedure}', () => {
       'step-2',
       'act',
       '',
+    ]);
+  });
+
+  it('GO19b: a step that names nothing to wait for waits for the one before it, of any kind in the plan, and for those it takes from', () => {
+    const steps = [
+      { ...EMPTY_STEP, key: 'a', kind: 'worker' as const, stepKey: 'scan' },
+      { ...EMPTY_STEP, key: 'b', kind: 'approval' as const, stepKey: 'ask' },
+      {
+        ...EMPTY_STEP,
+        key: 'c',
+        kind: 'operation' as const,
+        stepKey: 'act',
+        bindings: [{ uid: 'u', to: 'host', from: 'scan', path: 'host' }],
+      },
+      // Not a step of the plan: nothing waits for it.
+      { ...EMPTY_STEP, key: 'd', kind: 'verify' as const },
+      { ...EMPTY_STEP, key: 'e', kind: 'worker' as const },
+    ];
+    expect(steps.map((_, index) => procedureDefaultWaits(steps, index))).toEqual([
+      [],
+      ['scan'],
+      ['ask', 'scan'],
+      ['act'],
+      ['act'],
     ]);
   });
 

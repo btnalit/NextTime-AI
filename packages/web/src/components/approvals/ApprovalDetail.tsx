@@ -336,7 +336,7 @@ export function ApprovalDetail({
             <span className="text-3">
               {t('由', 'Proposed by')}{' '}
               {row.actorRuntime ? (
-                <span className="tag">{actorRuntimeLabel(row.actorRuntime, t)}</span>
+                <span className="tag tag-wrap">{actorRuntimeLabel(row.actorRuntime, t)}</span>
               ) : (
                 t('未知来源', 'an unknown source')
               )}
@@ -631,8 +631,8 @@ export function ApprovalDetail({
         <Notice tone="warn" icon={<Icon name="clock" size="s" />} testId="approval-blocking">
           {planned
             ? t(
-                '目标停在这一步，等待你的决定。批准后由门执行，没有智能体经手，也没有谁拿到系统的凭证。',
-                'The goal is stopped at this step until you decide. Once approved the gate runs it; no agent is involved, and nobody gets the system’s credential.',
+                '目标停在这一步，等待你的决定。批准后由门直接执行，不经过智能体，也没有谁拿到系统的凭证。',
+                'The goal is stopped at this step until you decide. Once approved the gate runs it directly, not through an agent, and nobody gets the system’s credential.',
               )
             : t(
                 'Worker 已暂停，等待你的决定。批准后由门执行，智能体拿不到系统的凭证。',

@@ -250,6 +250,15 @@ describe.runIf(DATABASE_URL !== undefined)(
           where workspace_id = $1 and id = $2 and version = $3`,
         [workspaceId, procedureId, version],
       );
+    /** Its row as `list_procedures` answers it. */
+    const listed = async (of: Pick<Version, 'procedureId' | 'version'>) => {
+      const { items } = await call<{
+        items: readonly { id: string; version: number; operations?: unknown }[];
+      }>('list_procedures', { limit: 200 });
+      const item = items.find(({ id, version }) => id === of.procedureId && version === of.version);
+      if (!item) throw new Error('list_procedures does not list it');
+      return item;
+    };
     const makesGoal = async (of: Version) => {
       const { name } = await stored(of);
       const { items } = await call<{
@@ -450,14 +459,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         ];
         expect(row.pinnedOperations).toEqual(pins);
         // What it is read with: the versions, and whether each acts — never the digest.
-        const listed = async (of: Pick<Version, 'procedureId' | 'version'>) =>
-          (
-            await call<{ items: readonly { id: string; version: number; operations?: unknown }[] }>(
-              'list_procedures',
-              {},
-            )
-          ).items.find(({ id, version }) => id === of.procedureId && version === of.version);
-        expect((await listed(made))?.operations).toEqual([
+        expect((await listed(made)).operations).toEqual([
           { stepIndex: 1, operationVersion: 1, acts: true },
           { stepIndex: 3, operationVersion: 2, acts: true },
         ]);
@@ -503,6 +505,9 @@ describe.runIf(DATABASE_URL !== undefined)(
             steps: [act()],
           }),
         );
+        expect(await listed({ procedureId: draft.id, version: draft.version })).not.toHaveProperty(
+          'operations',
+        );
         await expect(pin({ procedureId: draft.id }, '[]')).rejects.toThrow(
           /procedures_pinned_operations_published/,
         );
@@ -521,6 +526,7 @@ describe.runIf(DATABASE_URL !== undefined)(
               bindings: [
                 { to: 'site', from: '$params', path: 'site' },
                 { to: 'host', from: 'scan', path: 'host' },
+                { to: 'reload.after', from: 'scan', path: 'host' },
               ],
             }),
             { kind: 'verify', description: 'The site answers with the new certificate.' },
@@ -579,7 +585,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         expect(request).toMatchObject({
           actor_runtime: 'platform',
           operation_digest: digest,
-          params: { site: 'main', host: 'web-7' },
+          params: { site: 'main', host: 'web-7', reload: { after: 'web-7' } },
         });
         // Whoever decides the action reads when its plan was confirmed, and what that could not show:
         // the host the Worker found, not the site it was proposed with (§14).
@@ -587,7 +593,9 @@ describe.runIf(DATABASE_URL !== undefined)(
           goalRunId,
         });
         expect(confirmedAt).not.toBeNull();
-        expect(await plannedOf(request?.id)).toEqual({ confirmedAt, settledSince: ['host'] });
+        // A value put inside a param is told as that param, which is what the card lists.
+        const settledSince = ['host', 'reload'];
+        expect(await plannedOf(request?.id)).toEqual({ confirmedAt, settledSince });
         await as(ownerId, (client) =>
           startActionRequestExecution(client, workspaceId, request?.id as string),
         );
@@ -612,7 +620,7 @@ describe.runIf(DATABASE_URL !== undefined)(
              from step_runs s where s.workspace_id = $1 and s.goal_run_id = $2 and s.step_key = 'scan'`,
           [workspaceId, goalRunId],
         );
-        expect(await plannedOf(request?.id)).toEqual({ confirmedAt: null, settledSince: ['host'] });
+        expect(await plannedOf(request?.id)).toEqual({ confirmedAt: null, settledSince });
       });
 
       it('says which steps written after a checkpoint do not wait for it, another that does notwithstanding (GO19b-4)', async () => {
@@ -708,6 +716,9 @@ describe.runIf(DATABASE_URL !== undefined)(
           procedureId: made.procedureId,
         });
         expect(await makesGoal(next)).toBe(false);
+        expect((await listed(next)).operations).toEqual([
+          { stepIndex: 1, operationVersion: 2, acts: false },
+        ]);
         expect(await problemsOf('propose_goal', proposal(next))).toEqual([
           expect.stringMatching(/^Procedure step 2 calls ".+", which is observe-class — /),
         ]);
@@ -717,6 +728,8 @@ describe.runIf(DATABASE_URL !== undefined)(
         const made = await procedure([act()]);
         await forgetPins(made);
         expect(await makesGoal(made)).toBe(false);
+        // Not recorded, which is not the same as: nothing could be read (below).
+        expect((await listed(made)).operations).toBeNull();
         expect(await problemsOf('propose_goal', proposal(made))).toEqual([
           expect.stringMatching(/does not record which definition .* publish a new version/),
         ]);
@@ -733,6 +746,7 @@ describe.runIf(DATABASE_URL !== undefined)(
         // Apart from a version published before this was recorded, which has nothing at all.
         expect((await stored(made)).pinnedOperations).toEqual([]);
         expect(made.published).toMatchObject({ operations: [] });
+        expect((await listed(made)).operations).toEqual([]);
         expect(await makesGoal(made)).toBe(false);
         const unread = [
           expect.stringMatching(
@@ -845,6 +859,98 @@ describe.runIf(DATABASE_URL !== undefined)(
         const [request] = await requestsOf(run.goalRunId);
         expect(await plannedOf(request?.id)).toEqual({ confirmedAt: null, settledSince: [] });
         await park(run.goalRunId);
+      });
+
+      it('says when its requester first accepted a version of the plan with the action in it, and never that a version nobody read was (GO19b-4)', async () => {
+        const made = await procedure([
+          act({ key: 'kept', dependsOn: [] }),
+          act({ key: 'changed', dependsOn: [], params: { host: 'web-2' } }),
+        ]);
+        const plannedFor = async (goalRunId: string, host: string) => {
+          const found = (await requestsOf(goalRunId)).filter(
+            ({ params }) => (params as { host: string }).host === host,
+          );
+          expect(found).toHaveLength(1);
+          const planned = (await plannedOf(found[0]?.id)) as { confirmedAt: string | null };
+          return planned.confirmedAt;
+        };
+        const decidedAt = async (goalRunId: string, revision: number) => {
+          const [row] = await raw<{ decided_at: Date }>(
+            `select decided_at from plan_revisions
+              where workspace_id = $1 and goal_run_id = $2 and revision = $3`,
+            [workspaceId, goalRunId, revision],
+          );
+          return row?.decided_at.toISOString();
+        };
+        /** The requester's own revision: only `changed` is called with another host. */
+        const revise = async (goalRunId: string, basedOnRevision: number, host: string) => {
+          const plan = await planOf(goalRunId);
+          await call('revise_goal', {
+            goalRunId,
+            basedOnRevision,
+            plan: {
+              ...plan,
+              steps: plan.steps.map((step) =>
+                step.key === 'changed' ? { ...step, params: { host } } : step,
+              ),
+            },
+          });
+        };
+
+        const trigger = await call<{ id: string }>('create_trigger', scheduled(made));
+        const { goalRunId } = await call<{ goalRunId: string }>('run_trigger_now', {
+          triggerId: trigger.id,
+        });
+        await call('pause_trigger', { triggerId: trigger.id });
+        await advance(goalRunId);
+        expect(await plannedFor(goalRunId, 'web-1')).toBeNull();
+        await call('pause_goal', { goalRunId });
+        await revise(goalRunId, 1, 'web-3');
+        await revise(goalRunId, 2, 'web-4');
+        await call('resume_goal', { goalRunId });
+        await advance(goalRunId);
+        const [second, third] = [await decidedAt(goalRunId, 2), await decidedAt(goalRunId, 3)];
+        // One step of it kept through both, one written anew by each, one the first of them took out.
+        expect(await plannedFor(goalRunId, 'web-1')).toBe(second);
+        expect(await plannedFor(goalRunId, 'web-4')).toBe(third);
+        expect(await plannedFor(goalRunId, 'web-2')).toBeNull();
+
+        // Who wrote a version does not matter, only who accepted it: the goal planner's that the
+        // requester took is theirs, one the platform took on its own is nobody's.
+        const plannersRound = (status: 'proposed' | 'applied', attempt: number) =>
+          raw(
+            `insert into goal_planning_rounds
+               (workspace_id, goal_run_id, based_on_revision, step_run_id, step_attempt,
+                failure_category, kind, status, revision, revision_class, settled_at)
+             select s.workspace_id, s.goal_run_id, 2, s.id, $4, 'transient', 'autonomous', $3, 3,
+                    'minor', now()
+               from step_runs s
+              where s.workspace_id = $1 and s.goal_run_id = $2 and s.step_key = 'kept'`,
+            [workspaceId, goalRunId, status, attempt],
+          );
+        await plannersRound('proposed', 1);
+        expect(await plannedFor(goalRunId, 'web-4')).toBe(third);
+        await plannersRound('applied', 2);
+        expect(await plannedFor(goalRunId, 'web-4')).toBeNull();
+        expect(await plannedFor(goalRunId, 'web-1')).toBe(second);
+        await park(goalRunId);
+
+        // A goal somebody confirmed: as of then, whatever was revised since.
+        const own = await propose(made);
+        await call('confirm_goal', { goalRunId: own, revision: 1 });
+        await advance(own);
+        await call('pause_goal', { goalRunId: own });
+        await revise(own, 1, 'web-5');
+        await call('resume_goal', { goalRunId: own });
+        await advance(own);
+        const { confirmedAt } = await call<{ confirmedAt: string | null }>('get_goal', {
+          goalRunId: own,
+        });
+        expect(confirmedAt).not.toBeNull();
+        expect(await plannedFor(own, 'web-1')).toBe(confirmedAt);
+        expect(await plannedFor(own, 'web-2')).toBe(confirmedAt);
+        expect(await plannedFor(own, 'web-5')).toBe(await decidedAt(own, 2));
+        await park(own);
       });
 
       it('still fails `plan_refused` for anything else the plan is refused for', async () => {

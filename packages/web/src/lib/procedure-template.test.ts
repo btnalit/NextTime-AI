@@ -352,16 +352,17 @@ describe('what a Procedure does by itself (GO19b)', () => {
       action('bound', { bindings: [{ to: 'count', from: '$params', path: 'n' }] }),
     ]);
     const names = new Map([[GATE, 'web-gate']]);
+    const places = procedurePlanPlaces(steps);
     const lines = procedureActions(steps).map(({ index, step }) =>
-      procedureActionSentence(index, step, names, zh),
+      procedureActionSentence(places.get(index)?.key ?? '', step, names, zh),
     );
     expect(lines[0]).toMatch(
-      /^第 2 步：在门「web-gate」上执行 svc\.restart，参数 .*east.*；参数 host .*scan.*；参数 count 来自启动参数的 n$/,
+      /^步骤 act：在门「web-gate」上执行 svc\.restart，参数 .*east.*；参数 host .*scan.*；参数 count 来自启动参数的 n$/,
     );
-    expect(lines[1]).toBe('第 3 步：在门「web-gate」上执行 svc.restart，不带参数');
+    expect(lines[1]).toBe('步骤 bare：在门「web-gate」上执行 svc.restart，不带参数');
     // All of them bound: it is not called "without params".
     expect(lines[2]).toMatch(
-      /^第 4 步：在门「web-gate」上执行 svc\.restart，参数 count 来自启动参数的 n$/,
+      /^步骤 bound：在门「web-gate」上执行 svc\.restart，参数 count 来自启动参数的 n$/,
     );
   });
 
@@ -419,6 +420,15 @@ describe('steps a checkpoint does not hold back (GO19b, the kernel’s approval_
         checkpoint('ask', { dependsOn: ['scan'] }),
       ]),
     ).toEqual([{ checkpoint: 'ask', steps: ['act'] }]);
+    // Something does wait for it: then one written before it was never meant to.
+    expect(
+      unheld([
+        worker('scan'),
+        action('act', { dependsOn: [] }),
+        checkpoint('ask', { dependsOn: ['scan'] }),
+        worker('tell'),
+      ]),
+    ).toEqual([]);
     // Last, and waiting for everything before it: it is there to be read at the end.
     expect(unheld([worker('scan'), action('act'), checkpoint('ask')])).toEqual([]);
   });

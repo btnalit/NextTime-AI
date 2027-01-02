@@ -808,6 +808,15 @@ function TriggerForm({
                     )}
                   </Notice>
                 ) : null}
+                {/* What its runs do is said of the latest version only: an earlier one is not listed. */}
+                {newerVersion !== null && !moveToLatest ? (
+                  <p className="text-small text-3" data-testid="trigger-form-older-version">
+                    {t(
+                      `它现在用的 v${pinned?.version ?? ''} 每次运行会不会执行动作，在这里看不到；勾上改用 v${newerVersion}，就按那一版列。`,
+                      `Whether v${pinned?.version ?? ''}, the version it uses now, takes actions in each run cannot be shown here; tick moving to v${newerVersion}, and what that version does is.`,
+                    )}
+                  </p>
+                ) : null}
                 {newerVersion !== null ? (
                   <label className="checkbox">
                     <input

@@ -36,6 +36,7 @@ import { RefChip } from '../kit/ref-chip.js';
 import { DashboardCard } from '../kit/section.js';
 import { SkeletonRows } from '../kit/skeleton.js';
 import { StatusChip } from '../kit/status-chip.js';
+import { EachRun } from './ProcedureRuns.js';
 import { type TriggerOperationOutcome, TriggerOperationsBar } from './TriggerOperationsBar.js';
 import {
   TriggerProposalActions,
@@ -205,7 +206,15 @@ export function TriggerDetailPage({ http, pushes, triggerId }: TriggerDetailPage
     {
       key: 'action',
       label: t('每次运行', 'Each run'),
-      value: <span data-testid="trigger-action">{actionText(trigger.action, t)}</span>,
+      value: (
+        <EachRun
+          http={http}
+          action={trigger.action}
+          own={creator}
+          advice={creator && trigger.status === 'proposed'}
+          testId="trigger-action"
+        />
+      ),
     },
     ...(trigger.action.kind === 'prompt'
       ? [
@@ -386,7 +395,7 @@ export function TriggerDetailPage({ http, pushes, triggerId }: TriggerDetailPage
       />
 
       <DashboardCard title={t('概览', 'Overview')}>
-        <KeyValue items={overview} testId="trigger-overview" />
+        <KeyValue items={overview} testId="trigger-overview" className="definition-list-stack" />
       </DashboardCard>
 
       <DashboardCard title={t('运行记录', 'Runs')} data-testid="trigger-runs">
@@ -538,6 +547,7 @@ function WaitingProposal({
           http={http}
           proposal={proposal}
           inForce={isNew ? undefined : revisionInForce(trigger)}
+          own={awaits === 'viewer'}
           onlyChanges
           testId="trigger-proposal-summary"
         />

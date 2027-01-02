@@ -831,8 +831,15 @@ export function planSourceParameters(
   source: PlanSourceProcedureWire | null,
   descriptions: ReadonlyMap<string, string> = NO_NAMES,
 ): readonly { readonly name: string; readonly value: string; readonly description?: string }[] {
-  if (!source?.parameters) return [];
-  return Object.entries(source.parameters).map(([name, value]) => {
+  return source?.parameters ? parameterRows(source.parameters, descriptions) : [];
+}
+
+/** {@link planSourceParameters} of `parameters` as they are given, nothing masked. */
+export function parameterRows(
+  parameters: Readonly<Record<string, unknown>>,
+  descriptions: ReadonlyMap<string, string> = NO_NAMES,
+): readonly { readonly name: string; readonly value: string; readonly description?: string }[] {
+  return Object.entries(parameters).map(([name, value]) => {
     const description = descriptions.get(name);
     return {
       name,
@@ -2224,11 +2231,12 @@ export function observationSentence(
 
 /** Two checks of one operation differ only in their params, so a sentence names them —
  *  secret-named fields masked, though the kernel has masked them already. */
-export function observeParamsText(check: {
-  readonly params?: Record<string, unknown> | undefined;
-}): string | null {
+export function observeParamsText(
+  check: { readonly params?: Record<string, unknown> | undefined },
+  max = OBSERVE_PARAMS_MAX,
+): string | null {
   return check.params && Object.keys(check.params).length > 0
-    ? visibleText(clipMiddle(JSON.stringify(redactSensitive(check.params)), OBSERVE_PARAMS_MAX))
+    ? visibleText(clipMiddle(JSON.stringify(redactSensitive(check.params)), max))
     : null;
 }
 

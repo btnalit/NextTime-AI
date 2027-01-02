@@ -38,11 +38,9 @@ export function plannedActionText(
 }
 
 /** Said at each parameter whose value an earlier step reported. */
-export function settledSinceText({ confirmedAt }: PlannedAction, t: Translate): string {
-  return confirmedAt === null
-    ? t('取自前面步骤的结果', 'From what an earlier step reported')
-    : t(
-        '取自前面步骤的结果，确认计划时还没有这个值',
-        'From what an earlier step reported; not known when the plan was confirmed',
-      );
+export function settledSinceText(t: Translate): string {
+  return t(
+    '取自前面步骤的结果，计划里没有写这个值',
+    'From what an earlier step reported; the plan does not give its value',
+  );
 }

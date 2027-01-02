@@ -18,6 +18,8 @@ import { useRoleCan } from '../../hooks/useRoleCan.js';
 import { unexpectedBaselines } from '../../lib/check-baselines.js';
 import type { CapabilityCaller } from '../../lib/clients.js';
 import type { ErrorOverrides } from '../../lib/errors.js';
+import { actionKindTagText } from '../../lib/format.js';
+import { actionRan } from '../../lib/goal-action-draft.js';
 import {
   type GoalViewer,
   type OverriddenCheck,
@@ -1116,7 +1118,8 @@ function ResumeConfirm({
   const filesStep = stepFilesPauseStep(goal);
   const bindingStep = bindingPauseStep(goal);
   const starts = revisionActionLines(goal.planRevision, gateNames, t);
-  const asked = [...liveRuns(goal).values()].filter(
+  const runs = liveRuns(goal);
+  const asked = [...runs.values()].filter(
     (step) =>
       step.kind === 'operation' &&
       step.actions.some((action) => action.status === 'pending_approval'),
@@ -1183,6 +1186,22 @@ function ResumeConfirm({
         ]
       : []),
   ];
+  // GO19b: what trying a step again comes to when it is an action. One that ran is only looked at
+  // again (the kernel's `startOperation`).
+  const retriedAction = (key: string): string | null => {
+    const step = goal.planRevision.plan.steps.find((entry) => entry.key === key);
+    if (step?.kind !== 'operation') return null;
+    const name = actionKindTagText(step.operation.name);
+    return actionRan(runs.get(key)) === 'ran'
+      ? t(
+          `动作 ${name} 已经执行过：只重新核对，不再执行`,
+          `its action ${name} ran already: only checked again, not run again`,
+        )
+      : t(
+          `会再次提出动作 ${name}，要不要人审批按门上的规则`,
+          `asks for its action ${name} again; the gate’s rules decide whether somebody has to approve it`,
+        );
+  };
   // What the person ticked or unticked. Where only checkpoints did not pass, resuming without asking
   // again stops at them at once, so they start ticked (UX seat on #1970).
   const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(new Map());
@@ -1223,6 +1242,9 @@ function ResumeConfirm({
               <span className="mono">{key}</span>
               {checkpoints.has(key) ? (
                 <span className="text-3">{t('检查点，再问一次', 'checkpoint: ask again')}</span>
+              ) : null}
+              {retriedAction(key) !== null ? (
+                <span className="text-3">{retriedAction(key)}</span>
               ) : null}
             </label>
           ))}
