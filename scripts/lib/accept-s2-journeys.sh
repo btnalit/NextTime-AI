@@ -24,7 +24,8 @@
 #     whole patrol with fake-llm's scripted Worker reading the real gate, `journey-credential`,
 #     a step that reports a log line with its credential, which the platform must not hand to the
 #     next step, `journey-log-window`, the gate's own answer for a log since a moment,
-#     `journey-compose`, a compose project stopped and started through the gate, and
+#     `journey-log-scope`, the platform's own logs, read only once a platform administrator named
+#     the service, `journey-compose`, a compose project stopped and started through the gate, and
 #     `journey-checkpoint`, the real scenario of a goal that stops for its requester, driven and
 #     judged by the same functions with the plan scripted;
 #   - accept-s2-real-journeys.sh (`--real <model> --journeys`, instead of the regression
@@ -45,6 +46,12 @@ JOURNEY_CHECK_PATH="${JOURNEY_CHECK_PATH:-$PWD/deploy/accept/journey-check.mjs}"
 JOURNEY_SEEDED=0
 # Set to a path without its ending, journey_check keeps what it was given in <path>.in.
 JOURNEY_ARCHIVE=""
+# The platform service whose log journey_log_scope reads: one of S2's own fixtures, so what its log
+# says may be printed, and nobody but that scenario ever names it.
+JOURNEY_LOG_SERVICE=accept-s2-openapi
+# What that scenario found, for journey_log_scope_restore: unset (nobody set a list) | set. Empty:
+# nothing to put back.
+JOURNEY_LOG_SCOPE_WAS=""
 # A container up for less than this many seconds may be listed or not (journey-check.mjs `T`).
 JOURNEY_RECENT_S=60
 
@@ -520,6 +527,81 @@ journey_log_window() {
   pass "journey-log-window" "since $jlw_since the log of $jlw_name is its one line written after that; without since it is all of it; every line starts with its time"
 }
 
+# journey_log_scope_sql <expression>: one value from the docker gate's instance.
+journey_log_scope_sql() {
+  psql_ws "select $1 from gate_instances where gate_id='gatekeeper-docker'"
+}
+
+# journey_log_scope_restore: takes the scenario's service off the docker gate's list of platform
+# services whose log may be read, and no other. A list nobody had set goes back to that, unless an
+# administrator set one meanwhile. For cleanup_step, --keep or not: the list is the administrator's.
+journey_log_scope_restore() {
+  case "$JOURNEY_LOG_SCOPE_WAS" in
+    unset) jlo_value="nullif(array_remove(log_scope_allowed, '$JOURNEY_LOG_SERVICE'), '{}')" ;;
+    set) jlo_value="array_remove(log_scope_allowed, '$JOURNEY_LOG_SERVICE')" ;;
+    *) return 0 ;;
+  esac
+  psql_ws "update gate_instances set log_scope_allowed = $jlo_value, updated_at = now() where gate_id='gatekeeper-docker' and log_scope_allowed is distinct from $jlo_value" >/dev/null
+  if [ "$(journey_log_scope_sql "('$JOURNEY_LOG_SERVICE' = any(coalesce(log_scope_allowed, '{}')))::text")" = false ]; then
+    JOURNEY_LOG_SCOPE_WAS=""
+    return 0
+  fi
+  echo "cleanup: $JOURNEY_LOG_SERVICE is still on the list of platform services whose log gatekeeper-docker may read: take it off on the integrations page" >&2
+}
+
+# journey_log_scope_set <expression for the list>: the administrator saves the list, as the console
+# does, which sends the whole of it. So it is read again for each call.
+journey_log_scope_set() {
+  jlo_list=$(journey_log_scope_sql "to_json($1)::text")
+  [ -n "$jlo_list" ] || fail "journey-log-scope" "could not read gatekeeper-docker's list"
+  admin_cap update_gate_instance "{\"gateId\":\"gatekeeper-docker\",\"logScopeAllowed\":$jlo_list}" "String(d.result.logScope.allowed.includes('$JOURNEY_LOG_SERVICE'))"
+}
+
+# journey_log_scope_read <container id> <when> <expected>: alice reads the log of a container through
+# the docker gate; `ok`, or the rule of the gate's log scope that refuses it.
+journey_log_scope_read() {
+  out=$(cap "$ALICE_KEY" request_action "{\"gatekeeperId\":\"$GATEKEEPER_ID_DOCKER\",\"operation\":\"container.logs_tail\",\"params\":{\"id\":\"$1\",\"tail\":5}}" "d.result.status")
+  jlo_got=$(parse_kv "$out" EXTRACTED)
+  jlo_rule=$(parse_kv "$out" BODY | sed -n 's/.*operation_refused.*log_scope_\([a-z_]*\): .*/\1/p')
+  [ "$(parse_kv "$out" HTTP_STATUS) ${jlo_rule:-$jlo_got}" = "$3" ] || fail "journey-log-scope" "container.logs_tail $2: expected '$3', got HTTP $(parse_kv "$out" HTTP_STATUS): $(parse_kv "$out" BODY)"
+}
+
+# journey_log_scope: the docker gate hands out the log of a platform service only while a platform
+# administrator has it on the gate's list, and says why when it does not (legacy 1164). Not named:
+# refused. Named: read. Taken off: the very next read is refused. The log of another compose
+# project's container (the restart target's) is read all along. A host's administrator may have set
+# a list: the scenario adds its own service to that and takes it off again, with the console's
+# calls, so the platform's audit ends with the list that is in force. Only "nobody set a list"
+# cannot be said that way, and goes back by SQL.
+journey_log_scope() {
+  platform_admin_login "journey-log-scope"
+  jlo_id=$(docker compose --profile accept-s2 ps -q "$JOURNEY_LOG_SERVICE" </dev/null 2>/dev/null)
+  [ -n "$jlo_id" ] || fail "journey-log-scope" "no container of $JOURNEY_LOG_SERVICE"
+  # The service is on the list already only if a run was killed before it could clean up; alone on
+  # it, nobody had set a list.
+  jlo_was=$(journey_log_scope_sql "case when log_scope_allowed is null or log_scope_allowed = array['$JOURNEY_LOG_SERVICE'] then 'unset' else 'set' end")
+  [ -n "$jlo_was" ] || fail "journey-log-scope" "could not read gatekeeper-docker's list"
+  JOURNEY_LOG_SCOPE_WAS=$jlo_was
+  journey_log_scope_restore
+  [ -z "$JOURNEY_LOG_SCOPE_WAS" ] || fail "journey-log-scope" "could not take $JOURNEY_LOG_SERVICE off the list"
+  JOURNEY_LOG_SCOPE_WAS=$jlo_was
+  if [ "$jlo_was" = unset ]; then jlo_seen=true,true jlo_rule_was=list_unset; else jlo_seen=false,true jlo_rule_was=not_listed; fi
+  admin_cap get_gate_instance "{\"gateId\":\"gatekeeper-docker\"}" "((s) => [s.allowed === null, (s.announced.available || []).includes('$JOURNEY_LOG_SERVICE')].join())(d.result.logScope)"
+  [ "$ADMIN_VALUE" = "$jlo_seen" ] || fail "journey-log-scope" "the administrator must see whether a list was set ($jlo_was) and $JOURNEY_LOG_SERVICE among the services the gate reports; got '$ADMIN_VALUE', expected '$jlo_seen'"
+  journey_log_scope_read "$jlo_id" "of $JOURNEY_LOG_SERVICE, not named" "403 $jlo_rule_was"
+  journey_log_scope_read "$RESTART_TARGET_ID" "of $RESTART_TARGET_PROJECT, which no list is for" "200 ok"
+  journey_log_scope_set "array_append(coalesce(log_scope_allowed, '{}'), '$JOURNEY_LOG_SERVICE')"
+  [ "$ADMIN_VALUE" = true ] || fail "journey-log-scope" "$JOURNEY_LOG_SERVICE is not on the list after the administrator named it"
+  journey_log_scope_read "$jlo_id" "of $JOURNEY_LOG_SERVICE, named" "200 ok"
+  journey_log_scope_set "array_remove(log_scope_allowed, '$JOURNEY_LOG_SERVICE')"
+  [ "$ADMIN_VALUE" = false ] || fail "journey-log-scope" "$JOURNEY_LOG_SERVICE is on the list after the administrator took it off"
+  journey_log_scope_read "$jlo_id" "of $JOURNEY_LOG_SERVICE, taken off" "403 not_listed"
+  journey_log_scope_read "$RESTART_TARGET_ID" "of $RESTART_TARGET_PROJECT, with a list set" "200 ok"
+  journey_log_scope_restore
+  [ -z "$JOURNEY_LOG_SCOPE_WAS" ] || fail "journey-log-scope" "the list is not back as it was"
+  pass "journey-log-scope" "the log of $JOURNEY_LOG_SERVICE, a platform service: refused before an administrator named it ($jlo_rule_was), read once it was named, refused at the next read after it was taken off; the log of $RESTART_TARGET_PROJECT was read all along"
+}
+
 # journey_scenarios_step: the fake-provider scenarios.
 # journey_checkpoint_fake: real_checkpoint_follow (accept-s2-real-journeys.sh) end to end, its goal
 # proposed in chat by fake-llm's entryGoalCheckpointChatScenario. Then what judges a real model's plan
@@ -550,6 +632,7 @@ journey_scenarios_step() {
   journey_compose
   journey_seed_up
   journey_log_window
+  journey_log_scope
   goal_planner_model "\"${ACCEPT_S2_MODEL:-fake/fake-echo}\""
   journey_patrol_fake
   journey_credential_fake

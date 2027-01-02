@@ -18,7 +18,7 @@ import {
   type FakeContainerSeed,
   createFakeDockerClient,
 } from './test-support/fake-docker-client.js';
-import { OPEN_CHANGE_SCOPE } from './test-support/open-change-scope.js';
+import { OPEN_SCOPES } from './test-support/open-scopes.js';
 import { createDockerTransport } from './transport.js';
 
 /**
@@ -44,7 +44,7 @@ function approvedDigest(name: string): string {
 
 function buildGate(seeds: readonly FakeContainerSeed[] = []) {
   const client = createFakeDockerClient(seeds);
-  const transport = createDockerTransport(client, OPEN_CHANGE_SCOPE);
+  const transport = createDockerTransport(client, OPEN_SCOPES);
   const gate = new GatekeeperBase({
     manifest: MANIFEST,
     transport,
@@ -276,7 +276,7 @@ describe('docker gate transport (via GatekeeperBase, fake dockerode)', () => {
 
   it('health() reports ok via a fake docker ping', async () => {
     const client = createFakeDockerClient();
-    const transport = createDockerTransport(client, OPEN_CHANGE_SCOPE);
+    const transport = createDockerTransport(client, OPEN_SCOPES);
     const health = await transport.health?.();
     expect(health).toEqual({ status: 'ok' });
     expect(client.pingCalls).toBe(1);
@@ -284,7 +284,7 @@ describe('docker gate transport (via GatekeeperBase, fake dockerode)', () => {
 
   it('rejects an unknown operation name at the transport level', async () => {
     const client = createFakeDockerClient();
-    const transport = createDockerTransport(client, OPEN_CHANGE_SCOPE);
+    const transport = createDockerTransport(client, OPEN_SCOPES);
     const first = MANIFEST[0];
     if (!first) throw new Error('manifest.json is empty');
     const bogus: Operation = { ...first, name: 'nonexistent.op' };
@@ -773,7 +773,7 @@ describe('docker gate refuses an id that is not a container reference (legacy 19
       const client = createDockerClient({ connection: { kind: 'tcp', host: '127.0.0.1', port } });
       const gate = new GatekeeperBase({
         manifest: MANIFEST,
-        transport: createDockerTransport(client, OPEN_CHANGE_SCOPE),
+        transport: createDockerTransport(client, OPEN_SCOPES),
         credentialResolver: { resolve: async () => ({}) },
         idempotencyStore: new InMemoryIdempotencyStore(),
       });
@@ -815,7 +815,7 @@ describe('docker gate refuses an id that is not a container reference (legacy 19
       const client = createDockerClient({ connection: { kind: 'tcp', host: '127.0.0.1', port } });
       const gate = new GatekeeperBase({
         manifest: MANIFEST,
-        transport: createDockerTransport(client, OPEN_CHANGE_SCOPE),
+        transport: createDockerTransport(client, OPEN_SCOPES),
         credentialResolver: { resolve: async () => ({}) },
         idempotencyStore: new InMemoryIdempotencyStore(),
       });

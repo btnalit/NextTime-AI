@@ -125,6 +125,8 @@ export type PlatformErrorCode =
   // scope, or a list naming the platform's own project
   | 'change_scope_not_applicable'
   | 'change_scope_platform_project'
+  // Legacy 1164 (its `logScopeAllowed`): a gate that announces no log scope
+  | 'log_scope_not_applicable'
   // S6 A1 (`purge_workspace`; application/platform/purge-workspace.ts)
   | 'workspace_active'
   | 'retention_not_elapsed'

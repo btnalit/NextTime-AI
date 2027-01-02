@@ -15,6 +15,7 @@ export * from './connection.js';
 export * from './gate-address-change.js';
 export * from './gate-detachment.js';
 export * from './gate-change-scope.js';
+export * from './gate-log-scope.js';
 export * from './task.js';
 export * from './goal.js';
 export * from './step-approval.js';

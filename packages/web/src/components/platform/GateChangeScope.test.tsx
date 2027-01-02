@@ -182,7 +182,7 @@ describe('GateChangeScope (legacy 1153)', () => {
       '查不到自己的容器属于哪个 compose 项目',
     );
     // Beside the list too: what is on it, and that none of it is changed now.
-    expect(state()).toBe('现在：名单上有 1 个项目，但门一个都不改，原因见上方的说明。');
+    expect(state()).toBe('现在：名单上有 1 个项目，但门认不出平台自己的项目，一个都不改。');
   });
 
   it('a refused save says why in the viewer’s language and keeps the ticks', async () => {

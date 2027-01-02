@@ -4508,11 +4508,16 @@ const platformCapabilities = [
          *  409 `change_scope_not_applicable` when the gate announces no change scope, and 409
          *  `change_scope_platform_project` when it names the platform's own project. */
         changeScopeAllowed: wire.GateChangeScopeNamesSchema.optional(),
+        /** Legacy 1164: the whole list of the platform's own services this gate may read the log
+         *  of — for the Docker gate, compose service names. Replaces the list; `[]` allows none.
+         *  Refuses 409 `log_scope_not_applicable` when the gate announces no log scope, unless the
+         *  list only takes names off the one set before. */
+        logScopeAllowed: wire.GateLogScopeNamesSchema.optional(),
       })
       .strict(),
     resultSchema: wire.GateInstanceWireSchema,
     description:
-      'Name, enable / disable, or mark a gate instance `vetted` (MCP: allows auto-approval of non-destructive idempotent tools; read at every decision, revocable any time), or set which targets its change Operations may act on (`changeScopeAllowed`, the Docker gate: compose projects; the gate reads it before every change and refuses anything else, the platform’s own project always).',
+      'Name, enable / disable, or mark a gate instance `vetted` (MCP: allows auto-approval of non-destructive idempotent tools; read at every decision, revocable any time), or set which targets its change Operations may act on (`changeScopeAllowed`, the Docker gate: compose projects; the gate reads it before every change and refuses anything else, the platform’s own project always), or which of the platform’s own services its log Operation may read (`logScopeAllowed`, the Docker gate: compose services; the gate reads it before every such log and refuses the rest, and every member of a workspace that enabled the gate can read a listed one).',
   },
   {
     // R-18 (decision D-18): an enabled / disabled gate's re-announced manifest that changes its

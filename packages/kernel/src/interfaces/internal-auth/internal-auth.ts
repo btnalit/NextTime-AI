@@ -115,8 +115,9 @@ const DERIVED_CALLERS = ['agent-host', 'llm-proxy', 'egress-proxy', 'gate', 'gat
  * service actually calls (grep its `KERNEL_URL` uses): agent-host only its WebSocket link;
  * llm-proxy usage, budget, Handle revocations and its provider-admin audit rows; egress-proxy its
  * egress observations; gates announce (which doubles as their heartbeat), a packaged gate also
- * reads its change scope before a change, and gate-host its instance-definition pull. A route missing from this table is refused for every caller, and
- * `registerInternalPlaneGuard` refuses to register one.
+ * reads its change scope before a change and its log scope before a platform service's log, and
+ * gate-host its instance-definition pull. A route missing from this table is refused for every
+ * caller, and `registerInternalPlaneGuard` refuses to register one.
  */
 export const INTERNAL_ROUTE_CALLERS: Readonly<Record<string, readonly InternalCaller[]>> = {
   '/internal/agent-host': ['agent-host'],
@@ -127,6 +128,7 @@ export const INTERNAL_ROUTE_CALLERS: Readonly<Record<string, readonly InternalCa
   '/internal/egress': ['egress-proxy'],
   '/internal/gates/announce': ['gate', 'gate-host'],
   '/internal/gates/:gateId/change-scope': ['gate'],
+  '/internal/gates/:gateId/log-scope': ['gate'],
   '/internal/gate-host/instances': ['gate-host'],
   '/internal/metrics': ['kernel'],
 };

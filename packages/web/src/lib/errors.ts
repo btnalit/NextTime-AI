@@ -3,10 +3,12 @@ import {
   EVAL_SEAL_HOLD_THRESHOLD,
   EVAL_SEAL_HOLD_WINDOW_HOURS,
   type GateChangeRefusalRule,
+  type GateLogRefusalRule,
   PRINCIPAL_REFUSAL_REASON_VALUES,
   type PrincipalRefusalReason,
   describeOutboundTargetRefusal,
   gateChangeRefusalRuleOf,
+  gateLogRefusalRuleOf,
 } from '@nexttime/shared';
 import { adminAgentRefusalMessage } from './admin-agent.js';
 import { attachmentErrorText, isAttachmentErrorCode, messageTooLargeText } from './attachments.js';
@@ -1216,11 +1218,36 @@ const CHANGE_SCOPE_STEPS: Readonly<
   },
 };
 
+/** Legacy 1164: the gate reads a platform service's log only when a platform administrator named the
+ *  service — what each rule that stopped a read means, and who can do what about it. */
+const LOG_SCOPE_STEPS: Readonly<
+  Record<GateLogRefusalRule, { readonly zh: string; readonly en: string }>
+> = {
+  list_unset: {
+    zh: '这是平台自己的服务的日志，要平台管理员点名才给读，现在还一个都没点，所以没有读到。需要平台管理员在「集成 → 门实例」打开这个门，在「编辑 → 可以读日志的平台服务」勾选这个服务。勾好之后再读一次。',
+    en: 'This is the log of one of the platform’s own services. It can be read only once a platform administrator has named the service, and none has been named yet, so nothing was read. A platform administrator can open the gate under Integrations → Gate instances and tick the service under Edit → Platform services whose log can be read. Once that is done, read it again.',
+  },
+  not_listed: {
+    zh: '这是平台自己的服务的日志，平台管理员没有点它的名，所以没有读到。确实要读，需要平台管理员在「集成 → 门实例」打开这个门，在「编辑 → 可以读日志的平台服务」勾选这个服务。勾好之后再读一次。用 docker compose run 起的一次性容器不算服务，勾了也读不到。',
+    en: 'This is the log of one of the platform’s own services, and a platform administrator has not named it, so nothing was read. If it should be readable, a platform administrator can open the gate under Integrations → Gate instances and tick the service under Edit → Platform services whose log can be read. Once that is done, read it again. A one-off container started with docker compose run is no service, and ticking does not open it.',
+  },
+  platform_unknown: {
+    zh: '这个门认不出哪个 compose 项目是平台自己的，分不清日志是谁的，所以什么日志都不给读。需要平台管理员在「集成 → 门实例」打开这个门，按顶部的说明修好。修好之后再读一次。',
+    en: 'This gate cannot tell which compose project is the platform’s own, so it cannot tell whose log it is and reads none; nothing was read. A platform administrator can open the gate under Integrations → Gate instances and fix it as the note at the top says. Once that is done, read it again.',
+  },
+  list_unavailable: {
+    zh: '这个门没能从平台取到哪些平台服务的日志可以读，所以没有读到。稍后再读一次；反复出现时，需要平台管理员在「集成 → 门实例」检查这个门。',
+    en: 'This gate could not get from the platform which platform services’ logs can be read, so nothing was read. Read it again shortly; if it keeps happening, a platform administrator can check the gate under Integrations → Gate instances.',
+  },
+};
+
 /** What to do about an `operation_refused`, by what `text` (the gate's message, a failure reason)
  *  says was refused. */
 function operationRefusedStep(text: string): { readonly zh: string; readonly en: string } | null {
   const rule = gateChangeRefusalRuleOf(text);
   if (rule !== null) return CHANGE_SCOPE_STEPS[rule];
+  const logRule = gateLogRefusalRuleOf(text);
+  if (logRule !== null) return LOG_SCOPE_STEPS[logRule];
   return text.includes(GATE_OWNED_PARAM) ? GATE_OWNED_PARAM_STEP : null;
 }
 

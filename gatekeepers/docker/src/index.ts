@@ -9,6 +9,7 @@ import {
   createAnnouncer,
   createChangeScopeReader,
   createGatekeeperServer,
+  createLogScopeReader,
   loadGateKernelToken,
   parseManifestJson,
   resolveGateDataDir,
@@ -16,6 +17,8 @@ import {
 import type { Operation } from '@nexttime/shared';
 import { type ChangeScope, createChangeScope } from './change-scope.js';
 import { createDockerClient, parseDockerConnection } from './docker-client.js';
+import { createHostView } from './host-view.js';
+import { type LogScope, createLogScope } from './log-scope.js';
 import { createDockerTransport } from './transport.js';
 
 /**
@@ -59,6 +62,7 @@ export interface BuiltDockerGate {
   readonly gate: GatekeeperBase;
   readonly app: ReturnType<typeof createGatekeeperServer>;
   readonly changeScope: ChangeScope;
+  readonly logScope: LogScope;
 }
 
 export async function buildDockerGate(
@@ -76,24 +80,25 @@ export async function buildDockerGate(
   const connection = parseDockerConnection(env.DOCKER_HOST, socketPath);
 
   const client = createDockerClient({ connection });
+  const host = createHostView({ client, ownContainerId: hostname() });
   const changeScope = createChangeScope({
-    client,
-    ownContainerId: hostname(),
+    host,
     readAllowed: createChangeScopeReader({ env }),
   });
-  const transport = createDockerTransport(client, changeScope);
+  const logScope = createLogScope({ host, readAllowed: createLogScopeReader({ env }) });
+  const transport = createDockerTransport(client, { change: changeScope, log: logScope });
   const idempotencyStore = new JsonFileIdempotencyStore(dataDir);
   const credentialResolver = new NoCredentialResolver();
 
   const gate = new GatekeeperBase({ manifest, transport, credentialResolver, idempotencyStore });
   const app = createGatekeeperServer({ gate, logger: true, token });
-  return { gate, app, changeScope };
+  return { gate, app, changeScope, logScope };
 }
 
 export async function startDockerGate(
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ app: BuiltDockerGate['app']; close(): Promise<void> }> {
-  const { gate, app, changeScope } = await buildDockerGate(env);
+  const { gate, app, changeScope, logScope } = await buildDockerGate(env);
   const port = Number(env.GATE_PORT ?? DEFAULT_PORT);
   const host = env.GATE_BIND_ADDR ?? '0.0.0.0';
   await app.listen({ port, host });
@@ -102,6 +107,7 @@ export async function startDockerGate(
     env,
     manifest: gate.describeOperations(),
     changeScope: () => changeScope.announced(),
+    logScope: () => logScope.announced(),
   });
   announcer.start();
   return {

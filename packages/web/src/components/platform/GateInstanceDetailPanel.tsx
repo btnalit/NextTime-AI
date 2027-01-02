@@ -29,6 +29,7 @@ import { StatusChip } from '../ui/StatusChip.js';
 import { AwaitingWorkspaces } from './AwaitingWorkspaces.js';
 import { ChangesBlockedNotice, GateChangeScope } from './GateChangeScope.js';
 import { GateCredentialEntry } from './GateCredentialEntry.js';
+import { GateLogScope } from './GateLogScope.js';
 import { PendingManifestReview } from './PendingManifestReview.js';
 import { PlatformError } from './PlatformError.js';
 import {
@@ -72,7 +73,9 @@ export interface GateInstanceDetailPanelProps {
  *
  * Legacy 1153: a gate that holds its changes to a list of compose projects (`changeScope`, the
  * Docker gate) has that list under 编辑 (`GateChangeScope`), and a notice at the top while it refuses
- * every change (`ChangesBlockedNotice`).
+ * every change (`ChangesBlockedNotice`). Legacy 1164: beside it, which of the platform's own services
+ * the gate may read the log of (`GateLogScope`) — shown for such a gate even when it reports no log
+ * scope, because that is the one that reads them all.
  *
  * Trust (`vetted`) only applies to `transportKind === 'mcp'` — the kernel refuses anything else
  * with `trust_not_applicable` — so the control (and its explanation) render only for an MCP
@@ -407,6 +410,17 @@ export function GateInstanceDetailPanel({
                 scope={instance.changeScope}
                 onChanged={onChanged}
                 fieldsetRef={changeScopeRef}
+              />
+            </>
+          ) : null}
+          {instance.changeScope || instance.logScope ? (
+            <>
+              <div className="divider" />
+              <GateLogScope
+                http={http}
+                gateId={instance.gateId}
+                scope={instance.logScope ?? null}
+                onChanged={onChanged}
               />
             </>
           ) : null}

@@ -213,13 +213,37 @@ GATEKEEPER_ID=<gatekeeper-uuid>
 - 不属于任何 compose 项目的容器（`docker run` 直接起的）不能改动。
 - 没设过名单、名单为空、或门当时取不到名单，都是一个也不许改。没设过时控制台在平台概览、门实例列表和
   详情里提示。
-- 读取（`containers.list`、`container.inspect`、`compose.ls`、`container.logs_tail`）不受名单限制。
+- 读取不看这份名单：清单、详情（`containers.list`、`container.inspect`、`compose.ls`）和别的项目的日志照常读；平台自己服务的日志另有一份名单，见下一段。
 
 被拒的请求以 `failed` 结束，失败原因是 `operation_refused: change_scope_<规则>: docker gate: …`，规则是
 `list_unset`（没设过名单）、`not_listed`（不在名单上）、`platform_project`（平台自己的项目）、`no_project`
 （不属于任何项目）、`platform_unknown`（认不出平台项目）、`list_unavailable`（取不到名单）之一。审批详情按规则
 说明原因和该找谁，原文在审批历史和审计里。待审批时看不到会不会被拒。门后面的 `docker-socket-proxy-gate` 只放行门自己会发的
 七种请求（列出、详情、读日志、重启、启动、停止、`_ping`，遗留 1164），但仍不分容器，所以能改哪些容器只由门的代码保证。
+
+**哪些平台服务的日志可以读（遗留 1164）**：经门读东西不用逐人授权，启用了 `gatekeeper-docker` 的工作区里，除审计员外的成员都读得到，
+而平台自己服务的日志不属于哪个工作区。所以 `container.logs_tail` 读平台自己 compose 项目里的容器时，只给平台管理员点了名的服务。
+在「集成 → 门实例」打开 `gatekeeper-docker`，在「编辑 → 可以读日志的平台服务」勾选、保存（`update_gate_instance` 的 `logScopeAllowed`，
+每次保存是整份名单，审计记下改前改后）。候选是门随登记心跳报上来的服务，约一分钟更新一次。
+
+- **名单只有一份，对启用这个门的每个工作区都一样**：勾了一个服务，这些工作区的成员都读得到它的日志。
+- 没设过、设成空、门当时取不到名单，都是一个也读不到。清单和详情不受影响，别的 compose 项目的日志一直读得到。
+- `docker compose run` 起的一次性容器按不在名单上算，服务点了名也读不到它的日志。
+- 取消勾选从下一次读取起生效；已经读出来的内容还在对话和调用记录里，收不回。
+- 和改动名单互不影响：点了名只是能读日志，平台自己的项目仍然永远不能改动。
+
+被拒时是 403 `operation_refused`，消息以 `log_scope_<规则>: ` 开头：`list_unset`（没设过名单）、`not_listed`（不在名单上，或是一次性容器）、
+`list_unavailable`（取不到名单）、`platform_unknown`（门认不出平台项目，这时所有容器的日志都不给读）之一。控制台按规则说明原因和该找谁。
+
+**控制台写着「这个门的版本还不按名单限制日志」**：门没有报这一项，平台服务的日志都读得到，这时也不能点名，只能从以前的名单里去掉。
+多半是门还没换到和内核同一个版本：重建它，等一次心跳。门明明是新的，就看它的日志有没有这一行：
+
+```bash
+docker compose logs --since 5m gatekeeper-docker | grep 'sent once more without it'
+```
+
+有，说明内核没收这一项（行里有内核回的错误码和字段名）。内核也是新的时，门其实在按名单拦，只是控制台看不到，把这一行报给开发；
+内核是旧版本时（只退回了内核），平台服务的日志一律读不到，门的健康和改动名单照常。
 
 **docker 门前面的代理（遗留 1164）**：规则在 `deploy/docker-proxy-gate/haproxy.cfg.template`，旁边的 `requests.txt` 列出哪些该放行、
 哪些不该。不要在主机上手改它或 compose。

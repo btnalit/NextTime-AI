@@ -16,10 +16,12 @@ import {
 } from '@nexttime/shared';
 import { describe, expect, it } from 'vitest';
 import { createChangeScope } from './change-scope.js';
+import { createHostView } from './host-view.js';
 import {
   type FakeContainerSeed,
   createFakeDockerClient,
 } from './test-support/fake-docker-client.js';
+import { OPEN_SCOPES } from './test-support/open-scopes.js';
 import { createDockerTransport } from './transport.js';
 
 /**
@@ -84,13 +86,12 @@ function buildGate(
 ) {
   const client = createFakeDockerClient(options.seeds ?? HOST);
   const scope = createChangeScope({
-    client,
-    ownContainerId: options.ownContainerId ?? GATE_HOSTNAME,
+    host: createHostView({ client, ownContainerId: options.ownContainerId ?? GATE_HOSTNAME }),
     readAllowed: options.readAllowed ?? (async () => options.allowed ?? null),
   });
   const gate = new GatekeeperBase({
     manifest: MANIFEST,
-    transport: createDockerTransport(client, scope),
+    transport: createDockerTransport(client, { ...OPEN_SCOPES, change: scope }),
     credentialResolver: { resolve: async () => ({}) },
     idempotencyStore: new InMemoryIdempotencyStore(),
   });
@@ -399,10 +400,8 @@ describe('docker gate: what a heartbeat reports of the change scope (legacy 1153
     const client = createFakeDockerClient(HOST);
     client.listContainers = () => new Promise(() => undefined);
     const scope = createChangeScope({
-      client,
-      ownContainerId: GATE_HOSTNAME,
+      host: createHostView({ client, ownContainerId: GATE_HOSTNAME, scanTimeoutMs: 20 }),
       readAllowed: async () => null,
-      announceScanTimeoutMs: 20,
     });
     await expect(scope.announced()).resolves.toMatchObject({ available: [] });
   });

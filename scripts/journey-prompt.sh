@@ -14,6 +14,8 @@
 #   DATE and NOW are this machine's, unless given. PARKED: known long stopped. NO_LOGS: logs that must
 #   not be read. LAST_CHANGE: the last upgrade, acceptance or restart, with its time zone; it has no
 #   default, because errors of that time are otherwise reported as problems of now.
+#   The platform's own services: their logs are read only once a platform administrator named them on
+#   the docker gate's instance (docs/runbooks/host-gatekeepers.md §5). Otherwise the steps are refused.
 #
 #   TEMPLATES=<dir> reads <dir>/<journey>.txt instead, from the repository root (the skill screen,
 #   scripts/lib/accept-s2-skill-screen.sh).
@@ -23,7 +25,7 @@ set -eu
 cd "$(dirname "$0")/.."
 
 usage() {
-  sed -n '6,16p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '6,18p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 1
 }
 

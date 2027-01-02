@@ -202,7 +202,7 @@ console.log([d.prepare, ...d.files.map((f) => '# ' + f.path + '\n' + f.content),
 
 服务块里和 §4 的自连门不同的地方，是 P-B1 **自注册三件套**（`packages/gatekeeper-base/src/announce.ts`）：
 `GATE_ID`（稳定身份，`^[a-z0-9][a-z0-9-]{1,63}$`）、`GATE_CONNECTOR` 与 `GATE_SERVICE_NAME`、以及打包门共用的 announce
-凭证 `internal_gate_to_kernel`（R-03，挂在门读取的路径；内核只在 announce 和读本门可改动名单上放行它，绝不挂根
+凭证 `internal_gate_to_kernel`（R-03，挂在门读取的路径；内核只在 announce 和读本门的两份名单（可改动的项目、可读日志的平台服务）上放行它，绝不挂根
 `internal_token`）。
 
 **ssh 的命令策略不能省。** `GATE_SSH_POLICY_FILE` 指向一个 JSON 数组，每条 `{pattern, mode, blastRadius,

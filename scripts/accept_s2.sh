@@ -1677,7 +1677,10 @@ cleanup_step() {
   # three, the scheduled task scenario's Trigger if its time never came, and the platform's switch
   # for scheduled tasks if that scenario turned it on — the administrator's call (trigger_cleanup);
   # and alice's model and the platform's attachment switches as they were, if the image scenario
-  # stopped before putting them back (image_cleanup), and the document scenario's (doc_cleanup).
+  # stopped before putting them back (image_cleanup), and the document scenario's (doc_cleanup);
+  # and the administrator's list of platform logs the docker gate may read, if the journeys stopped
+  # with their service on it (journey_log_scope_restore).
+  journey_log_scope_restore
   image_cleanup
   doc_cleanup
   trigger_cleanup
